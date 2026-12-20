@@ -454,6 +454,27 @@ async function bootstrap() {
     }
     logger.log('Tenant website pole sections table ensured');
 
+    // ─── Ensure whatsapp_invalid_numbers (filtre contacts Meta, avis Meta AI) ──
+    // ⭐ 2026-12-20 — Registre des numéros HORS WhatsApp détectés par la
+    // pré-validation POST /{phone_number_id}/contacts (blocking=wait,
+    // force_check=true → statut « invalid » ⇒ Undeliverable/131026). Un envoi
+    // vers un numéro consigné est bloqué AVANT l'appel Meta (crédits libérés,
+    // AUCUNE nouvelle tentative). Alimente le sous-onglet
+    // Paramètres → WhatsApp → Numéros non WhatsApp. Idempotent.
+    const whatsappInvalidNumberStatements = [
+      `CREATE TABLE IF NOT EXISTS "whatsapp_invalid_numbers" ("id" TEXT NOT NULL, "tenantId" TEXT NOT NULL, "phone" TEXT NOT NULL, "studentName" TEXT, "className" TEXT, "templateKey" TEXT, "metaName" TEXT, "reason" TEXT NOT NULL DEFAULT 'not_whatsapp', "metaStatus" TEXT, "attempts" INTEGER NOT NULL DEFAULT 1, "detectedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "lastAttemptAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT "whatsapp_invalid_numbers_pkey" PRIMARY KEY ("id"))`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "whatsapp_invalid_numbers_tenantId_phone_key" ON "whatsapp_invalid_numbers"("tenantId", "phone")`,
+      `CREATE INDEX IF NOT EXISTS "whatsapp_invalid_numbers_tenantId_idx" ON "whatsapp_invalid_numbers"("tenantId")`,
+    ];
+    for (const stmt of whatsappInvalidNumberStatements) {
+      try {
+        await prisma.$executeRawUnsafe(stmt);
+      } catch (e: any) {
+        logger.warn(`WhatsApp invalid numbers statement warning: ${e.message}`);
+      }
+    }
+    logger.log('WhatsApp invalid numbers table ensured');
+
     // ─── Ensure teacher_class_assignments multi-classes par matière (batch 207) ──
     // ⭐ 2026-12-02 (retour promoteur) : un enseignant de matière — typiquement
     // au secondaire — peut être affecté à la MÊME matière dans PLUSIEURS

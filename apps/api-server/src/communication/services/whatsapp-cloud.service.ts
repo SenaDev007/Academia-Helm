@@ -502,6 +502,175 @@ export class WhatsAppCloudService {
     }
   }
 
+  /* ═══════════ FILTRE CONTACTS META (avis Meta AI du 20/12) ═══════════
+   *
+   * Les numéros NON WhatsApp déclenchent Undeliverable / erreur 131026 chez
+   * Meta — le message n'est jamais livré (aucun crédit facturé côté Meta,
+   * mais un upload PDF et un envoi gaspillés côté école). Meta recommande la
+   * pré-validation : POST /{phone_number_id}/contacts avec
+   * { blocking: "wait", contacts: [numéro], force_check: true } → statut
+   * « valid » / « invalid ».
+   *
+   * Intégration :
+   *   1. gate AVANT le POST /messages dans callMeta (statut INVALID_NUMBER,
+   *      crédits libérés, numéro consigné dans whatsapp_invalid_numbers) ;
+   *   2. relecture du registre whatsapp_invalid_numbers AVANT l'appel contacts
+   *      (numéro déjà détecté → blocage immédiat, aucune tentative Meta) ;
+   *   3. gate identique dans l'envoi de test (Paramètres → WhatsApp).
+   * AUCUNE nouvelle tentative automatique vers un numéro hors WhatsApp.
+   * Le registre alimentera le sous-onglet « Numéros non WhatsApp ».
+   */
+
+  /**
+   * Pré-validation d'un numéro auprès de Meta (contacts, blocking=wait).
+   * Fail-open : si Meta est injoignable (réseau/timeout/droit), on laisse
+   * passer l'envoi pour ne jamais bloquer la production — l'erreur 131026
+   * restera visible dans l'Historique le cas échéant.
+   */
+  async checkMetaContact(
+    phoneNumberId: string,
+    to: string,
+  ): Promise<{ checked: boolean; valid: boolean; status: string | null; error?: string }> {
+    const token = this.config.get<string>('WHATSAPP_ACCESS_TOKEN', '');
+    const phone = String(to || '').replace(/\+/g, '').trim();
+    if (!token || !phoneNumberId || !phone) {
+      return { checked: false, valid: true, status: null, error: 'configuration/jeton manquant' };
+    }
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 15000);
+      const res = await fetch(`https://graph.facebook.com/${this.apiVersion}/${phoneNumberId}/contacts`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ blocking: 'wait', contacts: [phone], force_check: true }),
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      const txt = await res.text();
+      let parsed: any = {};
+      try { parsed = JSON.parse(txt); } catch { /* corps non JSON */ }
+      if (!res.ok) {
+        return { checked: false, valid: true, status: null, error: `Meta contacts ${res.status} : ${txt.slice(0, 200)}` };
+      }
+      const contact = parsed?.contacts?.[0];
+      const status = String(contact?.status || '').toLowerCase();
+      return { checked: true, valid: status === 'valid', status: status || null };
+    } catch (e: any) {
+      return { checked: false, valid: true, status: null, error: e?.message };
+    }
+  }
+
+  /** Contexte élève/classe extrait au mieux des variables du modèle (onglet « Numéros non WhatsApp »). */
+  private extractStudentContext(variables: Record<string, string> | null | undefined): { studentName?: string; className?: string } {
+    const vars = variables || {};
+    const pick = (...keys: string[]): string | undefined => {
+      for (const k of keys) {
+        const v = vars[k];
+        if (v !== undefined && v !== null && String(v).trim()) return String(v).trim();
+      }
+      return undefined;
+    };
+    return {
+      studentName: pick('eleve', 'student_name', 'nom_eleve', 'candidate_name', 'employee_name', 'teacher_name', 'parent_name'),
+      className: pick('classe', 'class_name', 'niveau'),
+    };
+  }
+
+  /** Consigne (upsert) d'un numéro détecté hors WhatsApp — attempts incrémentés si déjà connu. */
+  async recordInvalidNumber(
+    tenantId: string,
+    phone: string,
+    opts: { templateKey?: string; metaName?: string; studentName?: string; className?: string; metaStatus?: string; reason?: string } = {},
+  ): Promise<void> {
+    const digits = String(phone || '').replace(/\+/g, '').trim();
+    if (!tenantId || !digits) return;
+    try {
+      await this.prisma.whatsappInvalidNumber.upsert({
+        where: { tenantId_phone: { tenantId, phone: digits } },
+        create: {
+          tenantId,
+          phone: digits,
+          templateKey: opts.templateKey ?? null,
+          metaName: opts.metaName ?? null,
+          studentName: opts.studentName ?? null,
+          className: opts.className ?? null,
+          metaStatus: opts.metaStatus ?? 'invalid',
+          reason: opts.reason ?? 'not_whatsapp',
+        },
+        update: {
+          attempts: { increment: 1 },
+          lastAttemptAt: new Date(),
+          templateKey: opts.templateKey ?? undefined,
+          metaName: opts.metaName ?? undefined,
+          studentName: opts.studentName ?? undefined,
+          className: opts.className ?? undefined,
+          metaStatus: opts.metaStatus ?? undefined,
+        },
+      });
+    } catch (e: any) {
+      this.logger.warn(`recordInvalidNumber : ${e?.message}`);
+    }
+  }
+
+  /** Gate complet d'un destinataire : registre local puis pré-check Meta contacts. */
+  async guardRecipientContact(
+    tenantId: string,
+    recipient: string,
+    phoneNumberId: string,
+    ctx: { templateKey?: string; metaName?: string; variables?: Record<string, string> } = {},
+  ): Promise<{ ok: boolean; error?: string; reason?: string }> {
+    const phone = String(recipient || '').replace(/\+/g, '').trim();
+    if (!phone) return { ok: true };
+    const { studentName, className } = this.extractStudentContext(ctx.variables);
+
+    // 1) Déjà connu hors WhatsApp → blocage immédiat, aucun appel Meta.
+    const known = await this.prisma.whatsappInvalidNumber
+      .findUnique({ where: { tenantId_phone: { tenantId, phone } } })
+      .catch(() => null);
+    if (known) {
+      await this.prisma.whatsappInvalidNumber
+        .update({ where: { id: known.id }, data: { attempts: { increment: 1 }, lastAttemptAt: new Date() } })
+        .catch(() => undefined);
+      return {
+        ok: false,
+        reason: 'not_whatsapp',
+        error: `Numéro hors WhatsApp (détecté le ${known.detectedAt.toISOString().slice(0, 10)}) — consigné dans « Numéros non WhatsApp », aucune nouvelle tentative`,
+      };
+    }
+
+    // 2) Pré-check Meta (contacts blocking=wait force_check=true).
+    const check = await this.checkMetaContact(phoneNumberId, phone);
+    if (check.checked && !check.valid) {
+      await this.recordInvalidNumber(tenantId, phone, {
+        templateKey: ctx.templateKey,
+        metaName: ctx.metaName,
+        studentName,
+        className,
+        metaStatus: check.status || 'invalid',
+        reason: 'not_whatsapp',
+      });
+      return {
+        ok: false,
+        reason: 'not_whatsapp',
+        error: `Numéro hors WhatsApp (statut Meta : ${check.status || 'invalid'}) — envoi bloqué (131026), numéro consigné dans « Numéros non WhatsApp »`,
+      };
+    }
+    if (check.checked && check.valid) {
+      // Le numéro est devenu joignable (WhatsApp installé entre-temps) → purge du registre.
+      await this.prisma.whatsappInvalidNumber
+        .deleteMany({ where: { tenantId, phone } })
+        .catch(() => undefined);
+      return { ok: true };
+    }
+
+    // 3) Pré-check indisponible (Meta injoignable) → fail-open, ne pas bloquer la production.
+    this.logger.warn(`guardRecipientContact : pré-check indisponible (${check.error}) — envoi autorisé pour ${phone}`);
+    return { ok: true };
+  }
+
   /**
    * Appel réel ou simulé vers Meta pour un message de la file.
    * Retourne le wamid en cas d'acceptation (200) — CDC §15.5.
@@ -541,6 +710,34 @@ export class WhatsAppCloudService {
     }
 
     const variables = (log.variables as Record<string, string>) || {};
+
+    // ── ⭐ FILTRE CONTACTS (avis Meta AI 20/12) : ne JAMAIS poster vers un
+    // numéro hors WhatsApp. Statut « invalid » (ou déjà consigné) ⇒ statut
+    // INVALID_NUMBER + erreur 131026 + crédits libérés + numéro enregistré
+    // dans whatsapp_invalid_numbers — AUCUNE nouvelle tentative.
+    if (this.mode === 'live') {
+      const gate = await this.guardRecipientContact(log.tenantId, log.recipient, sender.phoneNumberId, {
+        templateKey: log.templateKey,
+        metaName: def.metaName,
+        variables,
+      });
+      if (!gate.ok) {
+        await this.prisma.whatsappLog
+          .update({
+            where: { id: logId },
+            data: {
+              status: WA_STATUS.INVALID_NUMBER,
+              errorCode: '131026',
+              errorMessage: gate.error?.slice(0, 500),
+              blockedReason: gate.reason || 'not_whatsapp',
+            },
+          })
+          .catch(() => undefined);
+        await this.quota.releaseReserved(log.tenantId, log.creditsReserved ?? 1, logId, 'Numéro hors WhatsApp');
+        return { ok: false, error: gate.error, errorCode: '131026' };
+      }
+    }
+
     const payload: Record<string, any> = {
       messaging_product: 'whatsapp',
       recipient_type: 'individual',

@@ -18800,3 +18800,34 @@ model WhatsappConfig {
 
   @@map("whatsapp_config")
 }
+
+/// ⭐ 2026-12-20 — FILTRE CONTACTS META (avis Meta AI) : registre des numéros
+/// détectés HORS WhatsApp (pré-check POST /contacts, force_check=true → statut
+/// « invalid » ⇒ Undeliverable/131026). Alimente le sous-onglet
+/// Paramètres → WhatsApp → Numéros non WhatsApp. Aucune nouvelle tentative
+/// automatique n'est faite vers un numéro consigné ici.
+model WhatsappInvalidNumber {
+  id            String   @id @default(uuid())
+  tenantId      String   @map("tenant_id")
+  /// Numéro sans « + » (chiffres seuls), unique par école
+  phone         String
+  /// Nom de l'élève/du destinataire visé (meilleur effort depuis les variables)
+  studentName   String?  @map("student_name")
+  /// Classe de l'élève visé (meilleur effort)
+  className     String?  @map("class_name")
+  /// Modèle concerné au moment de la dernière détection
+  templateKey   String?  @map("template_key")
+  /// Nom Meta du modèle concerné
+  metaName      String?  @map("meta_name")
+  /// Raison : not_whatsapp | invalid_format | opt_out…
+  reason        String   @default("not_whatsapp")
+  /// Statut brut renvoyé par Meta (invalid…)
+  metaStatus    String?  @map("meta_status")
+  /// Nombre d'envois bloqués vers ce numéro
+  attempts      Int      @default(1)
+  detectedAt    DateTime @default(now()) @map("detected_at")
+  lastAttemptAt DateTime @default(now()) @map("last_attempt_at")
+
+  @@unique([tenantId, phone])
+  @@map("whatsapp_invalid_numbers")
+}

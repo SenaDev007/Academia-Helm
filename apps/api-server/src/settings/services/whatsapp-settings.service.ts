@@ -746,7 +746,7 @@ export class WhatsappSettingsService {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
     const res = await fetch(
-      `https://graph.facebook.com/${this.cloud.apiVersion}/${wabaId}/message_templates?limit=200&fields=name,status,language,category,components`,
+      `https://graph.facebook.com/${this.cloud.apiVersion}/${wabaId}/message_templates?limit=200&fields=name,status,language,category,rejected_reason,components`,
       { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal },
     );
     clearTimeout(timeout);
@@ -773,6 +773,8 @@ export class WhatsappSettingsService {
       return {
         name: t.name,
         status: String(t.status || '').toUpperCase(),
+        // ⭐ 2026-12-20 — motif de rejet Meta (visibilité promoteur + diagnostic)
+        rejectedReason: t.rejected_reason ?? null,
         language: t.language,
         category: t.category,
         header: header ? { format: header.format || 'TEXT', text: header.text ?? null, hasVariable: /\{\{[^}]+\}\}/.test(String(header.text ?? '')) } : null,
@@ -1094,6 +1096,50 @@ export class WhatsappSettingsService {
     }
     if (missing.length > 0) {
       throw new BadRequestException(`Valeurs manquantes pour le modèle ${name} : ${missing.join(', ')}`);
+    }
+
+    // ── 3bis. ⭐ FILTRE CONTACTS (avis Meta AI 20/12) : blocage des numéros
+    // hors WhatsApp (131026) — enregistrement dans « Numéros non WhatsApp ».
+    const contactGate = await this.cloud.guardRecipientContact(tenantId, normalized.e164, sender.phoneNumberId, {
+      metaName: name,
+    });
+    if (!contactGate.ok) {
+      try {
+        await this.prisma.whatsappLog.create({
+          data: {
+            tenantId,
+            category: 'SYSTEM',
+            subCategory: 'settings',
+            module: 'settings',
+            recipient: normalized.e164,
+            recipientType: 'TEST',
+            fromPhone: branding.senderPhoneDisplay,
+            message: rendered,
+            templateId: name,
+            templateKey: name,
+            templateLanguage: tpl.language || 'fr',
+            categoryDeclared: String(tpl.category || 'UTILITY').toUpperCase(),
+            status: 'INVALID_NUMBER',
+            errorCode: '131026',
+            errorMessage: contactGate.error?.slice(0, 500),
+            blockedReason: contactGate.reason || 'not_whatsapp',
+            provider: 'meta-cloud',
+            creditsReserved: 0,
+            triggeredBy: 'STAFF',
+            triggeredByUserId: userId,
+            urgent: true,
+          },
+        });
+      } catch (e: any) {
+        this.logger.warn(`testMetaTemplate log (blocage contacts) : ${e?.message}`);
+      }
+      return {
+        ...result,
+        success: false,
+        blocked: true,
+        errorCode: '131026',
+        errorMessage: contactGate.error,
+      };
     }
 
     // ── 4. Appel réel Meta (avec auto-retry inversé sur l'erreur #100

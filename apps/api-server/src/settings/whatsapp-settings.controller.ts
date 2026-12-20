@@ -332,6 +332,20 @@ export class WhatsappSettingsController {
   }
 
   /**
+   * ⭐ 2026-12-20 — POST /settings/whatsapp/contacts-probe — diagnostic du
+   * filtre contacts (variantes de POST /{phone_number_id}/contacts, réponses
+   * brutes Meta). Lecture seule — aucun envoi.
+   */
+  @Post('contacts-probe')
+  @RequirePermission('PARAMETRES', 'write')
+  async contactsProbe(
+    @TenantId() tenantId: string,
+    @Body() body?: { to: string; wabaId?: string; phoneNumberId?: string },
+  ) {
+    return this.service.probeContacts(tenantId, body || { to: '' });
+  }
+
+  /**
    * ⭐ 2026-12-20 — POST /settings/whatsapp/delete-template — suppression d'un
    * modèle du WABA (nettoyage des modèles hors catalogue v2.1). body : { name, wabaId? }
    */

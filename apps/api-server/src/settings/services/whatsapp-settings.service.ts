@@ -1599,6 +1599,71 @@ export class WhatsappSettingsService {
   }
 
   /**
+   * ⭐ 2026-12-20 — POST /settings/whatsapp/contacts-probe — diagnostic du
+   * filtre contacts Meta (le POST /{phone_number_id}/contacts renvoyait
+   * 400 « Unsupported post request » sous la forme standard). Tente plusieurs
+   * variantes de requête et renvoie les réponses BRUTES de Meta pour choisir
+   * la forme qui fonctionne (lecture seule côté école, aucun envoi).
+   * body : { to (obligatoire), wabaId?, phoneNumberId? }
+   */
+  async probeContacts(
+    tenantId: string,
+    input: { to: string; wabaId?: string; phoneNumberId?: string },
+  ): Promise<Record<string, any>> {
+    const token = this.config.get<string>('WHATSAPP_ACCESS_TOKEN', '');
+    if (!token) throw new BadRequestException('WHATSAPP_ACCESS_TOKEN non configuré côté serveur.');
+    const sender = (input.phoneNumberId || '').trim()
+      ? { phoneNumberId: input.phoneNumberId!.trim(), wabaId: (input.wabaId || '').trim() }
+      : await this.cloud.resolveSender(tenantId);
+    const api = this.cloud.apiVersion;
+    const digits = String(input.to || '').replace(/\+/g, '').trim();
+    if (!digits) throw new BadRequestException('to requis.');
+
+    const variants = [
+      { name: 'standard', body: { blocking: 'wait', contacts: [digits], force_check: true } },
+      { name: 'messaging_product', body: { messaging_product: 'whatsapp', blocking: 'wait', contacts: [digits], force_check: true } },
+      { name: 'sans_force_check', body: { blocking: 'wait', contacts: [digits] } },
+      { name: 'avec_plus', body: { blocking: 'wait', contacts: ['+' + digits], force_check: true } },
+      { name: 'v3_contacts', body: { contacts: [digits] } },
+    ];
+    const results: Array<Record<string, any>> = [];
+    for (const v of variants) {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 20000);
+      try {
+        const r = await fetch(`https://graph.facebook.com/${api}/${sender.phoneNumberId}/contacts`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify(v.body),
+          signal: ctrl.signal,
+        });
+        const txt = await r.text();
+        results.push({ variant: v.name, http: r.status, response: txt.slice(0, 600) });
+      } catch (e: any) {
+        results.push({ variant: v.name, http: 0, response: e?.message });
+      } finally {
+        clearTimeout(t);
+      }
+    }
+
+    // Contexte : l'objet émetteur réellement résolu
+    const ctrl2 = new AbortController();
+    const t2 = setTimeout(() => ctrl2.abort(), 15000);
+    let phoneInfo: any = null;
+    try {
+      const r = await fetch(`https://graph.facebook.com/${api}/${sender.phoneNumberId}?fields=id,display_phone_number,verified_name,quality_rating`, {
+        headers: { Authorization: `Bearer ${token}` }, signal: ctrl2.signal,
+      });
+      phoneInfo = await r.json();
+    } catch (e: any) {
+      phoneInfo = { error: e?.message };
+    }
+    clearTimeout(t2);
+
+    return { sender, phoneInfo, variants: results };
+  }
+
+  /**
    * ⭐ 2026-12-20 — POST /settings/whatsapp/delete-template — suppression d'un
    * modèle du WABA (nettoyage des modèles hors catalogue v2.1).
    */

@@ -214,6 +214,34 @@ export class WhatsappCloudWebhookController {
       });
       // Échec → libération de la réservation (CDC §5.7, §12.5).
       await this.quota.releaseReserved(log.tenantId, log.creditsReserved ?? 0, log.id, `Webhook failed ${err.code}`);
+      // ⭐ FILTRE CONTACTS RÉACTIF (avis Meta AI 20/12) : échec 131026
+      // (Undeliverable — numéro HORS WhatsApp) → consigner le numéro dans
+      // whatsapp_invalid_numbers afin de bloquer TOUT nouvel envoi vers lui
+      // AVANT l'appel Meta (gate dans callMeta + test-template). Meta ne
+      // facture pas un 131026 ; aucun crédit n'est conservé.
+      const rawCode = String(err0?.code ?? '');
+      const rawMsg = String(err0?.message || err0?.title || '');
+      if (rawCode === '131026' || /undeliverable/i.test(rawMsg)) {
+        const vars = (log.variables as Record<string, string>) || {};
+        const pick = (...keys: string[]) => {
+          for (const k of keys) {
+            const v = vars[k];
+            if (v !== undefined && v !== null && String(v).trim()) return String(v).trim();
+          }
+          return undefined;
+        };
+        await this.cloud
+          .recordInvalidNumber(log.tenantId, log.recipient, {
+            templateKey: log.templateKey ?? undefined,
+            metaName: log.templateId ?? undefined,
+            studentName: pick('eleve', 'student_name', 'nom_eleve', 'parent_name', 'candidate_name', 'employee_name', 'teacher_name'),
+            className: pick('classe', 'class_name', 'niveau'),
+            metaStatus: 'undeliverable_131026',
+            reason: 'not_whatsapp',
+          })
+          .catch(() => undefined);
+        this.logger.warn(`[WHATSAPP] 131026 — numéro ${log.recipient} consigné hors WhatsApp (école ${log.tenantId}) — prochains envois bloqués`);
+      }
       return;
     }
 

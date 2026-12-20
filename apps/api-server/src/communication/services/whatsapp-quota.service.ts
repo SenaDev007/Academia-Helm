@@ -230,6 +230,17 @@ export class WhatsappQuotaService {
           data: { phoneNumberId: envPhoneId, wabaId: envWabaId || existingDefault.wabaId, phone: envPhone || existingDefault.phone, status: 'ACTIVE' },
         });
         this.logger.log('[WHATSAPP] Numéro émetteur par défaut configuré depuis les variables d\'environnement');
+      } else if (envWabaId && existingDefault.wabaId !== envWabaId && existingDefault.phoneNumberId === envPhoneId) {
+        // ⭐ 2026-12-20 — AUTO-RÉPARATION : le WABA du sender par défaut doit
+        // être celui des variables d'env (le phone number 1422870957582615
+        // appartient au WABA configuré 2379627572877752 ; la valeur historique
+        // erronée 2031608634179909 — WABA inexistant côté jeton — perturbait
+        // resolveSender et les diagnostics). Auto-corrigé à chaque boot.
+        await this.prisma.whatsappSender.update({
+          where: { id: existingDefault.id },
+          data: { wabaId: envWabaId },
+        });
+        this.logger.log(`[WHATSAPP] wabaId du sender par défaut auto-corrigé → ${envWabaId}`);
       }
     } catch (e: any) {
       this.logger.warn(`ensureSeedData : ${e?.message}`);

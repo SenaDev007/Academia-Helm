@@ -1,6 +1,7 @@
 import {
   Controller, Get, Post, Patch, Param, Query, Body,
   UseGuards, Res, ForbiddenException, Headers, NotFoundException,
+  BadRequestException, Logger,
 } from '@nestjs/common';
 import { BulletinsService } from './services/bulletins.service';
 import { BulletinPdfService } from './services/bulletin-pdf.service';
@@ -32,6 +33,9 @@ import * as crypto from 'crypto';
 @Controller('institutional-exams/bulletins')
 @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
 export class BulletinsController {
+  // ⭐ 2026-12-20 (1.0.136) — logger manquant (envoi groupé Cloud) : la classe
+  //    utilisait this.logger sans le déclarer — build Railway cassé.
+  private readonly logger = new Logger(BulletinsController.name);
   // ============================================================================
   // ⭐ 2026-12-18 — ATTRIBUTION DES MOIS DES ÉVALUATIONS (miroir web
   // lib/evaluation-labels.ts) : le mois d'une évaluation = mois de sa DATE

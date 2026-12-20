@@ -926,7 +926,7 @@ export class WhatsappSettingsService {
    */
   async testMetaTemplate(
     tenantId: string,
-    input: { templateName: string; to: string; values?: string[]; namedValues?: Record<string, string>; buttonValues?: string[]; preview?: boolean; wabaId?: string; phoneNumberId?: string },
+    input: { templateName: string; to: string; values?: string[]; namedValues?: Record<string, string>; buttonValues?: string[]; preview?: boolean; wabaId?: string; phoneNumberId?: string; headerDocumentLink?: string; headerDocumentId?: string },
     userId?: string,
   ) {
     const token = this.config.get<string>('WHATSAPP_ACCESS_TOKEN', '');
@@ -989,6 +989,7 @@ export class WhatsappSettingsService {
           })),
         });
       }
+      const headerFormat = String(headerComp?.format ?? '').toUpperCase();
       const headerTextV = String(headerComp?.text ?? '');
       const headerPlaceholderV = (headerTextV.match(/\{\{([a-z0-9_]+)\}\}/i) || [])[1];
       if (headerPlaceholderV) {
@@ -1000,7 +1001,16 @@ export class WhatsappSettingsService {
             ...(useParameterName ? { parameter_name: headerPlaceholderV } : {}),
           }],
         });
+      } else if (headerFormat === 'DOCUMENT') {
+        // ⭐ 2026-12-20 (1.0.136) — header DOCUMENT (PDF joint) : paramètre
+        //    OBLIGATOIRE à l'envoi — lien public OU id média Meta.
+        if (input.headerDocumentLink) {
+          compsOut.push({ type: 'header', parameters: [{ type: 'document', document: { link: input.headerDocumentLink } }] });
+        } else if (input.headerDocumentId) {
+          compsOut.push({ type: 'header', parameters: [{ type: 'document', document: { id: input.headerDocumentId } }] });
+        }
       }
+      compsOut.push(...buttonComponents);
       return compsOut;
     };
 
@@ -1015,8 +1025,12 @@ export class WhatsappSettingsService {
       const value = resolveValue(headerPlaceholder0, bodyPlaceholders.length);
       if (value === undefined || value === '') missing.push(`header:${headerPlaceholder0}`);
     }
+    if (String(headerComp?.format ?? '').toUpperCase() === 'DOCUMENT' && !input.headerDocumentLink && !input.headerDocumentId) {
+      missing.push('header:document (headerDocumentLink ou headerDocumentId requis — le modèle Meta joint un PDF)');
+    }
 
     // Boutons : paramètre UNIQUEMENT pour les boutons URL à variable.
+    const buttonComponents: Record<string, any>[] = [];
     const urlButtons = (buttonsComp?.buttons ?? []).filter((b: any) => String(b.type) === 'URL');
     const variableButtons = urlButtons.filter((b: any) => /\{\{[^}]+\}\}/.test(String(b.url || '')));
     variableButtons.forEach((b: any, j: number) => {
@@ -1025,7 +1039,7 @@ export class WhatsappSettingsService {
         ?? (input.buttonValues || [])[j]
         ?? ordered[bodyPlaceholders.length + j];
       if (value === undefined || value === '') missing.push(`button:${b.text}`);
-      components.push({ type: 'button', sub_type: 'url', index: String((urlButtons as any[]).indexOf(b)), parameters: [{ type: 'text', text: value ?? '' }] });
+      buttonComponents.push({ type: 'button', sub_type: 'url', index: String((urlButtons as any[]).indexOf(b)), parameters: [{ type: 'text', text: value ?? '' }] });
     });
 
     // ── 3. Numéro destinataire + émetteur ──
@@ -1287,51 +1301,98 @@ export class WhatsappSettingsService {
   }
 
   /**
-   * ⭐ 2026-12-20 — upload d'un média (échantillon PDF du header DOCUMENT) vers
-   * Meta media → handle utilisé dans example.header_handle du modèle.
+   * ⭐ FIX 2026-12-20 (1.0.136) — upload d'un média d'ÉCHANTILLON de template
+   * (header DOCUMENT) via l'API RESUMABLE UPLOAD de Meta — la SEULE voie qui
+   * produit un handle valable pour example.header_handle. Les endpoints
+   * /{WABA}/media et /{PHONE_NUMBER_ID}/media renvoient des ids réservés À
+   * L'ENVOI de messages ; Meta refuse ces ids sur les modèles avec
+   * 131009/2494102 « L'alias du contenu multimédia importé n'est pas valide ».
+   * Flux documenté : (1) POST /{APP_ID}/uploads?file_length=&file_type= →
+   * { id: session } ; (2) octets bruts vers upload.facebook.com/graph/{api}/
+   * {session} (header file_offset: 0, Authorization OAuth) → { h: handle }.
    */
-  private async uploadMetaMedia(wabaId: string, base64: string, filename: string, mime: string): Promise<string> {
+  private async uploadMetaMedia(_wabaId: string, base64: string, _filename: string, mime: string): Promise<string> {
     const token = this.config.get<string>('WHATSAPP_ACCESS_TOKEN', '');
     const api = this.cloud.apiVersion;
-    // ⭐ FIX 2026-12-20 — échantillon PDF d'un header DOCUMENT : essai PHONE
-    //    NUMBER ID puis WABA (« Unsupported post request » selon l'objet) ;
-    //    champs messaging_product + type + filename ; diagnostics complets.
-    const phoneNumberId = this.config.get<string>('WHATSAPP_PHONE_NUMBER_ID', '').trim();
-    // ⭐ Échantillon de TEMPLATE : la doc Meta impose POST /{WABA_ID}/media avec
-    //    messaging_product en PARAMÈTRE D'URL (le handle d'un /{PHONE_NUMBER_ID}/
-    //    media n'est valable que pour l'ENVOI — rejet 131009/2494102 « alias »).
-    //    On tente donc le WABA (query param) puis, en repli, le phone number id.
+    const buf = Buffer.from(base64, 'base64');
     const attempts: string[] = [];
-    const buildForm = () => {
-      const form = new FormData();
-      form.append('file', new Blob([Buffer.from(base64, 'base64')], { type: mime }), filename);
-      return form;
-    };
-    const targets: Array<{ url: string; withProductField: boolean }> = [
-      { url: `https://graph.facebook.com/${api}/${wabaId}/media?messaging_product=whatsapp`, withProductField: false },
-      ...(phoneNumberId ? [{ url: `https://graph.facebook.com/${api}/${phoneNumberId}/media?messaging_product=whatsapp`, withProductField: false }] : []),
-    ];
-    for (const target of targets) {
+
+    // 1. APP_ID : env sinon découverte via le jeton (GET /me puis /{me}/applications).
+    let appId = this.config.get<string>('WHATSAPP_APP_ID', '').trim();
+    if (!appId) {
+      const meCtrl = new AbortController();
+      const meT = setTimeout(() => meCtrl.abort(), 15000);
+      const meRes = await fetch(`https://graph.facebook.com/${api}/me?access_token=${encodeURIComponent(token)}`, { signal: meCtrl.signal });
+      clearTimeout(meT);
+      const meTxt = await meRes.text();
+      attempts.push(`me: ${meTxt.slice(0, 160)}`);
+      let meId = '';
+      try { meId = String(JSON.parse(meTxt)?.id || ''); } catch { /* non JSON */ }
+      if (meId) {
+        const appCtrl = new AbortController();
+        const appT = setTimeout(() => appCtrl.abort(), 15000);
+        const appRes = await fetch(`https://graph.facebook.com/${api}/${meId}/applications?access_token=${encodeURIComponent(token)}`, { signal: appCtrl.signal });
+        clearTimeout(appT);
+        const appTxt = await appRes.text();
+        attempts.push(`applications: ${appTxt.slice(0, 200)}`);
+        let appList: any[] = [];
+        try { appList = JSON.parse(appTxt)?.data || []; } catch { /* non JSON */ }
+        appId = String(appList[0]?.id || '');
+      }
+    }
+    if (!appId) {
+      throw new BadRequestException(`APP_ID Meta introuvable pour l'upload resumable [${attempts.join(' | ')}] — configurez WHATSAPP_APP_ID.`);
+    }
+
+    // 2. Session d'upload (file_length en octets + file_type MIME).
+    const sCtrl = new AbortController();
+    const sT = setTimeout(() => sCtrl.abort(), 20000);
+    const sRes = await fetch(
+      `https://graph.facebook.com/${api}/${appId}/uploads?file_length=${buf.length}&file_type=${encodeURIComponent(mime)}&access_token=${encodeURIComponent(token)}`,
+      { method: 'POST', signal: sCtrl.signal },
+    );
+    clearTimeout(sT);
+    const sTxt = await sRes.text();
+    let sJson: any = {};
+    try { sJson = JSON.parse(sTxt); } catch { /* non JSON */ }
+    const sessionId = String(sJson?.id || '');
+    if (!sessionId) {
+      throw new BadRequestException(`Meta uploads session échouée (${sRes.status}) [${sTxt.slice(0, 300)}]`);
+    }
+
+    // 3. Octets bruts → handle { h } (upload.facebook.com, repli graph.facebook.com).
+    const postBytes = async (host: 'upload' | 'graph'): Promise<{ ok: boolean; raw: string; handle: string }> => {
+      const url = host === 'upload'
+        ? `https://upload.facebook.com/graph/${api}/${sessionId}`
+        : `https://graph.facebook.com/${api}/${sessionId}`;
       const ctrl = new AbortController();
       const t = setTimeout(() => ctrl.abort(), 30000);
-      const form = buildForm();
-      if (target.withProductField) form.append('messaging_product', 'whatsapp');
-      const r = await fetch(target.url, {
+      const r = await fetch(url, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-        body: form as any,
+        headers: {
+          file_offset: '0',
+          Authorization: `OAuth ${token}`,
+          'Content-Type': mime,
+        },
+        body: buf,
         signal: ctrl.signal,
       });
       clearTimeout(t);
       const txt = await r.text();
       let json: any = {};
       try { json = JSON.parse(txt); } catch { /* non JSON */ }
-      if (r.ok && json?.id) {
-        return String(json.id);
-      }
-      attempts.push(`${new URL(target.url).pathname}: ${txt.slice(0, 200)}`);
+      return { ok: r.ok, raw: txt.slice(0, 300), handle: String(json?.h || '') };
+    };
+    let up = await postBytes('upload');
+    if (!up.handle) {
+      attempts.push(`upload.facebook.com: ${up.raw}`);
+      up = await postBytes('graph');
     }
-    throw new BadRequestException(`Meta media upload échoué [${attempts.join(' | ')}]`);
+    if (!up.handle) {
+      attempts.push(`graph.facebook.com: ${up.raw}`);
+      throw new BadRequestException(`Meta resumable upload échoué [${attempts.join(' | ')}]`);
+    }
+    return up.handle;
   }
 
   /**

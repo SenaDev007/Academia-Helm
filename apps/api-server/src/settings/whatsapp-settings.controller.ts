@@ -282,7 +282,7 @@ export class WhatsappSettingsController {
     @TenantId() tenantId: string | undefined,
     @CurrentUser() user: any,
     @Req() req: Request,
-    @Body() body?: { templateName: string; to: string; values?: string[]; namedValues?: Record<string, string>; buttonValues?: string[]; preview?: boolean; wabaId?: string; phoneNumberId?: string },
+    @Body() body?: { templateName: string; to: string; values?: string[]; namedValues?: Record<string, string>; buttonValues?: string[]; preview?: boolean; wabaId?: string; phoneNumberId?: string; headerDocumentLink?: string; headerDocumentId?: string },
   ) {
     const tid = this.resolveTid(tenantId, user, req);
     return this.service.testMetaTemplate(tid, body || { templateName: '', to: '' }, user?.id ?? user?.sub);

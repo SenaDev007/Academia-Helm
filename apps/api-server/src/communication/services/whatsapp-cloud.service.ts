@@ -621,7 +621,7 @@ export class WhatsAppCloudService {
     recipient: string,
     phoneNumberId: string,
     ctx: { templateKey?: string; metaName?: string; variables?: Record<string, string> } = {},
-  ): Promise<{ ok: boolean; error?: string; reason?: string }> {
+  ): Promise<{ ok: boolean; error?: string; reason?: string; contactChecked?: boolean; contactStatus?: string | null; contactError?: string }> {
     const phone = String(recipient || '').replace(/\+/g, '').trim();
     if (!phone) return { ok: true };
     const { studentName, className } = this.extractStudentContext(ctx.variables);
@@ -638,6 +638,8 @@ export class WhatsAppCloudService {
         ok: false,
         reason: 'not_whatsapp',
         error: `Numéro hors WhatsApp (détecté le ${known.detectedAt.toISOString().slice(0, 10)}) — consigné dans « Numéros non WhatsApp », aucune nouvelle tentative`,
+        contactChecked: false,
+        contactStatus: known.metaStatus || 'invalid',
       };
     }
 
@@ -656,6 +658,9 @@ export class WhatsAppCloudService {
         ok: false,
         reason: 'not_whatsapp',
         error: `Numéro hors WhatsApp (statut Meta : ${check.status || 'invalid'}) — envoi bloqué (131026), numéro consigné dans « Numéros non WhatsApp »`,
+        contactChecked: check.checked,
+        contactStatus: check.status,
+        contactError: check.error,
       };
     }
     if (check.checked && check.valid) {
@@ -663,12 +668,12 @@ export class WhatsAppCloudService {
       await this.prisma.whatsappInvalidNumber
         .deleteMany({ where: { tenantId, phone } })
         .catch(() => undefined);
-      return { ok: true };
+      return { ok: true, contactChecked: true, contactStatus: check.status };
     }
 
     // 3) Pré-check indisponible (Meta injoignable) → fail-open, ne pas bloquer la production.
     this.logger.warn(`guardRecipientContact : pré-check indisponible (${check.error}) — envoi autorisé pour ${phone}`);
-    return { ok: true };
+    return { ok: true, contactChecked: false, contactStatus: null, contactError: check.error };
   }
 
   /**

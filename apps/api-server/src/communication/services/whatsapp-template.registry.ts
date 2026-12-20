@@ -491,24 +491,21 @@ L'equipe RH`,
     header: 'Vos identifiants',
     body: `Bonjour {{user_name}},
 
-Vos identifiants de connexion a la plateforme de {{school_name}} ont ete crees.
+Votre compte a ete cree sur la plateforme de {{school_name}}.
 
-Identifiant : {{username}}
-Mot de passe temporaire : {{temp_password}}
-Role : {{user_role}}
-Portail : {{portal_url}}
+Pour vous connecter : {{portal_url}}
 
-Pour des raisons de securite, veuillez changer ce mot de passe lors de votre premiere connexion.
+Vos acces personnels vous ont ete communiques par email.
 
 Cordialement,
 L'administration`,
     footer: FOOTER,
     language: 'fr',
     // Variables dans l'ordre d'apparition dans le body (variables nommées Meta v3)
-    bodyVariables: ["user_name", "school_name", "username", "temp_password", "user_role", "portal_url"],
-    bodyPlaceholderCount: 6,
-    callerParamCount: 5,  // bodyVariables sans school_name (auto-injecté)
-    sampleBody: '[Erhel DEGBE],[CSPEB],[MAT001],[TempPass2026],[Enseignant],[https://cspeb.academiahelm.com/login]',
+    bodyVariables: ["user_name", "school_name", "portal_url"],
+    bodyPlaceholderCount: 3,
+    callerParamCount: 2,  // bodyVariables sans school_name (auto-injecté)
+    sampleBody: '[Erhel DEGBE],[CSPEB],[https://cspeb.academiahelm.com/login]',
     // 3 boutons URL dynamiques (subdomain, whatsapp_number, phone_number)
     buttons: BUTTONS_URL,
     buttonParamCount: 3,

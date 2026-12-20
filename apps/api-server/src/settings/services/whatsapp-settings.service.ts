@@ -1139,8 +1139,19 @@ export class WhatsappSettingsService {
         blocked: true,
         errorCode: '131026',
         errorMessage: contactGate.error,
+        contactCheck: {
+          checked: contactGate.contactChecked ?? false,
+          status: contactGate.contactStatus ?? null,
+          error: contactGate.contactError ?? null,
+        },
       };
     }
+
+    result.contactCheck = {
+      checked: contactGate.contactChecked ?? false,
+      status: contactGate.contactStatus ?? null,
+      error: contactGate.contactError ?? null,
+    };
 
     // ── 4. Appel réel Meta (avec auto-retry inversé sur l'erreur #100
     //      « Parameter name is missing or empty » : forme paramétrée opposée) ──

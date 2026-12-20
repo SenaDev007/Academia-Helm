@@ -523,10 +523,75 @@ class _PeriodDetailSheetState extends ConsumerState<_PeriodDetailSheet> {
   List<HrPayrollItem> _items = const <HrPayrollItem>[];
   List<Map<String, dynamic>> _rawItems = const <Map<String, dynamic>>[];
 
+  // ⭐ Séparation par niveau (miroir web level-separation.tsx) — Maternelle &
+  //    Primaire vs Secondaire. Chargés une fois (initState), non bloquants.
+  bool _levelsEnabled = false;
+  Map<String, HrLevelCategory> _staffCategoryById =
+      const <String, HrLevelCategory>{};
+
   @override
   void initState() {
     super.initState();
     _fetch();
+    _loadLevelSeparation();
+  }
+
+  /// ⭐ Séparation par niveau — chargée une fois, non bloquante (miroir web
+  ///    level-separation.tsx) : codes des niveaux activés, puis catégories du
+  ///    personnel (lignes de paie résolues par staffId — repli : Maternelle/
+  ///    Primaire, règle web).
+  Future<void> _loadLevelSeparation() async {
+    try {
+      final List<String> codes =
+          await hrLoadEnabledLevelCodes(ref.read(apiClientProvider).dio);
+      if (!mounted) return;
+      setState(() => _levelsEnabled = hrSecondaryLevelEnabled(codes));
+      if (!_levelsEnabled) return;
+      final List<HrStaff> staffList = await widget.repo.staff(widget.tenantId);
+      if (!mounted) return;
+      final Map<String, HrLevelCategory> map = <String, HrLevelCategory>{};
+      for (final HrStaff s in staffList) {
+        if (s.id.isNotEmpty) map[s.id] = hrStaffCategoryOf(s);
+      }
+      setState(() => _staffCategoryById = map);
+    } catch (_) {
+      // Séparation indisponible — rendu plat conservé (non bloquant).
+    }
+  }
+
+  // ── Séparation par niveau (miroir web level-separation.tsx) ──
+  HrLevelCategory _catFor(String? staffId) => staffId == null
+      ? HrLevelCategory.maternelPrimaire
+      : (_staffCategoryById[staffId] ?? HrLevelCategory.maternelPrimaire);
+
+  /// Sections « Personnel Maternelle / Primaire » puis « Personnel du
+  /// Secondaire » — en-tête omis si le groupe est vide ; les tuiles restent
+  /// strictement identiques au rendu plat.
+  List<Widget> _levelSplitSections<T>(
+    List<T> items,
+    HrLevelCategory Function(T item) categoryOf,
+    Widget Function(T item, int index) tileOf,
+  ) {
+    final ({List<T> maternelPrimaire, List<T> secondaire}) group =
+        hrSplitByLevel<T>(items, categoryOf);
+    return <Widget>[
+      if (group.maternelPrimaire.isNotEmpty) ...<Widget>[
+        HrLevelSectionHeader(
+          category: HrLevelCategory.maternelPrimaire,
+          count: group.maternelPrimaire.length,
+        ),
+        for (int i = 0; i < group.maternelPrimaire.length; i++)
+          tileOf(group.maternelPrimaire[i], i),
+      ],
+      if (group.secondaire.isNotEmpty) ...<Widget>[
+        HrLevelSectionHeader(
+          category: HrLevelCategory.secondaire,
+          count: group.secondaire.length,
+        ),
+        for (int i = 0; i < group.secondaire.length; i++)
+          tileOf(group.secondaire[i], i),
+      ],
+    ];
   }
 
   Future<void> _fetch() async {
@@ -993,6 +1058,26 @@ class _PeriodDetailSheetState extends ConsumerState<_PeriodDetailSheet> {
               message: 'Aucune ligne de paie — lancez « Générer les lignes » '
                   'puis « Calculer ».',
               icon: Icons.badge_outlined,
+            )
+          else if (_levelsEnabled)
+            ..._levelSplitSections<HrPayrollItem>(
+              _items,
+              (HrPayrollItem it) => _catFor(it.staffId),
+              // Index d'ORIGINE requis : _rawItems (attendanceDetail,
+              // payrollDocument) est aligné sur _items — indexOf le retrouve
+              // après la séparation.
+              (HrPayrollItem it, int i) => _ItemTile(
+                it,
+                attendanceCell:
+                    _buildAttendanceCell(it, _items.indexOf(it)),
+                issuedDoc: _issuedDocument(_items.indexOf(it)),
+                busy: _busy,
+                onCalculate: () => _runItemAction(it, calculate: true),
+                onMarkReceived: () => _runItemAction(it, calculate: false),
+                onPayslip: () => _payslipPdf(it),
+                onPreviewDoc: () => _previewOfficialDocument(it),
+                onIssueDoc: () => _issueOfficialDocument(it),
+              ),
             )
           else
             for (int i = 0; i < _items.length; i++)

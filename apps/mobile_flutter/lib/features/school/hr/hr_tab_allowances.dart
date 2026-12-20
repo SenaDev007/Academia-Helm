@@ -32,6 +32,14 @@ class _HrAllowancesTabState extends ConsumerState<HrAllowancesTab> {
   List<HrAllowance> _assignments = const <HrAllowance>[];
   List<HrStaff> _staff = const <HrStaff>[];
 
+  // ⭐ Séparation par niveau (miroir web level-separation.tsx) — Maternelle &
+  //    Primaire vs Secondaire. Chargés une fois, non bloquants.
+  //    Particularité : HrAllowance ne porte pas staffId — la catégorie est
+  //    résolue par nom complet (repli : Maternelle/Primaire, règle web).
+  bool _levelsEnabled = false;
+  Map<String, HrLevelCategory> _staffCategoryByName =
+      const <String, HrLevelCategory>{};
+
   @override
   void initState() {
     super.initState();
@@ -59,9 +67,76 @@ class _HrAllowancesTabState extends ConsumerState<HrAllowancesTab> {
         _staff = staff;
         _loading = false;
       });
+      // ⭐ Séparation par niveau — catégories par collaborateur (non bloquant,
+      //    miroir web level-separation.tsx ; sans niveau → Maternelle/Primaire).
+      //    Amorçage instantané depuis les actifs déjà chargés.
+      final Map<String, HrLevelCategory> byName = <String, HrLevelCategory>{};
+      for (final HrStaff s in staff) {
+        if (s.fullName.isNotEmpty) byName[s.fullName] = hrStaffCategoryOf(s);
+      }
+      _staffCategoryByName = byName;
+      hrLoadEnabledLevelCodes(ref.read(apiClientProvider).dio).then((List<String> codes) {
+        if (!mounted) return;
+        setState(() => _levelsEnabled = hrSecondaryLevelEnabled(codes));
+        if (_levelsEnabled) _loadStaffCategories();
+      });
     } catch (_) {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  /// Catégories complètes (tous statuts) — l'annuaire ci-dessus ne charge que
+  /// les actifs alors que des affectations peuvent référencer un collaborateur
+  /// sorti. Même clé que la résolution : le nom complet.
+  Future<void> _loadStaffCategories() async {
+    final String? tenantId = hrTenantId(ref);
+    if (tenantId == null || tenantId.isEmpty || _repo == null) return;
+    try {
+      final List<HrStaff> staffList = await _repo!.staff(tenantId);
+      if (!mounted) return;
+      final Map<String, HrLevelCategory> byName = <String, HrLevelCategory>{};
+      for (final HrStaff s in staffList) {
+        if (s.fullName.isNotEmpty) byName[s.fullName] = hrStaffCategoryOf(s);
+      }
+      setState(() => _staffCategoryByName = byName);
+    } catch (_) {
+      // Repli : la carte des actifs reste en place (non bloquant).
+    }
+  }
+
+  // ── Séparation par niveau (miroir web level-separation.tsx) ──
+  HrLevelCategory _catForName(String? staffName) => staffName == null
+      ? HrLevelCategory.maternelPrimaire
+      : (_staffCategoryByName[staffName] ?? HrLevelCategory.maternelPrimaire);
+
+  /// Sections « Personnel Maternelle / Primaire » puis « Personnel du
+  /// Secondaire » — en-tête omis si le groupe est vide ; les tuiles restent
+  /// strictement identiques au rendu plat.
+  List<Widget> _levelSplitSections<T>(
+    List<T> items,
+    HrLevelCategory Function(T item) categoryOf,
+    Widget Function(T item, int index) tileOf,
+  ) {
+    final ({List<T> maternelPrimaire, List<T> secondaire}) group =
+        hrSplitByLevel<T>(items, categoryOf);
+    return <Widget>[
+      if (group.maternelPrimaire.isNotEmpty) ...<Widget>[
+        HrLevelSectionHeader(
+          category: HrLevelCategory.maternelPrimaire,
+          count: group.maternelPrimaire.length,
+        ),
+        for (int i = 0; i < group.maternelPrimaire.length; i++)
+          tileOf(group.maternelPrimaire[i], i),
+      ],
+      if (group.secondaire.isNotEmpty) ...<Widget>[
+        HrLevelSectionHeader(
+          category: HrLevelCategory.secondaire,
+          count: group.secondaire.length,
+        ),
+        for (int i = 0; i < group.secondaire.length; i++)
+          tileOf(group.secondaire[i], i),
+      ],
+    ];
   }
 
   // ── Type d'indemnité : création / édition ──
@@ -262,6 +337,21 @@ class _HrAllowancesTabState extends ConsumerState<HrAllowancesTab> {
               message: 'Aucune indemnité affectée à un collaborateur pour l\u2019instant '
                   '— appuyez sur « Affecter une indemnité ».',
               icon: Icons.assignment_outlined,
+            )
+          else if (_levelsEnabled)
+            ..._levelSplitSections<HrAllowance>(
+              // Liste FINALE (plafond de 50 conservé) — la séparation s'applique
+              // après le plafond, comme au rendu plat.
+              _assignments.take(50).toList(),
+              (HrAllowance a) => _catForName(a.staffName),
+              (HrAllowance a, int i) => FadeSlideIn(
+                delay: Duration(milliseconds: (i * 40) % 400),
+                child: _AssignmentTile(
+                  a: a,
+                  onEdit: () => _openAssignmentSheet(assignment: a),
+                  onDelete: () => _deleteAssignment(a),
+                ),
+              ),
             )
           else
             for (int i = 0; i < _assignments.length && i < 50; i++)

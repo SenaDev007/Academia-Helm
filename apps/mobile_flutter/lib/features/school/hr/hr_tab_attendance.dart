@@ -337,6 +337,11 @@ class _HrAttendanceTabState extends ConsumerState<HrAttendanceTab> {
   Map<String, dynamic>? _stats;
   String _date = DateTime.now().toIso8601String().substring(0, 10);
 
+  // ⭐ Séparation par niveau (miroir web level-separation.tsx) — Maternelle &
+  //    Primaire vs Secondaire. Chargé une fois, non bloquant. L'effectif du
+  //    jour (_staff) est catégorisé directement via hrStaffCategoryOf.
+  bool _levelsEnabled = false;
+
   @override
   void initState() {
     super.initState();
@@ -373,6 +378,12 @@ class _HrAttendanceTabState extends ConsumerState<HrAttendanceTab> {
         _dailyStaff = daily;
         _loading = false;
       });
+      // ⭐ Séparation par niveau (miroir web level-separation.tsx) — non
+      //    bloquant ; ne touche pas au chargement existant.
+      hrLoadEnabledLevelCodes(ref.read(apiClientProvider).dio).then((List<String> codes) {
+        if (!mounted) return;
+        setState(() => _levelsEnabled = hrSecondaryLevelEnabled(codes));
+      });
       if (_overtimeStaffId != null) await _loadOvertimes();
     } catch (_) {
       if (mounted) setState(() => _loading = false);
@@ -395,6 +406,36 @@ class _HrAttendanceTabState extends ConsumerState<HrAttendanceTab> {
   int _countStatus(String status) => _rows
       .where((HrAttendanceRow r) => r.status.toUpperCase() == status)
       .length;
+
+  /// Sections « Personnel Maternelle / Primaire » puis « Personnel du
+  /// Secondaire » — en-tête omis si le groupe est vide ; les tuiles restent
+  /// strictement identiques au rendu plat (miroir web level-separation.tsx).
+  List<Widget> _levelSplitSections<T>(
+    List<T> items,
+    HrLevelCategory Function(T item) categoryOf,
+    Widget Function(T item, int index) tileOf,
+  ) {
+    final ({List<T> maternelPrimaire, List<T> secondaire}) group =
+        hrSplitByLevel<T>(items, categoryOf);
+    return <Widget>[
+      if (group.maternelPrimaire.isNotEmpty) ...<Widget>[
+        HrLevelSectionHeader(
+          category: HrLevelCategory.maternelPrimaire,
+          count: group.maternelPrimaire.length,
+        ),
+        for (int i = 0; i < group.maternelPrimaire.length; i++)
+          tileOf(group.maternelPrimaire[i], i),
+      ],
+      if (group.secondaire.isNotEmpty) ...<Widget>[
+        HrLevelSectionHeader(
+          category: HrLevelCategory.secondaire,
+          count: group.secondaire.length,
+        ),
+        for (int i = 0; i < group.secondaire.length; i++)
+          tileOf(group.secondaire[i], i),
+      ],
+    ];
+  }
 
   // Appariement fiable par staffId (avec repli par nom si absent).
   Map<String, HrAttendanceRow> _rowsByStaff() {
@@ -746,6 +787,21 @@ class _HrAttendanceTabState extends ConsumerState<HrAttendanceTab> {
                   'Aucun collaborateur actif — créez les fiches du personnel '
                   'dans l\'onglet Collaborateurs.',
               icon: Icons.people_outline,
+            )
+          else if (_levelsEnabled)
+            ..._levelSplitSections<HrStaff>(
+              _staff,
+              (HrStaff s) => hrStaffCategoryOf(s),
+              (HrStaff s, int i) => FadeSlideIn(
+                delay: Duration(milliseconds: (i * 40) % 400),
+                child: _MarkingTile(
+                  staff: s,
+                  existing: byStaff[s.id],
+                  busy: _busy,
+                  onMark: (String status) =>
+                      _mark(s, status, byStaff[s.id]),
+                ),
+              ),
             )
           else
             for (int i = 0; i < _staff.length; i++)

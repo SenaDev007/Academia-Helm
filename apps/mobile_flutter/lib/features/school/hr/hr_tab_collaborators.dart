@@ -63,6 +63,12 @@ class _HrCollaboratorsTabState extends ConsumerState<HrCollaboratorsTab> {
   bool _secondaryLoading = false;
   String _contractFilter = 'ALL';
 
+  // ⭐ Séparation par niveau (miroir web level-separation.tsx) — Maternelle &
+  //    Primaire vs Secondaire. Chargés une fois, non bloquants.
+  bool _levelsEnabled = false;
+  Map<String, HrLevelCategory> _staffCategoryById =
+      const <String, HrLevelCategory>{};
+
   @override
   void initState() {
     super.initState();
@@ -88,6 +94,18 @@ class _HrCollaboratorsTabState extends ConsumerState<HrCollaboratorsTab> {
       setState(() {
         _staff = staff;
         _loading = false;
+      });
+      // ⭐ Séparation par niveau — carte staffId → catégorie (non bloquant,
+      //    miroir web level-separation.tsx ; sans niveau → Maternelle/Primaire).
+      final Map<String, HrLevelCategory> categories =
+          <String, HrLevelCategory>{};
+      for (final HrStaff s in staff) {
+        if (s.id.isNotEmpty) categories[s.id] = hrStaffCategoryOf(s);
+      }
+      _staffCategoryById = categories;
+      hrLoadEnabledLevelCodes(ref.read(apiClientProvider).dio).then((List<String> codes) {
+        if (!mounted) return;
+        setState(() => _levelsEnabled = hrSecondaryLevelEnabled(codes));
       });
       // Sections secondaires (non bloquantes) — chargées après l'annuaire.
       _loadSecondary();
@@ -126,6 +144,41 @@ class _HrCollaboratorsTabState extends ConsumerState<HrCollaboratorsTab> {
     } catch (_) {
       if (mounted) setState(() => _secondaryLoading = false);
     }
+  }
+
+  // ── Séparation par niveau (miroir web level-separation.tsx) ──
+  HrLevelCategory _catFor(String? staffId) => staffId == null
+      ? HrLevelCategory.maternelPrimaire
+      : (_staffCategoryById[staffId] ?? HrLevelCategory.maternelPrimaire);
+
+  /// Sections « Personnel Maternelle / Primaire » puis « Personnel du
+  /// Secondaire » — en-tête omis si le groupe est vide ; les tuiles restent
+  /// strictement identiques au rendu plat.
+  List<Widget> _levelSplitSections<T>(
+    List<T> items,
+    HrLevelCategory Function(T item) categoryOf,
+    Widget Function(T item, int index) tileOf,
+  ) {
+    final ({List<T> maternelPrimaire, List<T> secondaire}) group =
+        hrSplitByLevel<T>(items, categoryOf);
+    return <Widget>[
+      if (group.maternelPrimaire.isNotEmpty) ...<Widget>[
+        HrLevelSectionHeader(
+          category: HrLevelCategory.maternelPrimaire,
+          count: group.maternelPrimaire.length,
+        ),
+        for (int i = 0; i < group.maternelPrimaire.length; i++)
+          tileOf(group.maternelPrimaire[i], i),
+      ],
+      if (group.secondaire.isNotEmpty) ...<Widget>[
+        HrLevelSectionHeader(
+          category: HrLevelCategory.secondaire,
+          count: group.secondaire.length,
+        ),
+        for (int i = 0; i < group.secondaire.length; i++)
+          tileOf(group.secondaire[i], i),
+      ],
+    ];
   }
 
   List<HrStaff> get _filtered {
@@ -493,6 +546,18 @@ class _HrCollaboratorsTabState extends ConsumerState<HrCollaboratorsTab> {
                   'ou lancez l\u2019assistant d\u2019embauche pour créer le premier dossier.',
               icon: Icons.people_outline,
             )
+          else if (_levelsEnabled)
+            ..._levelSplitSections<HrStaff>(
+              filtered,
+              (HrStaff s) => hrStaffCategoryOf(s),
+              (HrStaff s, int i) => FadeSlideIn(
+                delay: Duration(milliseconds: (i * 40) % 400),
+                child: _StaffTile(
+                  s,
+                  onOpen: () => _openDetail(s),
+                ),
+              ),
+            )
           else
             for (int i = 0; i < filtered.length; i++)
               FadeSlideIn(
@@ -572,14 +637,27 @@ class _HrCollaboratorsTabState extends ConsumerState<HrCollaboratorsTab> {
             ),
           ),
           const SizedBox(height: 12),
-          for (int i = 0; i < filtered.length; i++)
-            FadeSlideIn(
-              delay: Duration(milliseconds: (i * 30) % 360),
-              child: _StaffTile(
-                filtered[i],
-                onOpen: () => _openDetail(filtered[i]),
+          if (_levelsEnabled)
+            ..._levelSplitSections<HrStaff>(
+              filtered,
+              (HrStaff s) => hrStaffCategoryOf(s),
+              (HrStaff s, int i) => FadeSlideIn(
+                delay: Duration(milliseconds: (i * 30) % 360),
+                child: _StaffTile(
+                  s,
+                  onOpen: () => _openDetail(s),
+                ),
               ),
-            ),
+            )
+          else
+            for (int i = 0; i < filtered.length; i++)
+              FadeSlideIn(
+                delay: Duration(milliseconds: (i * 30) % 360),
+                child: _StaffTile(
+                  filtered[i],
+                  onOpen: () => _openDetail(filtered[i]),
+                ),
+              ),
         ],
       ),
     );
@@ -680,6 +758,22 @@ class _HrCollaboratorsTabState extends ConsumerState<HrCollaboratorsTab> {
                   'Aucun contrat pour ce filtre — créez un contrat depuis la fiche '
                   'd\u2019un collaborateur (Personnel) ou relancez l\u2019assistant d\u2019embauche.',
               icon: Icons.work_outline,
+            )
+          else if (_levelsEnabled)
+            ..._levelSplitSections<HrContract>(
+              contracts,
+              (HrContract c) => _catFor(c.staffId),
+              (HrContract c, int i) => FadeSlideIn(
+                delay: Duration(milliseconds: (i * 30) % 360),
+                child: _ContractTile(
+                  c: c,
+                  onRenew: () => _renewCdd(c),
+                  onClose: () => _closeCdd(c),
+                  onRequalify: () => _requalify(c),
+                  onChain: () => _showCddChain(c),
+                  onPdf: () => _generateContractPdf(c),
+                ),
+              ),
             )
           else
             for (int i = 0; i < contracts.length; i++)

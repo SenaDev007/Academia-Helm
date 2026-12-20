@@ -43,6 +43,12 @@ class _HrLeavesTabState extends ConsumerState<HrLeavesTab> {
   List<HrStaff> _staff = const <HrStaff>[];
   String? _statusFilter;
 
+  // ⭐ Séparation par niveau (miroir web level-separation.tsx) — Maternelle &
+  //    Primaire vs Secondaire. Chargés une fois, non bloquants.
+  bool _levelsEnabled = false;
+  Map<String, HrLevelCategory> _staffCategoryById =
+      const <String, HrLevelCategory>{};
+
   @override
   void initState() {
     super.initState();
@@ -66,9 +72,76 @@ class _HrLeavesTabState extends ConsumerState<HrLeavesTab> {
         _staff = staff;
         _loading = false;
       });
+      // ⭐ Séparation par niveau — carte staffId → catégorie (non bloquant,
+      //    miroir web level-separation.tsx ; sans niveau → Maternelle/Primaire).
+      //    Amorçage instantané depuis les actifs déjà chargés.
+      final Map<String, HrLevelCategory> categories =
+          <String, HrLevelCategory>{};
+      for (final HrStaff s in staff) {
+        if (s.id.isNotEmpty) categories[s.id] = hrStaffCategoryOf(s);
+      }
+      _staffCategoryById = categories;
+      hrLoadEnabledLevelCodes(ref.read(apiClientProvider).dio).then((List<String> codes) {
+        if (!mounted) return;
+        setState(() => _levelsEnabled = hrSecondaryLevelEnabled(codes));
+        if (_levelsEnabled) _loadStaffCategories();
+      });
     } catch (_) {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  /// Catégories complètes (tous statuts) — l'annuaire ci-dessus ne charge que
+  /// les actifs alors que l'historique peut référencer un collaborateur sorti.
+  Future<void> _loadStaffCategories() async {
+    final String? tenantId = hrTenantId(ref);
+    if (tenantId == null || tenantId.isEmpty || _repo == null) return;
+    try {
+      final List<HrStaff> staffList = await _repo!.staff(tenantId);
+      if (!mounted) return;
+      final Map<String, HrLevelCategory> map = <String, HrLevelCategory>{};
+      for (final HrStaff s in staffList) {
+        if (s.id.isNotEmpty) map[s.id] = hrStaffCategoryOf(s);
+      }
+      setState(() => _staffCategoryById = map);
+    } catch (_) {
+      // Repli : la carte des actifs reste en place (non bloquant).
+    }
+  }
+
+  // ── Séparation par niveau (miroir web level-separation.tsx) ──
+  HrLevelCategory _catFor(String? staffId) => staffId == null
+      ? HrLevelCategory.maternelPrimaire
+      : (_staffCategoryById[staffId] ?? HrLevelCategory.maternelPrimaire);
+
+  /// Sections « Personnel Maternelle / Primaire » puis « Personnel du
+  /// Secondaire » — en-tête omis si le groupe est vide ; les tuiles restent
+  /// strictement identiques au rendu plat.
+  List<Widget> _levelSplitSections<T>(
+    List<T> items,
+    HrLevelCategory Function(T item) categoryOf,
+    Widget Function(T item, int index) tileOf,
+  ) {
+    final ({List<T> maternelPrimaire, List<T> secondaire}) group =
+        hrSplitByLevel<T>(items, categoryOf);
+    return <Widget>[
+      if (group.maternelPrimaire.isNotEmpty) ...<Widget>[
+        HrLevelSectionHeader(
+          category: HrLevelCategory.maternelPrimaire,
+          count: group.maternelPrimaire.length,
+        ),
+        for (int i = 0; i < group.maternelPrimaire.length; i++)
+          tileOf(group.maternelPrimaire[i], i),
+      ],
+      if (group.secondaire.isNotEmpty) ...<Widget>[
+        HrLevelSectionHeader(
+          category: HrLevelCategory.secondaire,
+          count: group.secondaire.length,
+        ),
+        for (int i = 0; i < group.secondaire.length; i++)
+          tileOf(group.secondaire[i], i),
+      ],
+    ];
   }
 
   List<HrLeave> get _filtered => (_statusFilter == null ||
@@ -255,6 +328,20 @@ class _HrLeavesTabState extends ConsumerState<HrLeavesTab> {
                   'Aucune demande de congé — créez-en une pour un collaborateur '
                   'ou les demandes du portail « Ma Présence & Congés » apparaîtront ici.',
               icon: Icons.event_busy_outlined,
+            )
+          else if (_levelsEnabled)
+            ..._levelSplitSections<HrLeave>(
+              filtered,
+              (HrLeave l) => _catFor(l.staffId),
+              (HrLeave l, int i) => FadeSlideIn(
+                delay: Duration(milliseconds: (i * 40) % 400),
+                child: _LeaveTile(
+                  leave: l,
+                  onApprove: () => _approve(l),
+                  onReject: () => _reject(l),
+                  onDelete: () => _delete(l),
+                ),
+              ),
             )
           else
             for (int i = 0; i < filtered.length; i++)

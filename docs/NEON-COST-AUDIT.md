@@ -230,3 +230,71 @@ aux heures 00/06/12/18 → hors fenêtre).
    (attendu : `SUSPENDED` — le postmaster redémarre pendant les 8 min de
    silence, preuve du scale-to-zero) → critère atteint : *sans utilisateur,
    la base dort ≤ 5 min*. Coût attendu ensuite : **~$5-10/mois**.
+
+---
+
+## 7. Audit sommeil du 20/12/2026 — le worker WhatsApp et 2 relances horaires réveillent tout
+
+> Contexte utilisateur : « mode sommeil activé côté Railway ET côté Neon, personne
+> connecté, pourtant le backend et la base ne dorment pas ». Sondage exhaustif du
+> code (arbre e7a6e987) — tout ce qui programme une tâche, boucle, cron ou
+> healthcheck a été passé en revue (24 fichiers côté API + web + mobiles + VPS).
+
+### 7.1 Coupables identifiés (tous introduits APRÈS l'audit du 13/11)
+
+| # | Fichier | Mécanisme | Réveils/jour | Verdict |
+|---|---|---|---|---|
+| 1 | `communication/services/whatsapp-worker.service.ts` | `setInterval(drain, 2 000)` — findMany `whatsapp_logs QUEUED` **toutes les 2 s, même file vide** | **43 200** | 🔴 réveil PERMANENT — autosuspend 5 min jamais atteint |
+| 2 | `billing/services/subscription-lifecycle.service.ts` | `@Cron(EVERY_HOUR)` — runDailyCheck chaque heure | 24 | 🟠 ~2 h de compute éveillé/jour sans utilisateur |
+| 3 | `docker-compose.prod.yml` (VPS) | healthcheck `curl /api/ready` toutes les 10 s → `SELECT 1` | 8 640 | 🟠 permanent SI ce stack tourne avec l'URL Neon prod |
+
+Le coupable n°1 est l'élément « rentré » avec l'implémentation WhatsApp Cloud
+décembre 2026 : l'ancien audit (§2-§6) avait éradiqué tous les pollers < 6 h,
+le worker WhatsApp les a fait revenir en pire (2 s contre 30 s à l'époque).
+
+### 7.2 Ce qui a été vérifié SAIN (aucune action requise)
+
+- `main.ts` : timers = tâches boot one-shot (ensure-tables, ANALYZE, bootstrap
+  communauté…) + moniteur mémoire 10 min **in-memory** (zéro SQL, zéro réseau) ;
+  aucun self-ping/keep-alive HTTP.
+- `prisma.service.ts` : warmup boot uniquement (1 requête/déploiement) ;
+  keepalives 4 min toujours supprimés (fix 03/11 intact).
+- `/health` (Railway healthcheck) : liveness pure, zéro SQL (fix intact) ;
+  `/api/ready` (SELECT 1) n'est plus pingé par aucune config du dépôt après fix n°3.
+- Dispatchers programmatifs (emails, chat, community, school-email) : timers
+  in-process + balayage 4×/jour (fix 970c148 intact, vérifié dans l'arbre).
+- Crons métier quotidiens : compta 8 h, recovery-reminder 2 h, closure 23 h 59,
+  auto-recovery 3×/jour, RH 7 h, billing 9 h, drafts 2 h, rollovers 2 h/2 h 05,
+  Federis minuit, SaisieMaster 4×/jour — ~10-15 réveils courts/jour, attendus.
+- `helm-connect-bootstrap` : re-sync 6 h (borne d'audit respectée).
+- Guards/caches (`billing.guard` 10 min, `cache.service` 5 min, interceptor 60 s
+  unref) : nettoyage de Maps en mémoire, aucune requête.
+- Web (Vercel) : crons limités à `/api/billing/cron-trigger` 1×/jour ; pas de
+  fonction planifiée Netlify ; pas de workflow GitHub Action `schedule:`.
+- Mobiles (Flutter/Capacitor) : aucun plugin background (workmanager/
+  background_fetch/FCM) — les timers (poll chat 4-5 s, présence 30 s) ne tournent
+  que pendant une session ouverte : activité utilisateur légitime.
+- Desktop (Tauri) : boucle de sync seulement pendant l'exécution de l'app.
+
+### 7.3 Correctifs (commit de ce jour)
+
+| # | Fichier | Avant | Après |
+|---|---|---|---|
+| 1 | `whatsapp-worker.service.ts` | `setInterval(2 s)` permanent | boucle événementielle adaptative : signal à l'enfilage (`WhatsAppQueueSignalService`, drain immédiat, latence inchangée) → fenêtre active 2 s bornée 2 min → nuit = tick programmé À L'OUVERTURE de la fenêtre 07-20 h → file vide = balayage 6 h → backlog bloqué = 15 min. Ordre des contrôles : fenêtre AVANT espacement/gouverneur |
+| 2 | `subscription-lifecycle.service.ts` | `@Cron(EVERY_HOUR)` | `@Cron('0 */6 * * *')` (4×/jour, aligné balayages ; rattrapage paresseux `catchUpTenant()` garantit le statut à jour à chaque lecture) |
+| 3 | `docker-compose.prod.yml` | healthcheck `/api/ready` 10 s | healthcheck `/health` (liveness pure) 30 s |
+
+Trafic de fond attendu après déploiement : crons métier (~12/j) + balayages 6 h
+(4×/j × 4 dispatchers + helm-connect) + cron Vercel 1×/j ≈ **20-25 réveils
+courts/jour** → compute éveillé ~1-2 h/jour → retour au projection **$5-10/mois**.
+
+### 7.4 Procédure de vérification après déploiement Railway
+
+1. `python3 scripts/neon-probe-top-queries.py 5` — sond générique (top deltas
+   pg_stat_statements sur 5 min) : attendu AUCUNE requête récurrente < 15 min.
+2. Console Neon > compute AcademiaHelm > Suspend after inactivity = **5 min**.
+3. Railway > Deployments : vérifier que le commit de ce jour est bien déployé
+   (l'auto-déploy avait déjà échoué silencieusement une fois, cf. §5).
+4. Si la base ne dort toujours pas ALORS QUE le sond est propre : le pingeur
+   externe « Process A » (cf. §5-§6, jamais identifié) vit hors dépôt —
+   éradication par rotation du mot de passe `neondb_owner` (§6.4.2).

@@ -36,6 +36,7 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../database/prisma.service';
 import { WhatsappQuotaService } from './whatsapp-quota.service';
 import { WhatsappPhoneService } from './whatsapp-phone.service';
+import { WhatsAppQueueSignalService } from './whatsapp-queue-signal.service';
 import {
   getCloudTemplate,
   buildCloudSendComponents,
@@ -127,6 +128,9 @@ export class WhatsAppCloudService {
     private readonly config: ConfigService,
     private readonly quota: WhatsappQuotaService,
     private readonly phone: WhatsappPhoneService,
+    // ⭐ Audit sommeil Neon (2026-12-20) : signal événementiel vers le worker
+    //    à chaque enfilage — remplace le polling 2 s (docs/NEON-COST-AUDIT.md §7).
+    private readonly queueSignal: WhatsAppQueueSignalService,
   ) {}
 
   /** simulation (défaut) | live. */
@@ -286,6 +290,10 @@ export class WhatsAppCloudService {
         ? `Essai gratuit API Cloud (2 offerts par abonnement) — ${params.templateKey}`
         : `Réservation ${params.templateKey}`,
     });
+
+    // ⭐ Audit sommeil Neon (2026-12-20) : drain immédiat piloté par événement
+    //    (le worker ne poll plus la file toutes les 2 s).
+    this.queueSignal.notify();
 
     return { success: true, status: WA_STATUS.QUEUED, logId: log.id };
   }
@@ -535,6 +543,8 @@ export class WhatsAppCloudService {
             where: { id: logId },
             data: { status: WA_STATUS.QUEUED, errorCode: err.code, errorMessage: err.message, retryCount: retries },
           });
+          // Ré-arme le drain événementiel (le message redevient drainable).
+          this.queueSignal.notify();
           return { ok: false, error: err.message, errorCode: err.code };
         }
       }
@@ -547,6 +557,8 @@ export class WhatsAppCloudService {
           where: { id: logId },
           data: { status: WA_STATUS.QUEUED, errorMessage: e?.message?.slice(0, 300), retryCount: retries },
         });
+        // Ré-arme le drain événementiel (le message redevient drainable).
+        this.queueSignal.notify();
         return { ok: false, error: e?.message };
       }
       await this.failLog(logId, log.tenantId, log.creditsReserved ?? 1, 'NETWORK', e?.message?.slice(0, 300));

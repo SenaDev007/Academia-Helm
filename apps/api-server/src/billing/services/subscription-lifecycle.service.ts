@@ -19,7 +19,7 @@
 import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ModuleRef } from '@nestjs/core';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../../database/prisma.service';
 import { EmailService } from '../../communication/services/email.service';
 import { WhatsAppService } from '../../communication/services/whatsapp.service';
@@ -55,7 +55,7 @@ export class SubscriptionLifecycleService {
   ) {}
 
   /**
-   * ⭐ BATCH 210 — Balayage interne HORaire du cycle de vie.
+   * ⭐ BATCH 210 — Balayage interne du cycle de vie.
    *
    * Constat de production (2026-12-03) : le cron EXTERNE
    * (/billing/cron/daily-check, Vercel Cron 06:00) ne s'exécute pas — une
@@ -64,18 +64,25 @@ export class SubscriptionLifecycleService {
    * « lecture seule après grâce » (TenantSuspensionGuard) n'a jamais opéré.
    *
    * Trois dorures désormais :
-   *   1. ce @Cron interne (toutes les heures) — le process API est long-vivant
-   *      (Railway), le @nestjs/schedule est déjà enregistré à la racine ;
+   *   1. ce @Cron interne — le process API est long-vivant (Railway), le
+   *      @nestjs/schedule est déjà enregistré à la racine ;
    *   2. le rattrapage paresseux catchUpTenant() sur chaque lecture du statut
    *      (GET /billing/subscription-status) — voir plus bas ;
    *   3. le cron externe historique, conservé tel quel.
+   *
+   * ⭐ AUDIT SOMMEIL NEON (2026-12-20, docs/NEON-COST-AUDIT.md §7) — ancien
+   *    @Cron(CronExpression.EVERY_HOUR) : 24 réveils de base/jour = ~2 h de
+   *    compute éveillé sans utilisateur (autosuspend 5 min réarmé à chaque
+   *    tick). Ramené à 4×/jour (00/06/12/18, aligné sur les autres balayages
+   *    du système) — le rattrapage paresseux catchUpTenant() garantit de
+   *    toute façon un statut à jour à chaque lecture, cron ou pas.
    */
-  @Cron(CronExpression.EVERY_HOUR)
+  @Cron('0 */6 * * *')
   async hourlyLifecycleSweep(): Promise<void> {
     try {
       await this.runDailyCheck();
     } catch (err: any) {
-      this.logger.error(`Hourly lifecycle sweep failed: ${err.message}`);
+      this.logger.error(`Lifecycle sweep failed: ${err.message}`);
     }
   }
 

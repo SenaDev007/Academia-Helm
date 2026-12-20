@@ -54,8 +54,12 @@ services:
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
       FRONTEND_URL: ${NEXT_PUBLIC_APP_URL:-https://academia-hub.pro}
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:3000/api/ready"]
-      interval: 10s
+      # ⭐ AUDIT SOMMEIL NEON (2026-12-20, docs/NEON-COST-AUDIT.md §7) —
+      #    l'ancien test sur /api/ready (SELECT 1) était exécuté toutes les
+      #    10 s → 8 640 réveils de base/jour si ce stack pointe la Neon prod.
+      #    /health est une liveness pure (aucune requête SQL).
+      test: ["CMD", "curl", "-f", "http://localhost:3000/health"]
+      interval: 30s
       timeout: 5s
       retries: 5
       start_period: 30s

@@ -21,6 +21,28 @@
  *
  * Le claim atomique (UPDATE … WHERE status='QUEUED' RETURNING) garantit qu'un
  * message est envoyé par un seul worker, même avec plusieurs instances.
+ *
+ * ============================================================================
+ * ⭐ AUDIT SOMMEIL NEON (2026-12-20, docs/NEON-COST-AUDIT.md §7) — boucle
+ *    événementielle adaptative (ex-setInterval 2 s) :
+ *    l'ancien `setInterval(drain, 2 000)` interrogeait whatsapp_logs 43 200
+ *    fois/jour MÊME FILE VIDE et maintenait le compute Neon éveillé 24h/24
+ *    (autosuspend 5 min jamais atteint) — avec le backend Railway et Neon en
+ *    mode « sommeil » activé côté utilisateur. Désormais :
+ *      1. ÉVÉNEMENTIEL — chaque enfilage (whatsappLog.create QUEUED) notifie
+ *         le worker via WhatsAppQueueSignalService → drain immédiat, latence
+ *         d'envoi inchangée (la cadence 2 s ne tourne que pendant une fenêtre
+ *         active bornée de 2 min après le dernier enfilage/envoi) ;
+ *      2. FENÊTRE D'ENVOI — si tous les candidats attendent l'ouverture de la
+ *         fenêtre 07-20 h (nuit), le prochain tick est programmé À L'HEURE
+ *         D'OUVERTURE de la fenêtre (aucune requête entre-temps) ;
+ *      3. FILE VIDE → balayage de rattrapage 6 h (aligné sur les autres
+ *         balayages du système, cf. audit coût Neon du 03/11-13/11) ;
+ *      4. BACKLOG BLOQUÉ (gouverneur/limite Meta) → dégradation à 15 min
+ *         tant que rien ne part (le backlog = activité réelle).
+ *    Ordre de vérification inversé : la fenêtre d'envoi est testée AVANT
+ *    l'espacement et le gouverneur → la nuit, un message non urgent est
+ *    écarté sans consommer les requêtes de gouverneur.
  * ============================================================================
  */
 
@@ -29,37 +51,140 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../database/prisma.service';
 import { WhatsAppCloudService, WA_STATUS } from './whatsapp-cloud.service';
 import { WhatsappPhoneService } from './whatsapp-phone.service';
+import { WhatsAppQueueSignalService } from './whatsapp-queue-signal.service';
 
-/**Fuseaux par défaut par code ISO si la table countries n'a pas de timezone (CDC §17.3). */
+/** Fuseaux par défaut par code ISO si la table countries n'a pas de timezone (CDC §17.3). */
 const DEFAULT_TIMEZONES: Record<string, string> = {
   BJ: 'Africa/Porto-Novo', NE: 'Africa/Porto-Novo', // UTC+1
   CI: 'Africa/Abidjan', BF: 'Africa/Abidjan', ML: 'Africa/Bamako', SN: 'Africa/Dakar', TG: 'Africa/Lome', // UTC+0
 };
+
+/** Cadence active : drain toutes les 2 s pendant la fenêtre qui suit un enfilage. */
+const ACTIVE_INTERVAL_MS_DEFAULT = 2_000;
+/** Durée de la fenêtre active après le dernier enfilage ou le dernier envoi. */
+const ACTIVE_WINDOW_MS_DEFAULT = 120_000;
+/** Balayage de rattrapage quand la file est VIDE (aucune requête < 6 h → Neon dort). */
+const IDLE_SWEEP_MS_DEFAULT = 6 * 60 * 60 * 1000;
+/** Cadence dégradée quand un backlog est bloqué sans progresser (gouverneur Meta…). */
+const STALLED_INTERVAL_MS_DEFAULT = 15 * 60 * 1000;
+/** Nb de ticks actifs consécutifs sans aucun envoi avant de dégrader (~30 s). */
+const STALLED_TICKS_THRESHOLD = 15;
+
+/** Résultat d'un tick de drain — pilote la programmation du tick suivant. */
+interface DrainOutcome {
+  /** Nombre de candidats QUEUED vus ce tick. */
+  queued: number;
+  /** Nombre d'appels Meta tentés (claim réussi). */
+  sent: number;
+  /** Candidats écartés uniquement pour attendre la fenêtre d'envoi 07-20 h. */
+  windowBlocked: number;
+  /** fuseaux distincts concernés par l'attente de fenêtre (pour programmer l'ouverture). */
+  windowTimezones: Set<string>;
+}
 
 @Injectable()
 export class WhatsAppWorkerService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(WhatsAppWorkerService.name);
   private timer: NodeJS.Timeout | null = null;
   private running = false;
+  private activeUntil = 0;
+  private stalledTicks = 0;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     private readonly cloud: WhatsAppCloudService,
     private readonly phone: WhatsappPhoneService,
+    private readonly queueSignal: WhatsAppQueueSignalService,
   ) {}
 
   onModuleInit(): void {
-    // Drain toutes les 2 s — léger, indexé sur (status, createdAt).
-    const intervalMs = Number(this.config.get<string>('WHATSAPP_WORKER_INTERVAL_MS', '2000'));
-    this.timer = setInterval(() => {
-      this.drain().catch((e) => this.logger.warn(`drain : ${e?.message}`));
-    }, intervalMs);
-    this.logger.log(`WhatsApp worker démarré (mode ${this.cloud.mode}, drain ${intervalMs} ms)`);
+    // Rattrapage au boot (déploiement/restart) : la file peut contenir des
+    // messages enfilés avant l'arrêt → un drain 20 s après le démarrage.
+    this.activeUntil = Date.now() + this.activeWindowMs;
+    this.queueSignal.register(() => this.notifyEnqueued());
+    this.scheduleNext(20_000);
+    this.logger.log(
+      `WhatsApp worker démarré (mode ${this.cloud.mode}) — boucle événementielle ` +
+      `(active ${this.activeIntervalMs} ms / rattrapage ${Math.round(this.idleSweepMs / 3600000)} h), audit sommeil Neon`,
+    );
   }
 
   onModuleDestroy(): void {
-    if (this.timer) clearInterval(this.timer);
+    if (this.timer) clearTimeout(this.timer);
+  }
+
+  /** Signal produit par WhatsAppCloudService à chaque enfilage QUEUED. */
+  private notifyEnqueued(): void {
+    this.activeUntil = Date.now() + this.activeWindowMs;
+    this.stalledTicks = 0;
+    if (!this.running) this.scheduleNext(0);
+  }
+
+  private get activeIntervalMs(): number {
+    return Math.max(500, Number(this.config.get<string>('WHATSAPP_WORKER_ACTIVE_INTERVAL_MS', String(ACTIVE_INTERVAL_MS_DEFAULT))));
+  }
+
+  private get activeWindowMs(): number {
+    return Math.max(10_000, Number(this.config.get<string>('WHATSAPP_WORKER_ACTIVE_WINDOW_MS', String(ACTIVE_WINDOW_MS_DEFAULT))));
+  }
+
+  private get idleSweepMs(): number {
+    return Math.max(60_000, Number(this.config.get<string>('WHATSAPP_WORKER_IDLE_SWEEP_MS', String(IDLE_SWEEP_MS_DEFAULT))));
+  }
+
+  private get stalledIntervalMs(): number {
+    return Math.max(60_000, Number(this.config.get<string>('WHATSAPP_WORKER_STALLED_INTERVAL_MS', String(STALLED_INTERVAL_MS_DEFAULT))));
+  }
+
+  /** Programme le prochain tick — une seule chaîne de setTimeout auto-réarmée. */
+  private scheduleNext(delayMs: number): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.tick().catch((e) => this.logger.warn(`tick : ${e?.message}`));
+    }, Math.max(0, delayMs));
+    this.timer.unref?.(); // ne doit pas empêcher le process de sortir
+  }
+
+  /** Un tick : drain puis programmation du tick suivant selon l'issue. */
+  private async tick(): Promise<void> {
+    const outcome = await this.drain();
+
+    // ── 1. File vide → balayage de rattrapage 6 h (Neon peut dormir) ──
+    //    Course possible : un enfilage (notifyEnqueued) survenu pendant CE drain
+    //    (après le findMany) → la fenêtre active est armée : on re-tique à la
+    //    cadence active au lieu de retomber dans le balayage 6 h.
+    if (outcome.queued === 0) {
+      if (Date.now() < this.activeUntil) {
+        this.scheduleNext(this.activeIntervalMs);
+        return;
+      }
+      this.activeUntil = 0;
+      this.stalledTicks = 0;
+      this.scheduleNext(this.idleSweepMs);
+      return;
+    }
+
+    // ── 2. Tous les candidats attendent la fenêtre 07-20 h (nuit) →
+    //      programmer le tick À L'OUVERTURE de la fenêtre, zéro requête entre-temps ──
+    if (outcome.windowBlocked === outcome.queued && outcome.sent === 0) {
+      const delay = this.minWindowOpenDelayMs(outcome.windowTimezones);
+      this.scheduleNext(delay ?? this.stalledIntervalMs);
+      return;
+    }
+
+    // ── 3. Backlog qui ne progresse pas (gouverneur/limite Meta) → cadence dégradée ──
+    if (outcome.sent === 0) {
+      this.stalledTicks += 1;
+    } else {
+      this.stalledTicks = 0;
+      this.activeUntil = Date.now() + this.activeWindowMs;
+    }
+    const withinActiveWindow = Date.now() < this.activeUntil;
+    const delay = !withinActiveWindow && this.stalledTicks >= STALLED_TICKS_THRESHOLD
+      ? this.stalledIntervalMs
+      : this.activeIntervalMs;
+    this.scheduleNext(delay);
   }
 
   private get ratePerSecond(): number {
@@ -82,8 +207,9 @@ export class WhatsAppWorkerService implements OnModuleInit, OnModuleDestroy {
     return this.config.get<string>('WHATSAPP_SEND_WINDOW_END', '20:00');
   }
 
-  async drain(): Promise<void> {
-    if (this.running) return;
+  async drain(): Promise<DrainOutcome> {
+    const outcome: DrainOutcome = { queued: 0, sent: 0, windowBlocked: 0, windowTimezones: new Set<string>() };
+    if (this.running) return outcome;
     this.running = true;
     try {
       // Débit global de ce tick : ratePerSecond / (intervalle réel en s) ≈ 1 tick = 2 s.
@@ -96,20 +222,28 @@ export class WhatsAppWorkerService implements OnModuleInit, OnModuleDestroy {
           id: true, tenantId: true, recipient: true, urgent: true, retryCount: true, createdAt: true,
         },
       });
+      outcome.queued = candidates.length;
+      const timezoneCache = new Map<string, string>();
       for (const msg of candidates) {
-        const decision = await this.shouldSendNow(msg.tenantId, msg.recipient, msg.urgent);
+        const decision = await this.shouldSendNow(msg.tenantId, msg.recipient, msg.urgent, timezoneCache);
         if (!decision.ok) {
+          if (decision.reason?.startsWith('hors fenêtre')) {
+            outcome.windowBlocked += 1;
+            outcome.windowTimezones.add(decision.timezone ?? 'Africa/Porto-Novo');
+          }
           continue; // reporté : fenêtre, gouverneur ou espacement
         }
         const result = await this.cloud.callMeta(msg.id);
         if (!result.ok && result.error?.includes('déjà pris')) {
           continue;
         }
+        outcome.sent += 1;
         // échecs non récupérables déjà gérés par callMeta (FAILED + libération).
       }
     } finally {
       this.running = false;
     }
+    return outcome;
   }
 
   /** Décision d'envoi : fenêtre locale, gouverneur 24 h, espacement par parent. */
@@ -117,8 +251,29 @@ export class WhatsAppWorkerService implements OnModuleInit, OnModuleDestroy {
     tenantId: string,
     recipientE164: string,
     urgent: boolean,
-  ): Promise<{ ok: boolean; reason?: string }> {
-    // ── 1. Espacement par destinataire (6 s, toutes écoles — numéro partagé) ──
+    timezoneCache?: Map<string, string>,
+  ): Promise<{ ok: boolean; reason?: string; timezone?: string }> {
+    // ── 1. Fenêtre d'envoi locale 07 h – 20 h (messages non urgents) ──
+    //    ⭐ Testée EN PREMIER (audit sommeil 2026-12-20) : la nuit, un message
+    //    non urgent est écarté sans consommer les requêtes d'espacement et de
+    //    gouverneur — et le worker peut programmer son tick à l'ouverture.
+    if (!urgent) {
+      let timezone = timezoneCache?.get(tenantId);
+      if (!timezone) {
+        timezone = await this.resolveTimezone(tenantId);
+        timezoneCache?.set(tenantId, timezone);
+      }
+      const inWindow = this.isWithinSendWindow(timezone);
+      if (!inWindow) {
+        return {
+          ok: false,
+          reason: `hors fenêtre d'envoi ${this.windowStart}–${this.windowEnd} (${timezone})`,
+          timezone,
+        };
+      }
+    }
+
+    // ── 2. Espacement par destinataire (6 s, toutes écoles — numéro partagé) ──
     if (this.pairDelaySeconds > 0) {
       const since = new Date(Date.now() - this.pairDelaySeconds * 1000);
       const recent = await this.prisma.whatsappLog.findFirst({
@@ -134,7 +289,7 @@ export class WhatsAppWorkerService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    // ── 2. Gouverneur de limite de messagerie Meta (fenêtre glissante 24 h) ──
+    // ── 3. Gouverneur de limite de messagerie Meta (fenêtre glissante 24 h) ──
     const limit = this.metaDailyLimit;
     const since24h = new Date(Date.now() - 24 * 3600 * 1000);
     const distinctGlobal = await this.prisma.$queryRawUnsafe<Array<{ n: bigint }>>(
@@ -164,14 +319,6 @@ export class WhatsAppWorkerService implements OnModuleInit, OnModuleDestroy {
       return { ok: false, reason: 'quotient équitable de l\u2019école atteint (40 % de la limite restante)' };
     }
 
-    // ── 3. Fenêtre d'envoi locale 07 h – 20 h (messages non urgents) ──
-    if (!urgent) {
-      const timezone = await this.resolveTimezone(tenantId);
-      const inWindow = this.isWithinSendWindow(timezone);
-      if (!inWindow) {
-        return { ok: false, reason: `hors fenêtre d'envoi ${this.windowStart}–${this.windowEnd} (${timezone})` };
-      }
-    }
     return { ok: true };
   }
 
@@ -210,5 +357,31 @@ export class WhatsAppWorkerService implements OnModuleInit, OnModuleDestroy {
     } catch {
       return true; // fuseau inconnu : ne pas bloquer les envois
     }
+  }
+
+  /**
+   * Délai (ms) jusqu'à la prochaine ouverture de la fenêtre d'envoi, fuseau le
+   * plus tôt parmi les tenants en attente (borne 24 h ; +30 s de marge pour
+   * être sûr d'être DANS la fenêtre au réveil).
+   */
+  private minWindowOpenDelayMs(timezones: Set<string>): number | null {
+    if (!timezones.size) return null;
+    let best: number | null = null;
+    for (const timezone of timezones) {
+      try {
+        const parts = new Intl.DateTimeFormat('fr-FR', {
+          timeZone: timezone, hour: '2-digit', minute: '2-digit', hour12: false,
+        }).format(new Date());
+        const [h, m] = parts.split(':').map((x) => parseInt(x, 10));
+        const nowMin = h * 60 + m;
+        const [sh, sm] = this.windowStart.split(':').map((x) => parseInt(x, 10));
+        const startMin = sh * 60 + sm;
+        let deltaMin = (startMin - nowMin + 1440) % 1440;
+        if (deltaMin === 0) deltaMin = 1440; // ouverture = maintenant (déjà passée au filtre) → demain
+        const delayMs = deltaMin * 60_000 + 30_000;
+        if (best === null || delayMs < best) best = delayMs;
+      } catch { /* fuseau inconnu → ignoré */ }
+    }
+    return best;
   }
 }

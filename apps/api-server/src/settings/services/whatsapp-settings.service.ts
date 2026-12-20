@@ -1317,31 +1317,55 @@ export class WhatsappSettingsService {
     const buf = Buffer.from(base64, 'base64');
     const attempts: string[] = [];
 
-    // 1. APP_ID : env sinon découverte via le jeton (GET /me puis /{me}/applications).
+    // 1. APP_ID : env sinon découverte via le jeton — plusieurs chemins :
+    //    /{me}/applications → /{me}/businesses → /{biz}/applications|/apps →
+    //    /{WABA} owner_business(_info) → /{biz}/applications|/apps.
     let appId = this.config.get<string>('WHATSAPP_APP_ID', '').trim();
     if (!appId) {
-      const meCtrl = new AbortController();
-      const meT = setTimeout(() => meCtrl.abort(), 15000);
-      const meRes = await fetch(`https://graph.facebook.com/${api}/me?access_token=${encodeURIComponent(token)}`, { signal: meCtrl.signal });
-      clearTimeout(meT);
-      const meTxt = await meRes.text();
-      attempts.push(`me: ${meTxt.slice(0, 160)}`);
-      let meId = '';
-      try { meId = String(JSON.parse(meTxt)?.id || ''); } catch { /* non JSON */ }
+      const gGet = async (path: string): Promise<any> => {
+        const c = new AbortController();
+        const t = setTimeout(() => c.abort(), 15000);
+        const r = await fetch(`https://graph.facebook.com/${api}/${path}`, { headers: { Authorization: `Bearer ${token}` }, signal: c.signal });
+        clearTimeout(t);
+        const txt = await r.text();
+        attempts.push(`${path.split('?')[0]}: ${txt.slice(0, 200)}`);
+        try { return JSON.parse(txt); } catch { return {}; }
+      };
+      const pick = (j: any): string => {
+        const id = String(j?.data?.[0]?.id || '');
+        return /^\d+$/.test(id) ? id : '';
+      };
+      const tryList = async (paths: string[]): Promise<string> => {
+        for (const p of paths) {
+          const id = pick(await gGet(p));
+          if (id) return id;
+        }
+        return '';
+      };
+      const me = await gGet('me?fields=id,name');
+      const meId = String(me?.id || '');
       if (meId) {
-        const appCtrl = new AbortController();
-        const appT = setTimeout(() => appCtrl.abort(), 15000);
-        const appRes = await fetch(`https://graph.facebook.com/${api}/${meId}/applications?access_token=${encodeURIComponent(token)}`, { signal: appCtrl.signal });
-        clearTimeout(appT);
-        const appTxt = await appRes.text();
-        attempts.push(`applications: ${appTxt.slice(0, 200)}`);
-        let appList: any[] = [];
-        try { appList = JSON.parse(appTxt)?.data || []; } catch { /* non JSON */ }
-        appId = String(appList[0]?.id || '');
+        appId = await tryList([`${meId}/applications?fields=id,name&limit=5`]);
+        if (!appId) {
+          const bizs = await gGet(`${meId}/businesses?fields=id,name&limit=5`);
+          for (const biz of (bizs?.data || []).slice(0, 2)) {
+            const bid = String(biz?.id || '');
+            if (!bid) continue;
+            appId = await tryList([`${bid}/applications?fields=id,name&limit=5`, `${bid}/apps?fields=id,name&limit=5`]);
+            if (appId) break;
+          }
+        }
+        if (!appId) {
+          const waba = await gGet(`${_wabaId}?fields=owner_business,owner_business_info`);
+          const oid = String(waba?.owner_business?.id || waba?.owner_business_info?.id || waba?.owner_business || '');
+          if (oid && /^\d+$/.test(oid)) {
+            appId = await tryList([`${oid}/applications?fields=id,name&limit=5`, `${oid}/apps?fields=id,name&limit=5`]);
+          }
+        }
       }
     }
     if (!appId) {
-      throw new BadRequestException(`APP_ID Meta introuvable pour l'upload resumable [${attempts.join(' | ')}] — configurez WHATSAPP_APP_ID.`);
+      throw new BadRequestException(`APP_ID Meta introuvable pour l'upload resumable [${attempts.join(' | ')}] — configurez WHATSAPP_APP_ID (App Dashboard Meta).`);
     }
 
     // 2. Session d'upload (file_length en octets + file_type MIME).

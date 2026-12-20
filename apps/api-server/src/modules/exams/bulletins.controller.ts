@@ -1397,7 +1397,15 @@ export class BulletinsController {
     let pdfUrl: string | null = null;
     let fallbackShareToken: string | null = null;
     try {
-      const key = `bulletins/${resolvedTenantId}/${studentId || 'eleve'}/bulletin-${(body.periodId || 'periode')}${body.evaluationTypeId ? `-${body.evaluationTypeId}` : ''}.pdf`;
+      // ⭐ FIX CACHE CDN (20/12) — clé UNIQUE par envoi (horodatage) : l'ancienne
+      //    clé stable {période}-{évaluation}.pdf était écrasée à chaque envoi
+      //    mais le CDN (downloads.academiahelm.com) continuait de servir les
+      //    ANCIENS octets (prouvé : MD5 identique 16:16 vs 16:32) — Meta comme
+      //    le parent pouvaient recevoir un bulletin périmé (ex. gabarit sans
+      //    notes). L'archive du portail parent (persistBulletinDocument) garde
+      //    sa clé stable : le portail affiche toujours la dernière version.
+      const stamp = Date.now();
+      const key = `bulletins/${resolvedTenantId}/${studentId || 'eleve'}/bulletin-${(body.periodId || 'periode')}${body.evaluationTypeId ? `-${body.evaluationTypeId}` : ''}-${stamp}.pdf`;
       const stored = await this.storageService.uploadBuffer(buffer, key);
       if (typeof stored === 'string' && /^https?:\/\//.test(stored)) pdfUrl = stored;
     } catch {

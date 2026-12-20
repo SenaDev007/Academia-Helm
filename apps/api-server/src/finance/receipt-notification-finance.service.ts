@@ -501,7 +501,10 @@ export class ReceiptNotificationFinanceService {
       let __header_document_link: string | undefined;
       if (!__header_document_handle && params.pdfBuffer?.length) {
         try {
-          const key = `recus/${params.tenantId}/${params.transactionId}/recu-${params.receiptNumber}.pdf`;
+          // ⭐ FIX CACHE CDN (20/12) — clé horodatée : le CDN servait sinon les
+          //    octets d'un ANCIEN rendu (même clé stable écrasée). Chaque envoi
+          //    reçoit une URL unique → Meta et le parent obtiennent le PDF exact.
+          const key = `recus/${params.tenantId}/${params.transactionId}/recu-${params.receiptNumber}-${Date.now()}.pdf`;
           const stored = await this.storageService.uploadBuffer(params.pdfBuffer, key);
           if (typeof stored === 'string' && /^https:\/\//.test(stored)) {
             __header_document_link = stored;

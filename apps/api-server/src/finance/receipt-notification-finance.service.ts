@@ -25,7 +25,11 @@ import { WhatsAppService } from '../communication/services/whatsapp.service';
 import { WhatsAppCloudService } from '../communication/services/whatsapp-cloud.service';
 import { SmsService } from '../communication/services/sms.service';
 import { ReceiptFinanceService } from './receipt-finance.service';
-import { StorageService } from '../../common/services/storage.service';
+// ⭐ FIX CRASH-LOOP PROD (20/12, 1.0.149) — l'import était '../../common/services/
+//    storage.service' : depuis src/finance (1 niveau sous src), '../..' remonte
+//    AU-DESSUS de src → MODULE_NOT_FOUND au boot (builder SWC = aucune vérif de
+//    résolution, le build passait et l'app crash-loopait). Chemin correct : '../…'.
+import { StorageService } from '../common/services/storage.service';
 import { renderReceiptEmail } from './receipt-email-templates';
 import { HelmConnectFinanceNotificationService } from './helm-connect-finance-notification.service';
 // ⭐ 2026-11-26 (retour promoteur) — signature par rôle : les reçus sont signés

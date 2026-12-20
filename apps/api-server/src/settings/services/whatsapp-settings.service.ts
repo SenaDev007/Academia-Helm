@@ -1385,24 +1385,35 @@ export class WhatsappSettingsService {
         }
       }
     }
-    if (!appId) {
-      throw new BadRequestException(`APP_ID Meta introuvable pour l'upload resumable [${attempts.join(' | ')}] — configurez WHATSAPP_APP_ID (App Dashboard Meta).`);
-    }
+    // ⭐ 1.0.140 — si l'APP_ID reste introuvable (aucun chemin de découverte),
+    //    le nœud littéral « app » (l'app qui a émis le jeton) accepte aussi
+    //    /uploads — variante documentée de la Resumable Upload API.
 
     // 2. Session d'upload (file_length en octets + file_type MIME).
-    const sCtrl = new AbortController();
-    const sT = setTimeout(() => sCtrl.abort(), 20000);
-    const sRes = await fetch(
-      `https://graph.facebook.com/${api}/${appId}/uploads?file_length=${buf.length}&file_type=${encodeURIComponent(mime)}&access_token=${encodeURIComponent(token)}`,
-      { method: 'POST', signal: sCtrl.signal },
-    );
-    clearTimeout(sT);
-    const sTxt = await sRes.text();
-    let sJson: any = {};
-    try { sJson = JSON.parse(sTxt); } catch { /* non JSON */ }
-    const sessionId = String(sJson?.id || '');
+    //    Cible : /{APP_ID}/uploads si APP_ID connu, sinon le nœud littéral
+    //    « app/uploads » (l'app émettrice du jeton).
+    const sessionUrls = appId
+      ? [`https://graph.facebook.com/${api}/${appId}/uploads`]
+      : [`https://graph.facebook.com/${api}/app/uploads`];
+    let sessionId = '';
+    let sTxt = '';
+    for (const sUrl of sessionUrls) {
+      const sCtrl = new AbortController();
+      const sT = setTimeout(() => sCtrl.abort(), 20000);
+      const sRes = await fetch(
+        `${sUrl}?file_length=${buf.length}&file_type=${encodeURIComponent(mime)}&access_token=${encodeURIComponent(token)}`,
+        { method: 'POST', signal: sCtrl.signal },
+      );
+      clearTimeout(sT);
+      sTxt = await sRes.text();
+      let sJson: any = {};
+      try { sJson = JSON.parse(sTxt); } catch { /* non JSON */ }
+      sessionId = String(sJson?.id || '');
+      attempts.push(`session ${new URL(sUrl).pathname}: ${sTxt.slice(0, 200)}`);
+      if (sessionId) break;
+    }
     if (!sessionId) {
-      throw new BadRequestException(`Meta uploads session échouée (${sRes.status}) [${sTxt.slice(0, 300)}]`);
+      throw new BadRequestException(`Meta uploads session échouée [${attempts.join(' | ')}]`);
     }
 
     // 3. Octets bruts → handle { h } (upload.facebook.com, repli graph.facebook.com).

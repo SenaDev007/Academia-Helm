@@ -307,60 +307,39 @@ class _StudentsEnrollmentsTabState extends ConsumerState<StudentsEnrollmentsTab>
     setState(_bulkSelection.clear);
   }
 
+  /// ⭐ 2026-12-21 — ÉDITION via le MÊME WIZARD 5 étapes que la création
+  ///    (miroir exact du web « Éditer / Compléter l'inscription » :
+  ///    StudentEnrollmentForm + initialData). Le promoteur peut modifier à
+  ///    une étape, cliquer « Terminer à cette étape » et finir là — plus
+  ///    d'AlertDialog aux champs partiels.
   Future<void> _openEdit(Enrollment e) async {
     final StudentsController ctrl = ref.read(studentsModuleProvider.notifier);
+    final StudentsState st = ref.read(studentsModuleProvider);
     final String? yearId = await ctrl.currentYearId();
     if (yearId == null || !mounted) return;
-    final Map<String, dynamic>? result = await showDialog<Map<String, dynamic>>(
+    final String? err = await showModalBottomSheet<String>(
       context: context,
-      builder: (BuildContext ctx) => _EditEnrollmentDialog(enrollment: e),
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (BuildContext ctx) => _EnrollmentWizardSheet(
+        yearId: yearId,
+        levels: st.schoolLevels ?? const <SchoolLevelOption>[],
+        classes: st.classes ?? const <ClassNode>[],
+        initial: e,
+      ),
     );
-    if (result == null || !mounted) return;
-    if (result['action'] == 'save') {
-      final Map<String, dynamic> identity =
-          result['identity'] as Map<String, dynamic>;
-      final String? err =
-          await ctrl.repo.updateStudent(e.studentId, identity);
-      if (!mounted) return;
-      if (err != null) {
-        showError(context, err);
-        return;
-      }
-      if (result['repair'] == true) {
-        final String levelId = (result['schoolLevelId'] as String?) ??
-            e.schoolLevelId ??
-            '';
-        final String? err2 = await ctrl.repo.repairEnrollment(
-            studentId: e.studentId,
-            academicYearId: yearId,
-            schoolLevelId: levelId);
-        if (!mounted) return;
-        if (err2 != null) {
-          showError(context, err2);
-          return;
-        }
-      }
-      // Photo — miroir des 3 cas web (suppression / nouvelle photo / rien).
-      final Object? photoAction = result['photoAction'];
-      if (photoAction == 'remove') {
-        final String? errPhoto = await ctrl.repo.deletePhoto(e.studentId);
-        if (!mounted) return;
-        if (errPhoto != null) {
-          showError(context, 'Échec de la suppression de la photo : $errPhoto');
-          return;
-        }
-      } else if (photoAction is String && photoAction.startsWith('data:')) {
-        final String? errPhoto =
-            await ctrl.repo.uploadPhoto(e.studentId, photoAction);
-        if (!mounted) return;
-        if (errPhoto != null) {
-          showError(context, 'Échec de l\u2019upload de la photo : $errPhoto');
-          return;
-        }
-      }
-      showSuccess(context, 'Inscription mise à jour');
-      await ctrl.reloadEnrollments();
+    if (err == null || !mounted) return;
+    if (err.isNotEmpty) {
+      showError(context, err);
+      return;
     }
+    showSuccess(context, 'Inscription mise à jour');
+    await ctrl.reloadEnrollments();
+    await ctrl.reloadStatistics();
   }
 
   Future<void> _openCreateWizard() async {
@@ -414,6 +393,7 @@ class _StudentsEnrollmentsTabState extends ConsumerState<StudentsEnrollmentsTab>
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -1238,334 +1218,25 @@ class _RowActions extends StatelessWidget {
     );
   }
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Modal « Éditer / Compléter » — identité + réparation d'inscription
-// (équivalent mobile du mode édition du wizard web)
-// ─────────────────────────────────────────────────────────────────────────────
-
-class _EditEnrollmentDialog extends StatefulWidget {
-  const _EditEnrollmentDialog({required this.enrollment});
-
-  final Enrollment enrollment;
-
-  @override
-  State<_EditEnrollmentDialog> createState() => _EditEnrollmentDialogState();
-}
-
-class _EditEnrollmentDialogState extends State<_EditEnrollmentDialog> {
-  // ⭐ Préremplissage depuis les champs d'identité BRUTS du modèle (plus de
-  //    parse fragile de studentName — noms composés gérés correctement).
-  late final TextEditingController _firstName = TextEditingController(
-      text: widget.enrollment.studentFirstName);
-  late final TextEditingController _lastName =
-      TextEditingController(text: widget.enrollment.studentLastName);
-  final TextEditingController _npiCtrl = TextEditingController();
-  final TextEditingController _addressCtrl = TextEditingController();
-  String _gender = '';
-  bool _repair = false;
-
-  // Photo — 3 cas distincts (miroir exact du FIX 2026-09-23 web) :
-  //   1. SUPPRIMÉE (bouton Retirer alors qu'une photo existait) → DELETE /photo.
-  //   2. NOUVELLE (data URL différente de l'existante) → POST /upload-photo.
-  //   3. INCHANGÉE → rien (évite de réécrire la même photo).
-  String? _photoPreview;
-  bool _photoBusy = false;
-  final ImagePicker _imagePicker = ImagePicker();
-  String get _initialPhoto => widget.enrollment.photoUrl ?? '';
-
-  @override
-  void initState() {
-    super.initState();
-    _photoPreview = _initialPhoto;
-  }
-
-  /// Action photo à exécuter après la sauvegarde (null = rien, comme le web).
-  String? get _photoAction {
-    final String current = _photoPreview ?? '';
-    if (current.isEmpty && _initialPhoto.isNotEmpty) return 'remove';
-    if (current.isNotEmpty &&
-        current != _initialPhoto &&
-        current.startsWith('data:')) {
-      return current;
-    }
-    return null;
-  }
-
-  Future<void> _pickPhoto(ImageSource source) async {
-    setState(() => _photoBusy = true);
-    try {
-      final XFile? file = await _imagePicker.pickImage(
-        source: source,
-        maxWidth: 600,
-        imageQuality: 80,
-      );
-      if (file == null) {
-        if (mounted) setState(() => _photoBusy = false);
-        return;
-      }
-      final List<int> bytes = await file.readAsBytes();
-      if (!mounted) return;
-      // ⭐ format officiel 3:4 (450×600) — recadrage centré
-      final String cropped = await cropToIdPhotoFormat(
-          'data:image/jpeg;base64,${base64Encode(bytes)}');
-      if (!mounted) return;
-      setState(() {
-        _photoPreview = cropped;
-        _photoBusy = false;
-      });
-    } catch (e) {
-      if (mounted) {
-        setState(() => _photoBusy = false);
-        showError(context, 'Impossible d\u2019accéder à la caméra/galerie : $e');
-      }
-    }
-  }
-
-  Widget _photoWidget(double size) {
-    final String p = _photoPreview ?? '';
-    if (p.isEmpty) {
-      return Container(
-        height: size,
-        width: size,
-        decoration: const BoxDecoration(
-          shape: BoxShape.circle,
-          color: Color(0xFFF1F5F9),
-        ),
-        child: Icon(Icons.person_outline, size: size * 0.4,
-            color: HelmPalette.borderInput),
-      );
-    }
-    if (p.startsWith('data:')) {
-      return Container(
-        height: size,
-        width: size,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          border: Border.all(color: const Color(0xFFBFDBFE), width: 3),
-          image: DecorationImage(
-            image: MemoryImage(base64Decode(p.split(',').last)),
-            fit: BoxFit.cover,
-          ),
-        ),
-      );
-    }
-    return Container(
-      height: size,
-      width: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        border: Border.all(color: const Color(0xFFBFDBFE), width: 3),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Image.network(
-        p,
-        fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => const Icon(Icons.person_outline,
-            size: 34, color: HelmPalette.borderInput),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      title: Text('Éditer / Compléter — ${widget.enrollment.studentName}',
-          style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
-      content: SizedBox(
-        width: 420,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              HelmField(
-                  label: 'Prénom *', controller: _firstName, hint: 'Prénom'),
-              const SizedBox(height: 10),
-              HelmField(label: 'Nom *', controller: _lastName, hint: 'Nom'),
-              const SizedBox(height: 10),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: HelmSelect(
-                      label: 'Genre',
-                      value: _gender,
-                      items: const <({String value, String label})>[
-                        (value: '', label: '— Sélectionner —'),
-                        (value: 'M', label: 'Masculin'),
-                        (value: 'F', label: 'Féminin'),
-                      ],
-                      onChanged: (String? v) => setState(() => _gender = v ?? ''),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              HelmField(
-                  label: 'NPI',
-                  controller: _npiCtrl,
-                  hint: 'Numéro d\'Identification Personnel'),
-              const SizedBox(height: 10),
-              HelmField(
-                  label: 'Adresse',
-                  controller: _addressCtrl,
-                  hint: 'Ex : Cotonou, Quartier Akpakpa'),
-              const SizedBox(height: 12),
-
-              // ── Photo d'identité (remplacer / retirer, comme le web) ──
-              Row(
-                children: <Widget>[
-                  _photoWidget(72),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        const Text('Photo d\u2019identité',
-                            style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w800,
-                                color: HelmPalette.graphite700)),
-                        const SizedBox(height: 2),
-                        Text(
-                            (_photoPreview ?? '').isEmpty
-                                ? 'Aucune photo — ajoutez-en une depuis le '
-                                    'téléphone.'
-                                : 'Photo actuelle — remplacez-la ou retirez-la.',
-                            style: const TextStyle(
-                                fontSize: 10,
-                                color: HelmPalette.graphite500)),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 6,
-                          children: <Widget>[
-                            PillButton(
-                              label: 'Caméra',
-                              icon: Icons.photo_camera_outlined,
-                              compact: true,
-                              onPressed: _photoBusy
-                                  ? null
-                                  : () => _pickPhoto(ImageSource.camera),
-                            ),
-                            PillButton(
-                              label: 'Galerie',
-                              icon: Icons.photo_library_outlined,
-                              compact: true,
-                              onPressed: _photoBusy
-                                  ? null
-                                  : () => _pickPhoto(ImageSource.gallery),
-                            ),
-                            if ((_photoPreview ?? '').isNotEmpty)
-                              PillButton(
-                                label: 'Retirer',
-                                icon: Icons.delete_outline,
-                                compact: true,
-                                color: const Color(0xFFBE123C),
-                                bg: const Color(0xFFFFF1F2),
-                                border: const Color(0xFFFECDD3),
-                                onPressed: _photoBusy
-                                    ? null
-                                    : () => setState(
-                                        () => _photoPreview = ''),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              CheckboxListTile(
-                value: _repair,
-                onChanged: (bool? v) => setState(() => _repair = v ?? false),
-                controlAffinity: ListTileControlAffinity.leading,
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                title: const Text('Réparer l\'inscription',
-                    style:
-                        TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-                subtitle: const Text(
-                  'Complète ce qui manque (matricule, compte financier) sans '
-                  'rien détruire — utile si l\'inscription a été interrompue.',
-                  style: TextStyle(fontSize: 10.5, height: 1.4),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-      actions: <Widget>[
-        TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Annuler')),
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(<String, dynamic>{
-            'action': 'save',
-            // ⭐ Standard national des noms — normalisation AVANT écriture.
-            'identity': <String, dynamic>{
-              'firstName': helmFormatFirstName(_firstName.text),
-              'lastName': helmFormatLastName(_lastName.text),
-              if (_gender.isNotEmpty) 'gender': _gender,
-              if (_npiCtrl.text.trim().isNotEmpty) 'npi': _npiCtrl.text.trim(),
-              if (_addressCtrl.text.trim().isNotEmpty)
-                'address': _addressCtrl.text.trim(),
-            },
-            'repair': _repair,
-            // 'remove' | data URL | null (inchangée) — miroir des 3 cas web.
-            'photoAction': _photoAction,
-          }),
-          style: TextButton.styleFrom(foregroundColor: HelmPalette.navy600),
-          child: const Text('Enregistrer',
-              style: TextStyle(fontWeight: FontWeight.w800)),
-        ),
-      ],
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Wizard « Nouvelle inscription » — 5 étapes mobiles
-// (identité → photo → responsables → affectation → récap), miroir exact du
-// StudentEnrollmentForm.tsx. La photo est prise à la caméra ou choisie dans
-// la galerie (image_picker, JPEG compressé), puis uploadée en arrière-plan
-// via POST /students/:id/upload-photo — la persistance student_photos est
-// identique au web.
-// Chaîne backend identique : preRegister → admit → guardians (PLAT).
-// ─────────────────────────────────────────────────────────────────────────────
-
-class _GuardianDraft {
-  final TextEditingController firstName = TextEditingController();
-  final TextEditingController lastName = TextEditingController();
-  final TextEditingController phone = TextEditingController();
-  final TextEditingController email = TextEditingController();
-  final TextEditingController address = TextEditingController();
-  String relationship = 'GUARDIAN';
-
-  bool get complete =>
-      firstName.text.trim().isNotEmpty && lastName.text.trim().isNotEmpty;
-
-  void dispose() {
-    firstName.dispose();
-    lastName.dispose();
-    phone.dispose();
-    email.dispose();
-    address.dispose();
-  }
-}
-
 class _EnrollmentWizardSheet extends StatefulWidget {
   const _EnrollmentWizardSheet({
     required this.yearId,
     required this.levels,
     required this.classes,
+    this.initial,
   });
 
   final String yearId;
   final List<SchoolLevelOption> levels;
   final List<ClassNode> classes;
+
+  /// ⭐ Non-null = mode ÉDITION (miroir du FormModal web « Éditer / Compléter
+  ///    l'inscription ») : identité complète préremplie, responsables
+  ///    existants (PUT/DELETE), classe officielle modifiable, et bouton vert
+  ///    « Terminer à cette étape » disponible depuis N'IMPORTE quelle étape —
+  ///    le promoteur peut corriger un seul champ et finir là, sans reparcourir
+  ///    les étapes suivantes (comportement web du 23/11/2026).
+  final Enrollment? initial;
 
   @override
   State<_EnrollmentWizardSheet> createState() => _EnrollmentWizardSheetState();
@@ -1575,6 +1246,9 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
   int _step = 1;
   bool _submitting = false;
   String? _error;
+
+  bool get _isEdit => widget.initial != null;
+  Enrollment get _edit => widget.initial!;
 
   // Identité
   final TextEditingController _firstName = TextEditingController();
@@ -1590,6 +1264,9 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
 
   // Photo (étape 2 du wizard web) — data URL base64 JPEG compressé.
   String? _photoDataUrl;
+  // ⭐ Mode édition : photo EXISTANTE (URL réseau) — 3 cas web (supprimée /
+  //    nouvelle / inchangée) gérés dans _submitEdit.
+  String? _initialPhotoUrl;
   bool _photoBusy = false;
   final ImagePicker _imagePicker = ImagePicker();
 
@@ -1600,6 +1277,51 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
   // Affectation
   String _levelId = '';
   String _classId = '';
+
+  @override
+  void initState() {
+    super.initState();
+    final Enrollment? init = widget.initial;
+    if (init != null) {
+      // ⭐ Mode ÉDITION — préremplissage complet (miroir initialData web).
+      _firstName.text = init.studentFirstName;
+      _lastName.text = init.studentLastName;
+      // ISO → JJ/MM/AAAA pour le picker _pickDate.
+      final String iso = init.dateOfBirth ?? '';
+      if (iso.isNotEmpty) {
+        final DateTime? d = DateTime.tryParse(iso);
+        if (d != null) _birthDate.text = _kIsoDate.format(d);
+      }
+      _placeOfBirth.text = init.placeOfBirth ?? '';
+      _nationality.text = init.nationality ?? '';
+      _npi.text = init.npi ?? '';
+      _educMaster.text = init.educMasterMatricule ?? '';
+      _address.text = init.address ?? '';
+      _gender = init.gender ?? '';
+      _enrollmentType = init.enrollmentType ?? 'NEW';
+      _initialPhotoUrl = init.photoUrl ?? '';
+      // Responsables existants (PUT/DELETE) — liste vide conservée telle quelle.
+      _guardians
+        ..clear()
+        ..addAll(init.guardians.map(_GuardianDraft.fromEnrollment));
+      if (_guardians.isEmpty) _guardians.add(_GuardianDraft());
+      // Classe OFFICIELLE préremplie ; le NIVEAU est dérivé du nœud de classe
+      // (niveau VÉRIDIQUE de la classe — pas de l'enrôlement, cf. fix 147).
+      _classId = init.officialClassId ?? '';
+      if (_classId.isNotEmpty) {
+        for (final ClassNode cl in widget.classes) {
+          if (cl.officialClassId == _classId) {
+            _levelId = cl.levelId ?? init.enrollmentSchoolLevelId ?? init.schoolLevelId ?? '';
+            break;
+          }
+        }
+      }
+      if (_levelId.isEmpty) {
+        _levelId =
+            init.enrollmentSchoolLevelId ?? init.schoolLevelId ?? '';
+      }
+    }
+  }
 
   static const List<({int num, String label})> _steps = <({int num, String label})>[
     (num: 1, label: 'Identité'),
@@ -1733,7 +1455,6 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
       _error = null;
     });
     try {
-      // Anti-doublon (même barrière que le web).
       final StudentsRepository repo =
           ProviderScope.containerOf(context)
               .read(studentsModuleProvider.notifier)
@@ -1741,6 +1462,7 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
       final String isoBirth = _birthDate.text.trim().isEmpty
           ? ''
           : _kIsoDate.parse(_birthDate.text.trim()).toIso8601String();
+      // Anti-doublon (même barrière que le web) — CRÉATION seulement.
       final ({bool strong, List<Map<String, dynamic>> duplicates})? dup =
           await repo.checkIdentityDuplicate(
         firstName: helmFormatFirstName(_firstName.text),
@@ -1842,6 +1564,149 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
     }
   }
 
+  /// ⭐ SOUMISSION ÉDITION (miroir exact du onSubmit web de
+  ///    EnrollmentsContent.tsx, appelable DEPUIS TOUTE étape via le bouton
+  ///    vert « Terminer à cette étape ») :
+  ///    1. PUT /students/:id (identité whitelistée, PAS de photoUrl) ;
+  ///    2. photo — 3 cas web (supprimée → DELETE / nouvelle data URL → POST /
+  ///       inchangée → rien) ;
+  ///    3. repair-enrollment idempotent (classe officielle, matricule,
+  ///       statut, compte financier) AVEC academicClassId + enrollmentType ;
+  ///    4. responsables — PUT existants (guardian + relation), POST nouveaux,
+  ///       DELETE retirés ;
+  ///    Aucun anti-doublon (comme le web en édition).
+  Future<void> _submitEdit() async {
+    if (!_validateStep1() ||
+        !_validateStep3() ||
+        !_validateStep4()) {
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    try {
+      final StudentsRepository repo =
+          ProviderScope.containerOf(context)
+              .read(studentsModuleProvider.notifier)
+              .repo;
+      final String studentId = _edit.studentId;
+
+      // 1. Identité — payload whitelisté identique au web (UpdateStudentPrismaDto
+      //    forbidNonWhitelisted=true : PAS de photoUrl, PAS de matricule).
+      final String? errIdentity = await repo.updateStudent(studentId,
+          <String, dynamic>{
+            'firstName': helmFormatFirstName(_firstName.text),
+            'lastName': helmFormatLastName(_lastName.text),
+            if (_birthDate.text.trim().isNotEmpty)
+              'dateOfBirth':
+                  _kIsoDate.parse(_birthDate.text.trim()).toIso8601String(),
+            if (_gender.isNotEmpty) 'gender': _gender,
+            if (_nationality.text.trim().isNotEmpty)
+              'nationality': _nationality.text.trim(),
+            if (_placeOfBirth.text.trim().isNotEmpty)
+              'placeOfBirth': _placeOfBirth.text.trim(),
+            if (_npi.text.trim().isNotEmpty) 'npi': _npi.text.trim(),
+            if (_address.text.trim().isNotEmpty)
+              'address': _address.text.trim(),
+          });
+      if (errIdentity != null) throw Exception(errIdentity);
+
+      // 2. Photo — 3 cas web.
+      final String initialPhoto = _initialPhotoUrl ?? '';
+      final String? newPhoto = _photoDataUrl;
+      if (newPhoto == null && initialPhoto.isNotEmpty) {
+        // Cas 1 — supprimée via le bouton ✕ de l'étape Photo.
+        final String? errPhoto = await repo.deletePhoto(studentId);
+        if (errPhoto != null) {
+          throw Exception('Échec de la suppression de la photo : $errPhoto');
+        }
+      } else if (newPhoto != null && newPhoto.isNotEmpty) {
+        // Cas 2 — nouvelle photo (data URL) → upload.
+        final String? errPhoto = await repo.uploadPhoto(studentId, newPhoto);
+        if (errPhoto != null) {
+          throw Exception('Échec de l\u2019upload de la photo : $errPhoto');
+        }
+      } // Cas 3 — inchangée → rien.
+
+      // 3. Repair-enrollment idempotent — appelle TOUJOURS (comme le web) :
+      //    met à jour la classe officielle, ré-affecte la section physique,
+      //    complète matricule/statut/compte financier si manquants.
+      final String repairLevelId = _levelId.isNotEmpty
+          ? _levelId
+          : (_edit.enrollmentSchoolLevelId ?? _edit.schoolLevelId ?? '');
+      final String? errRepair = await repo.repairEnrollment(
+        studentId: studentId,
+        academicYearId: widget.yearId,
+        schoolLevelId: repairLevelId,
+        academicClassId: _classId,
+        enrollmentType: _enrollmentType,
+      );
+      if (errRepair != null) throw Exception(errRepair);
+
+      // 4. Responsables — sync complète (PUT / POST / DELETE, miroir web).
+      final Set<String> keptStudentGuardianIds = <String>{};
+      for (final _GuardianDraft g in _guardians) {
+        if (!g.complete) continue;
+        if (g.isExisting) {
+          keptStudentGuardianIds.add(g.studentGuardianId);
+          final String? errUpd = await repo.updateGuardian(
+            studentId: studentId,
+            guardianId: g.guardianId,
+            body: <String, dynamic>{
+              'firstName': g.firstName.text,
+              'lastName': g.lastName.text,
+              'phone': g.phone.text.trim(),
+              'email': g.email.text.trim(),
+              'address': g.address.text.trim(),
+            },
+          );
+          if (errUpd != null) throw Exception('Responsable : $errUpd');
+          final String? errRel = await repo.updateGuardianRelation(
+            studentId: studentId,
+            studentGuardianId: g.studentGuardianId,
+            relationship: g.relationship,
+            isPrimary: g.isPrimary || g == _guardians.first,
+          );
+          if (errRel != null) throw Exception('Relation responsable : $errRel');
+        } else {
+          // Nouveau responsable — POST plat (SANS création de compte parent :
+          // en édition, les comptes se créent dans Familles → Création de
+          // compte, règle web « showParentAccountStep={false} »).
+          final String? errNew = await repo.addGuardian(<String, dynamic>{
+            'studentId': studentId,
+            'firstName': helmFormatFirstName(g.firstName.text),
+            'lastName': helmFormatLastName(g.lastName.text),
+            'relationship': g.relationship,
+            if (g.phone.text.trim().isNotEmpty) 'phone': g.phone.text.trim(),
+            if (g.email.text.trim().isNotEmpty) 'email': g.email.text.trim(),
+            if (g.address.text.trim().isNotEmpty)
+              'address': g.address.text.trim(),
+            'isPrimary': g == _guardians.first,
+            'createAccount': false,
+            'sendCredentials': false,
+          });
+          if (errNew != null) throw Exception('Responsable : $errNew');
+        }
+      }
+      // Responsables retirés de la liste → DELETE (miroir web).
+      for (final EnrollmentGuardian old in _edit.guardians) {
+        if (keptStudentGuardianIds.contains(old.studentGuardianId)) continue;
+        await repo.deleteGuardian(
+            studentId: studentId, studentGuardianId: old.studentGuardianId);
+      }
+
+      if (mounted) Navigator.of(context).pop('');
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _submitting = false;
+          _error = 'Erreur : ${e.toString().replaceFirst('Exception: ', '')}';
+        });
+      }
+    }
+  }
+
   Future<void> _pickDate(TextEditingController ctrl) async {
     final DateTime initial =
         DateTime.tryParse(ctrl.text.split('/').reversed.join('-')) ??
@@ -1880,9 +1745,12 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
                 children: <Widget>[
                   Row(
                     children: <Widget>[
-                      const Expanded(
-                        child: Text('Nouvelle inscription',
-                            style: TextStyle(
+                      Expanded(
+                        child: Text(
+                            _isEdit
+                                ? 'Éditer / Compléter l\'inscription'
+                                : 'Nouvelle inscription',
+                            style: const TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w800,
                                 color: HelmPalette.navy900)),
@@ -1893,6 +1761,16 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
                       ),
                     ],
                   ),
+                  if (_isEdit)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        '${_edit.studentName} — '
+                        '${_edit.matricule ?? _edit.studentCode ?? 'sans matricule'}',
+                        style: const TextStyle(
+                            fontSize: 10.5, color: HelmPalette.graphite500),
+                      ),
+                    ),
                   const SizedBox(height: 6),
                   Row(
                     children: <Widget>[
@@ -1944,6 +1822,31 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
+                    // ⭐ Mode ÉDITION — bannière web « Terminer à cette étape »
+                    //    (StudentEnrollmentForm.tsx 609-618) : le promoteur peut
+                    //    corriger à l'étape de son choix et finir là.
+                    if (_isEdit) ...<Widget>[
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(11),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF0FDF4),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFBBF7D0)),
+                        ),
+                        child: const Text(
+                          'Mode modification : corrigez ce que vous voulez, à '
+                          'l\u2019étape de votre choix, puis cliquez sur '
+                          '« Terminer à cette étape » — inutile de poursuivre '
+                          'les étapes suivantes.',
+                          style: TextStyle(
+                              fontSize: 11,
+                              color: Color(0xFF166534),
+                              height: 1.45),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     if (_error != null) ...<Widget>[
                       Container(
                         width: double.infinity,
@@ -1970,7 +1873,8 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
                 ),
               ),
             ),
-            // Pied : navigation
+            // Pied : navigation — en ÉDITION, bouton vert web
+            // « Terminer à cette étape » valant soumission depuis toute étape.
             Container(
               padding: const EdgeInsets.all(14),
               decoration: const BoxDecoration(
@@ -1978,50 +1882,103 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
                 border:
                     Border(top: BorderSide(color: HelmPalette.borderLight)),
               ),
-              child: Row(
-                children: <Widget>[
-                  Expanded(
-                    child: PillButton(
-                      label: _step == 1 ? 'Annuler' : '← Retour',
-                      onPressed: () {
-                        if (_step == 1) {
-                          Navigator.of(context).pop();
-                        } else {
-                          setState(() => _step--);
-                        }
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    flex: 2,
-                    child: SolidButton(
-                      label: _step == 5
-                          ? (_submitting ? 'Inscription...' : 'Finaliser l\'inscription')
-                          : 'Continuer',
-                      icon: _step == 5 ? Icons.check : null,
-                      isLoading: _submitting,
-                      onPressed: _submitting
-                          ? null
-                          : () {
-                              final bool ok = switch (_step) {
-                                1 => _validateStep1(),
-                                2 => _validateStep2(),
-                                3 => _validateStep3(),
-                                4 => _validateStep4(),
-                                _ => true,
-                              };
-                              if (!ok) return;
-                              if (_step == 5) {
-                                _submit();
+              child: _isEdit
+                  ? Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: PillButton(
+                            label: _step == 1 ? 'Annuler' : '← Retour',
+                            onPressed: _submitting
+                                ? null
+                                : () {
+                                    if (_step == 1) {
+                                      Navigator.of(context).pop();
+                                    } else {
+                                      setState(() => _step--);
+                                    }
+                                  },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          flex: 2,
+                          child: SolidButton(
+                            label: _submitting
+                                ? 'Enregistrement...'
+                                : 'Terminer à cette étape',
+                            icon: Icons.check,
+                            isLoading: _submitting,
+                            onPressed: _submitting ? null : _submitEdit,
+                          ),
+                        ),
+                        if (_step < 5) ...<Widget>[
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: PillButton(
+                              label: 'Continuer ›',
+                              onPressed: _submitting
+                                  ? null
+                                  : () {
+                                      final bool ok = switch (_step) {
+                                        1 => _validateStep1(),
+                                        2 => _validateStep2(),
+                                        3 => _validateStep3(),
+                                        4 => _validateStep4(),
+                                        _ => true,
+                                      };
+                                      if (ok) setState(() => _step++);
+                                    },
+                            ),
+                          ),
+                        ],
+                      ],
+                    )
+                  : Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: PillButton(
+                            label: _step == 1 ? 'Annuler' : '← Retour',
+                            onPressed: () {
+                              if (_step == 1) {
+                                Navigator.of(context).pop();
                               } else {
-                                setState(() => _step++);
+                                setState(() => _step--);
                               }
                             },
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          flex: 2,
+                          child: SolidButton(
+                            label: _step == 5
+                                ? (_submitting
+                                    ? 'Inscription...'
+                                    : 'Finaliser l\'inscription')
+                                : 'Continuer',
+                            icon: _step == 5 ? Icons.check : null,
+                            isLoading: _submitting,
+                            onPressed: _submitting
+                                ? null
+                                : () {
+                                    final bool ok = switch (_step) {
+                                      1 => _validateStep1(),
+                                      2 => _validateStep2(),
+                                      3 => _validateStep3(),
+                                      4 => _validateStep4(),
+                                      _ => true,
+                                    };
+                                    if (!ok) return;
+                                    if (_step == 5) {
+                                      _submit();
+                                    } else {
+                                      setState(() => _step++);
+                                    }
+                                  },
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                ],
-              ),
             ),
           ],
         ),
@@ -2033,7 +1990,13 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
   /// aperçu circulaire, prise caméra, choix galerie, suppression (✕).
   /// La photo est optionnelle — « Aucune photo et caméra inactive : proposer
   /// upload + caméra » comme le web.
-  List<Widget> _buildPhotoStep() => <Widget>[
+  /// ⭐ Mode ÉDITION : la photo EXISTANTE (URL réseau) s'affiche et reste
+  ///    retirable (cas 1 web) ; une nouvelle prise devient data URL (cas 2).
+  List<Widget> _buildPhotoStep() {
+    final String existing = _initialPhotoUrl ?? '';
+    final bool hasNew = _photoDataUrl != null;
+    final bool hasExistingUrl = existing.isNotEmpty && !hasNew;
+    return <Widget>[
         Center(
           child: Column(
             children: <Widget>[
@@ -2043,7 +2006,7 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
                   padding: EdgeInsets.all(40),
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              else if (_photoDataUrl != null) ...<Widget>[
+              else if (hasNew) ...<Widget>[
                 // Aperçu photo si déjà prise + bouton suppression (✕ web).
                 Stack(
                   alignment: Alignment.topRight,
@@ -2083,6 +2046,72 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
                     textAlign: TextAlign.center,
                     style: TextStyle(
                         fontSize: 11, color: HelmPalette.graphite500)),
+              ] else if (hasExistingUrl) ...<Widget>[
+                // ⭐ ÉDITION — photo existante (URL réseau) : aperçu + ✕ pour
+                //    la supprimer (cas 1 web « photo impossible à supprimer »).
+                Stack(
+                  alignment: Alignment.topRight,
+                  children: <Widget>[
+                    Container(
+                      height: 132,
+                      width: 132,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                            color: const Color(0xFFBFDBFE), width: 4),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: Image.network(
+                        existing,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => const Icon(
+                            Icons.person_outline,
+                            size: 52,
+                            color: HelmPalette.borderInput),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Supprimer la photo',
+                      onPressed: () => setState(() => _initialPhotoUrl = ''),
+                      icon: Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFDC2626),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.close,
+                            size: 14, color: Colors.white),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                const Text('Photo actuelle — remplacez-la (caméra/galerie) '
+                    'ou retirez-la.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        fontSize: 11, color: HelmPalette.graphite500)),
+                const SizedBox(height: 14),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: SolidButton(
+                        label: 'Remplacer',
+                        icon: Icons.photo_camera_outlined,
+                        height: 40,
+                        onPressed: () => _pickPhoto(ImageSource.camera),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: PillButton(
+                        label: 'Depuis la galerie',
+                        icon: Icons.photo_library_outlined,
+                        onPressed: () => _pickPhoto(ImageSource.gallery),
+                      ),
+                    ),
+                  ],
+                ),
               ] else ...<Widget>[
                 // Pas de photo : proposer caméra + galerie.
                 Container(
@@ -2144,6 +2173,7 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
           ),
         ),
       ];
+  }
 
   List<Widget> _buildStep1() => <Widget>[
         Row(
@@ -2321,11 +2351,23 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
                       child: HelmSelect(
                         label: 'Relation',
                         value: _guardians[i].relationship,
-                        items: const <({String value, String label})>[
-                          (value: 'GUARDIAN', label: 'Tuteur'),
-                          (value: 'FATHER', label: 'Père'),
-                          (value: 'MOTHER', label: 'Mère'),
-                          (value: 'OTHER', label: 'Autre'),
+                        // ⭐ Les fiches existantes peuvent porter une valeur web
+                        //    (ex: PÈRE/MÈRE) hors de la liste standard — ajoutée
+                        //    dynamiquement pour préserver la donnée à l'affichage.
+                        items: <({String value, String label})>[
+                          const (value: 'GUARDIAN', label: 'Tuteur'),
+                          const (value: 'FATHER', label: 'Père'),
+                          const (value: 'MOTHER', label: 'Mère'),
+                          const (value: 'OTHER', label: 'Autre'),
+                          if (_guardians[i].relationship.isNotEmpty &&
+                              !_guardians[i].relationship.startsWith('GUARDIAN') &&
+                              _guardians[i].relationship != 'FATHER' &&
+                              _guardians[i].relationship != 'MOTHER' &&
+                              _guardians[i].relationship != 'OTHER')
+                            (
+                              value: _guardians[i].relationship,
+                              label: _guardians[i].relationship,
+                            ),
                         ],
                         onChanged: (String? v) =>
                             setState(() => _guardians[i].relationship = v ?? 'GUARDIAN'),
@@ -2337,21 +2379,33 @@ class _EnrollmentWizardSheetState extends State<_EnrollmentWizardSheet> {
             ),
           ),
         ],
-        CheckboxListTile(
-          value: _createParentAccounts,
-          onChanged: (bool? v) =>
-              setState(() => _createParentAccounts = v ?? true),
-          controlAffinity: ListTileControlAffinity.leading,
-          dense: true,
-          contentPadding: EdgeInsets.zero,
-          title: const Text(
-              'Créer les comptes parents et envoyer les identifiants',
-              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-          subtitle: const Text(
-              'Identifiants envoyés par email et Helm Connect ; rattrapable '
-              'dans Familles → Création de compte.',
-              style: TextStyle(fontSize: 10.5, height: 1.4)),
-        ),
+        if (!_isEdit)
+          CheckboxListTile(
+            value: _createParentAccounts,
+            onChanged: (bool? v) =>
+                setState(() => _createParentAccounts = v ?? true),
+            controlAffinity: ListTileControlAffinity.leading,
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: const Text(
+                'Créer les comptes parents et envoyer les identifiants',
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+            subtitle: const Text(
+                'Identifiants envoyés par email et Helm Connect ; rattrapable '
+                'dans Familles → Création de compte.',
+                style: TextStyle(fontSize: 10.5, height: 1.4)),
+          )
+        else
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Text(
+              'Modifiez librement les responsables : les comptes parents '
+              'existants ne sont pas touchés ; un responsable sans compte peut '
+              'en recevoir un dans Familles → Création de compte.',
+              style: TextStyle(fontSize: 10.5, height: 1.4,
+                  color: HelmPalette.graphite500),
+            ),
+          ),
       ];
 
   List<Widget> _buildStep3() => <Widget>[

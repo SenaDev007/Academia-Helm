@@ -514,6 +514,51 @@ class ClassNode {
 // ─────────────────────────────────────────────────────────────────────────────
 // GET /api/students/enrollments — tableau brut (inscription par élève)
 // ─────────────────────────────────────────────────────────────────────────────
+/// ⭐ Responsable légal tel que renvoyé par GET /students/enrollments
+///    (studentGuardians { include guardian }) — utilisé par le wizard d'édition
+///    pour distinguer update (PUT) vs create (POST) vs delete, exactement
+///    comme EnrollmentsContent.tsx côté web.
+class EnrollmentGuardian {
+  final String id; // guardian.id — PUT /students/:sid/guardians/:gid
+  final String studentGuardianId; // junction id — PUT relation / DELETE
+  final String firstName;
+  final String lastName;
+  final String phone;
+  final String email;
+  final String address;
+  final String relationship;
+  final bool isPrimary;
+
+  const EnrollmentGuardian({
+    required this.id,
+    required this.studentGuardianId,
+    required this.firstName,
+    required this.lastName,
+    this.phone = '',
+    this.email = '',
+    this.address = '',
+    this.relationship = 'GUARDIAN',
+    this.isPrimary = false,
+  });
+
+  factory EnrollmentGuardian.fromJson(Map<String, dynamic> json) {
+    final Map<String, dynamic> g = json['guardian'] is Map<String, dynamic>
+        ? json['guardian'] as Map<String, dynamic>
+        : const <String, dynamic>{};
+    return EnrollmentGuardian(
+      id: _s(g['id']) ?? '',
+      studentGuardianId: _s(json['id']) ?? '',
+      firstName: _s(g['firstName']) ?? '',
+      lastName: _s(g['lastName']) ?? '',
+      phone: _s(g['phone']) ?? '',
+      email: _s(g['email']) ?? '',
+      address: _s(g['address']) ?? '',
+      relationship: _s(json['relationship']) ?? _s(g['relationship']) ?? 'GUARDIAN',
+      isPrimary: json['isPrimary'] == true,
+    );
+  }
+}
+
 class Enrollment {
   final String id;
   final String status;
@@ -538,6 +583,18 @@ class Enrollment {
   final String studentStatus;
   final String? photoUrl; // student.photoUrl — aperçu + édition photo
 
+  // ⭐ Wizard d'édition (alignement web StudentEnrollmentForm) — identité
+  //    complète + classe OFFICIELLE + responsables préchargés.
+  final String? dateOfBirth; // ISO
+  final String? placeOfBirth;
+  final String? nationality;
+  final String? npi;
+  final String? educMasterMatricule;
+  final String? address;
+  final String? officialClassId; // academicClass.id (fallback class.officialClassId)
+  final String? enrollmentSchoolLevelId; // student_enrollment.schoolLevelId
+  final List<EnrollmentGuardian> guardians;
+
   const Enrollment({
     required this.id,
     required this.status,
@@ -557,6 +614,15 @@ class Enrollment {
     this.gender,
     this.studentStatus = 'ACTIVE',
     this.photoUrl,
+    this.dateOfBirth,
+    this.placeOfBirth,
+    this.nationality,
+    this.npi,
+    this.educMasterMatricule,
+    this.address,
+    this.officialClassId,
+    this.enrollmentSchoolLevelId,
+    this.guardians = const <EnrollmentGuardian>[],
   });
 
   String get genderLabel {
@@ -573,9 +639,19 @@ class Enrollment {
     final Map<String, dynamic> ac =
         json['academicClass'] is Map<String, dynamic>
             ? json['academicClass'] as Map<String, dynamic>
-            : const {};
+            : const <String, dynamic>{};
     final Map<String, dynamic> level =
         ac['level'] is Map<String, dynamic> ? ac['level'] as Map<String, dynamic> : const {};
+    final List<dynamic> sgList = student['studentGuardians'] is List
+        ? student['studentGuardians'] as List<dynamic>
+        : const <dynamic>[];
+    // Genre normalisé : MALE/FEMALE (DB) → M/F (select du wizard).
+    final String rawGender = _s(student['gender']) ?? '';
+    final String genderNormalized = rawGender == 'MALE'
+        ? 'M'
+        : rawGender == 'FEMALE'
+            ? 'F'
+            : rawGender;
     return Enrollment(
       id: _s(json['id']) ?? '',
       status: _s(json['status']) ?? 'ACTIVE',
@@ -597,9 +673,24 @@ class Enrollment {
       levelLabel: _s(level['label'] ?? level['name']),
       classId: _s(cls['id']),
       schoolLevelId: _s(cls['schoolLevelId']),
-      gender: _s(student['gender']),
+      gender: genderNormalized,
       studentStatus: _s(student['status']) ?? 'ACTIVE',
       photoUrl: _s(student['photoUrl']),
+      dateOfBirth: _s(student['dateOfBirth']),
+      placeOfBirth: _s(student['placeOfBirth']),
+      nationality: _s(student['nationality']),
+      npi: _s(student['npi']),
+      educMasterMatricule: _s(student['educMasterMatricule']),
+      address: _s(student['address']),
+      // ⭐ Priorité academicClass.id (UUID AcademicClass attendu par le
+      //    select classe du wizard) — fallback class.officialClassId.
+      officialClassId: _s(ac['id']) ?? _s(cls['officialClassId']),
+      enrollmentSchoolLevelId: _s(json['schoolLevelId']),
+      guardians: sgList
+          .whereType<Map<String, dynamic>>()
+          .map(EnrollmentGuardian.fromJson)
+          .where((EnrollmentGuardian g) => g.studentGuardianId.isNotEmpty)
+          .toList(),
     );
   }
 }

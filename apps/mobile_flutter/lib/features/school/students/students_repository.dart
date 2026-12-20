@@ -559,17 +559,69 @@ class StudentsRepository {
       _mutate(() => _dio.post<dynamic>('/students/delete-student',
           data: <String, dynamic>{'studentId': studentId}));
 
+  /// ⭐ 2026-12-21 — alignement web : l'édition d'inscription passe aussi la
+  ///    classe OFFICIELLE (AcademicClass) et le type NEW/REPEAT, tous deux
+  ///    acceptés par POST /students/repair-enrollment (comme
+  ///    EnrollmentsContent.tsx côté web).
   Future<String?> repairEnrollment({
     required String studentId,
     required String academicYearId,
     required String schoolLevelId,
+    String? academicClassId,
+    String? enrollmentType,
   }) =>
       _mutate(() => _dio.post<dynamic>('/students/repair-enrollment',
           data: <String, dynamic>{
             'studentId': studentId,
             'academicYearId': academicYearId,
             'schoolLevelId': schoolLevelId,
+            if (academicClassId != null && academicClassId.isNotEmpty)
+              'academicClassId': academicClassId,
+            if (enrollmentType != null && enrollmentType.isNotEmpty)
+              'enrollmentType': enrollmentType,
           }));
+
+  /// ⭐ Wizard d'édition — responsables : update d'un guardian existant
+  ///    (PUT /students/:sid/guardians/:gid) — miroir web apiFetch PUT.
+  Future<String?> updateGuardian({
+    required String studentId,
+    required String guardianId,
+    required Map<String, dynamic> body,
+  }) =>
+      _mutate(() => _dio.put<dynamic>('/students/$studentId/guardians/$guardianId',
+          data: <String, dynamic>{
+            if (body['firstName'] != null)
+              'firstName': helmFormatFirstName(body['firstName']?.toString()),
+            if (body['lastName'] != null)
+              'lastName': helmFormatLastName(body['lastName']?.toString()),
+            if (body['phone'] != null) 'phone': body['phone'],
+            if (body['email'] != null) 'email': body['email'],
+            if (body['address'] != null) 'address': body['address'],
+          }));
+
+  /// ⭐ Wizard d'édition — relation d'un responsable (relationship + isPrimary)
+  ///    (PUT /students/:sid/guardians/relation/:studentGuardianId).
+  Future<String?> updateGuardianRelation({
+    required String studentId,
+    required String studentGuardianId,
+    required String relationship,
+    required bool isPrimary,
+  }) =>
+      _mutate(() => _dio.put<dynamic>(
+          '/students/$studentId/guardians/relation/$studentGuardianId',
+          data: <String, dynamic>{
+            'relationship': relationship,
+            'isPrimary': isPrimary,
+          }));
+
+  /// ⭐ Wizard d'édition — suppression d'un responsable retiré de la liste
+  ///    (DELETE /students/:sid/guardians/:studentGuardianId).
+  Future<String?> deleteGuardian({
+    required String studentId,
+    required String studentGuardianId,
+  }) =>
+      _mutate(() => _dio
+          .delete<dynamic>('/students/$studentId/guardians/$studentGuardianId'));
 
   Future<String?> generateMatricule(String studentId) => _mutate(
       () => _dio.post<dynamic>('/students/identifiers/$studentId/generate?countryCode=BJ'));

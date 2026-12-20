@@ -94,6 +94,12 @@ export class ReceiptNotificationFinanceService {
                 studentGuardians: { include: { guardian: true } },
               },
             },
+            // ⭐ FIX « frais de scolarité 0 FCFA » (retour promoteur 20/12) —
+            //    la décomposition inscription/scolarité du message WhatsApp
+            //    lisait tx.studentAccount.breakdowns… jamais INCLUSE dans la
+            //    requête → 0/0 sur chaque reçu. Même include que le PDF
+            //    (receipt-finance.service.ts).
+            breakdowns: { include: { feeStructure: { select: { feeType: true, name: true, totalAmount: true } } } },
           },
         },
       },
@@ -156,12 +162,17 @@ export class ReceiptNotificationFinanceService {
     }
     // Décomposition par type de frais (même calcul que le reçu PDF —
     // receipt-finance.service.ts : initialAmount par feeStructure.feeType).
+    // ⭐ FIX « frais de scolarité 0 FCFA » (20/12) : l'ENUM Prisma est en
+    //    ANGLAIS (TUITION / INSCRIPTION / REINSCRIPTION) — l'ancien test
+    //    ft.includes('SCOLARITE') ne matchait JAMAIS le libellé TUITION.
+    //    Montant personnalisé (FeeOverride) = adjustedAmount, repli
+    //    initialAmount (même priorité que le PDF).
     const feeSplit = { inscription: 0, scolarite: 0 };
     for (const b of tx.studentAccount?.breakdowns ?? []) {
       const ft = String(b.feeStructure?.feeType || 'OTHER').toUpperCase();
-      const amt = Number(b.initialAmount ?? 0);
+      const amt = Number(b.adjustedAmount ?? b.initialAmount ?? 0);
       if (ft.includes('INSCRIPTION')) feeSplit.inscription += amt;
-      else if (ft.includes('SCOLARITE')) feeSplit.scolarite += amt;
+      else if (ft.includes('TUITION') || ft.includes('SCOLARITE')) feeSplit.scolarite += amt;
     }
 
     // 2. Générer (ou récupérer) le PDF
@@ -527,6 +538,9 @@ export class ReceiptNotificationFinanceService {
           amount_paid: amountStr,
           balance_after: (params.balanceAfter ?? 0).toLocaleString('fr-FR'),
           shop_summary: 'Aucun',
+          // ⭐ FIX « sans nom » (20/12) : nom de fichier lisible affiché par
+          //    WhatsApp sous le document joint.
+          __header_document_filename: `recu-${params.receiptNumber}.pdf`,
           // school_whatsapp_link + school_phone_number : injectés par le
           // service central (branding).
           ...(__header_document_handle ? { __header_document_handle } : {}),

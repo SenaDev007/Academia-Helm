@@ -388,17 +388,30 @@ export class WhatsAppCloudService {
     let schoolPhoneDisplay = '';
     let schoolSubdomain = '';
     try {
+      // ⭐ FIX « Consulter le site » (retour promoteur 20/12) — le bouton des
+      //    modèles pointe vers https://app.academiahelm.com/s/<sous-domaine>
+      //    qui redirige vers https://<sous-domaine>.academiahelm.com. Le vrai
+      //    sous-domaine est celui du TENANT (tenants.subdomain, ex.
+      //    csp-mon-avenir-plus-ndali) — PAS un slug recalculé du sigle :
+      //    « cspmonavenirplusndali » ne correspond à aucun site → bouton mort.
+      const tenant = await this.prisma.tenant.findUnique({
+        where: { id: tenantId },
+        select: { subdomain: true, slug: true },
+      }).catch(() => null);
+      if (tenant?.subdomain) schoolSubdomain = tenant.subdomain;
+      else if (tenant?.slug) schoolSubdomain = tenant.slug;
       const profile = await this.prisma.tenantIdentityProfile.findFirst({
         where: { tenantId, isActive: true },
         orderBy: { version: 'desc' },
         select: { schoolName: true, schoolAcronym: true, whatsapp: true, phonePrimary: true },
       });
       if (profile?.schoolName) schoolName = profile.schoolAcronym || profile.schoolName;
-      // ⭐ 2026-12-20 — sous-domaine du portail école (catalogue v2.1, Tableau 2):
-      //    sigle de l'école en minuscules (ex. CSPEB → cspeb) ; le bouton
-      //    « Consulter le site » pointe vers /s/<sous-domaine> → portail école.
-      const slugSrc = profile?.schoolAcronym || profile?.schoolName || '';
-      schoolSubdomain = slugSrc.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '').slice(0, 30);
+      // Repli : sigle de l'école en minuscules si le tenant n'a pas de
+      // sous-domaine renseigné (ex. CSPEB → cspeb).
+      if (!schoolSubdomain) {
+        const slugSrc = profile?.schoolAcronym || profile?.schoolName || '';
+        schoolSubdomain = slugSrc.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '').slice(0, 30);
+      }
       const rawPhone = profile?.whatsapp || profile?.phonePrimary || '';
       if (rawPhone) {
         const iso = await this.phone.resolveTenantCountryIso(tenantId);

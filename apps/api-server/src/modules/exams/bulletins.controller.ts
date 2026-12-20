@@ -1529,6 +1529,9 @@ export class BulletinsController {
         average_score: averageScore,
         rank_label: rankLabel,
         bulletin_link: pdfUrl || '',
+        // ⭐ FIX « sans nom » (20/12) : nom de fichier lisible du PDF joint
+        //    (affiché par WhatsApp sous le document).
+        __header_document_filename: filename || 'bulletin.pdf',
         ...(headerDocumentHandle ? { __header_document_handle: headerDocumentHandle } : {}),
         ...(headerDocumentLink ? { __header_document_link: headerDocumentLink } : {}),
       },
@@ -1652,19 +1655,57 @@ export class BulletinsController {
     body: any,
   ): Promise<boolean> {
     if (!resolvedTenantId || !body?.studentId || !body?.periodId) return false;
-    const card = await this.prisma.reportCard
-      .findFirst({
-        where: {
-          tenantId: resolvedTenantId,
-          academicYearId,
-          studentId: body.studentId,
-          quarterId: body.periodId,
-        },
+    // ⭐ FIX 2026-12-20 (retour promoteur : « le bulletin envoyé par WhatsApp
+    //    n'a AUCUNE note — seulement l'en-tête du tableau ») — la fiche était
+    //    choisie par { studentId, quarterId } SEUL, sans evaluationTypeId ni
+    //    tri : avec plusieurs fiches par trimestre (Vue par matière + chaque
+    //    évaluation), findFirst renvoyait une fiche SANS ReportCardItems
+    //    (ex. fiche « Vue par matière » jamais alimentée) → subjects=[] →
+    //    PDF vide de notes. Désormais :
+    //      1. le type d'évaluation demandé (body.evaluationTypeId) filtre la
+    //         recherche quand il est fourni (le flux UI sélectionne
+    //         l'évaluation → on rend LA fiche de CETTE évaluation) ;
+    //      2. les fiches candidates sont triées createdAt DESC ;
+    //      3. on PRÉFÈRE toujours une fiche qui PORTE des items (des notes) —
+    //         une fiche vide ne masque plus les données réelles ;
+    //      4. repli : si aucune fiche ne correspond au type demandé, on
+    //         reprend toutes les fiches de la période (avec items en priorité)
+    //         pour ne jamais rendre un bulletin vide quand les notes existent.
+    const cardWhere: any = {
+      tenantId: resolvedTenantId,
+      academicYearId,
+      studentId: body.studentId,
+      quarterId: body.periodId,
+    };
+    if (body.evaluationTypeId) cardWhere.evaluationTypeId = body.evaluationTypeId;
+    let cards: any[] = await this.prisma.reportCard
+      .findMany({
+        where: cardWhere,
         include: {
           items: { include: { subject: { select: { name: true } } } },
         },
+        orderBy: { createdAt: 'desc' },
       })
-      .catch(() => null);
+      .catch(() => []);
+    if (cards.length === 0 && body.evaluationTypeId) {
+      // Repli : le type demandé n'a pas de fiche — toutes les fiches de la
+      // période (avec items en priorité) plutôt qu'un PDF sans notes.
+      const looserWhere: any = { ...cardWhere };
+      delete looserWhere.evaluationTypeId;
+      cards = await this.prisma.reportCard
+        .findMany({
+          where: looserWhere,
+          include: {
+            items: { include: { subject: { select: { name: true } } } },
+          },
+          orderBy: { createdAt: 'desc' },
+        })
+        .catch(() => []);
+    }
+    const withItems = cards.filter(
+      (c: any) => Array.isArray(c.items) && c.items.length > 0,
+    );
+    const card = withItems[0] || cards[0] || null;
     if (!card) return false;
 
     const [student, enrollment, quarter, academicYear, classmates] = await Promise.all([
@@ -1759,7 +1800,32 @@ export class BulletinsController {
         : null;
     const highestAverage = averages.length > 0 ? Math.max(...averages) : null;
     const lowestAverage = averages.length > 0 ? Math.min(...averages) : null;
-    const classSize = averages.length || null;
+    // ⭐ FIX « 21e sur 9 » / « Effectif : 9 » (retour promoteur 20/12) —
+    //    l'effectif affiché doit être celui de la CLASSE (enrôlements réels,
+    //    ex. CP A = 43 élèves), PAS le nombre de fiches du NIVEAU scolaire
+    //    (les fiches sont partagées par level → 9 = artefact). Repli : fiches
+    //    de classe puis fiches du niveau, pour ne jamais afficher 0.
+    let classSize: number | null = null;
+    if (enrollment?.classId) {
+      classSize = await this.prisma.studentEnrollment
+        .count({
+          where: { tenantId: resolvedTenantId, academicYearId, classId: enrollment.classId },
+        })
+        .catch(() => null);
+    }
+    if (!classSize && enrollment?.classId) {
+      classSize = await this.prisma.classStudent
+        .count({
+          where: {
+            tenantId: resolvedTenantId,
+            academicYearId,
+            classId: enrollment.classId,
+            status: 'ACTIVE',
+          },
+        })
+        .catch(() => null);
+    }
+    if (!classSize) classSize = averages.length || null;
 
     const levelCode = String(enrollment?.schoolLevel?.code ?? '').toUpperCase();
     const isMaternelle = levelCode.includes('MAT');

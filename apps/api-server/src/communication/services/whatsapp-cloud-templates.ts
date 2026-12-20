@@ -699,16 +699,32 @@ export function buildCloudSendComponents(
   //    (__header_document_handle) OU lien public direct du PDF
   //    (__header_document_link — https://downloads.academiahelm.com/…). Le
   //    lien évite un upload par envoi quand le PDF est déjà archivé en R2/S3.
+  // ⭐ FIX « sans nom » (retour promoteur 20/12) : sans champ `filename`,
+  //    WhatsApp affiche le document « sans nom » dans la conversation. Le nom
+  //    vient de __header_document_filename (fourni par l'appelant — bulletin
+  //    visé, reçu-<numéro>.pdf…) ; repli : dernier segment du lien public.
+  const rawDocName =
+    variables.__header_document_filename
+    || (variables.__header_document_link
+      ? decodeURIComponent(
+          String(variables.__header_document_link).split('?')[0].split('/').pop() || '',
+        )
+      : '')
+    || def.headerDocLabel
+    || 'document.pdf';
+  const docFilename = /\.[a-z0-9]{2,5}$/i.test(rawDocName)
+    ? rawDocName
+    : `${rawDocName}.pdf`;
   if (def.headerType === 'DOCUMENT' && variables.__header_document_handle) {
     components.push({
       type: 'header',
-      parameters: [{ type: 'document', document: { id: variables.__header_document_handle } }],
+      parameters: [{ type: 'document', document: { id: variables.__header_document_handle, filename: docFilename } }],
     });
   } else if (def.headerType === 'DOCUMENT' && variables.__header_document_link
              && /^https:\/\//.test(variables.__header_document_link)) {
     components.push({
       type: 'header',
-      parameters: [{ type: 'document', document: { link: variables.__header_document_link } }],
+      parameters: [{ type: 'document', document: { link: variables.__header_document_link, filename: docFilename } }],
     });
   }
   const parameters = def.bodyVariables.map((name, idx) => {

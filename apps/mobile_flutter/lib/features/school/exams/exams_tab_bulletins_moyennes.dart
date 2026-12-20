@@ -1033,7 +1033,21 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
     return 'Classe';
   }
 
+  // ⭐ LOT 226 — cache d'identité école : l'envoi groupé construit un payload
+  //    PAR ÉLÈVE (chaque payload appelle _schoolInfo) — sans cache, une classe
+  //    de 30 élèves déclencherait 30 appels /context/bootstrap AVANT l'ouverture
+  //    du dialog de progression. L'identité est stable pendant la vie de l'écran.
+  Map<String, dynamic>? _schoolInfoCache;
+
   Future<Map<String, dynamic>> _schoolInfo() async {
+    final Map<String, dynamic>? cached = _schoolInfoCache;
+    if (cached != null) return cached;
+    final Map<String, dynamic> info = await _schoolInfoUncached();
+    _schoolInfoCache = info;
+    return info;
+  }
+
+  Future<Map<String, dynamic>> _schoolInfoUncached() async {
     try {
       final dynamic data =
           await _repo().rawGet('/context/bootstrap');

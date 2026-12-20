@@ -109,8 +109,12 @@ function buildMetaPayload(
 export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
   {
     // 📄 PDF JOINT (header DOCUMENT — Meta : 1 header max, remplace l'en-tête texte « Reçu de paiement »).
+    // ⭐ 2026-12-20 : bascule metaName → recu_paiement_pdf (Meta : un modèle
+    //    approuvé ne peut pas être édité pour AJOUTER un header DOCUMENT —
+    //    erreur 2388124 verrou 24 h → recréation sous un nouveau nom,
+    //    APPROVED le 20/12 sur WABA 2379627572877752, corps identique).
     templateKey: "recu_paiement",
-    metaName: "recu_paiement",
+    metaName: "recu_paiement_pdf",
     language: 'fr',
     category: 'UTILITY',
     creditCost: 1,
@@ -123,12 +127,13 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
     buttonUrl: "https://app.academiahelm.com/s/{{1}}",
     buttonText: "Consulter le site",
     example: ["M. ADANDE", "CSPEB", "CSPEBE-R-26-00002", "18/12/2026", "Espèces", "Aicha ADANDE", "6ème A", "15 000", "160 000", "20 000", "155 000", "70 500", "105 000", "2 kits scolaires (10 000 FCFA), 3 manuels scolaires (10 500 FCFA) - total boutique 20 500 FCFA", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
-    metaCreationPayload: buildMetaPayload("recu_paiement", 'fr', 'UTILITY', 'DOCUMENT', "Reçu de paiement", "Bonjour {{1}},\n\nNous confirmons la réception de votre paiement à {{2}}.\n\nReçu n° : {{3}}\nDate : {{4}}\nMode de paiement : {{5}}\nÉlève : *{{6}}* ({{7}})\n\nFrais d'inscription / réinscription : {{8}} FCFA\nFrais de scolarité : {{9}} FCFA\nRéduction accordée : {{10}}\nNet à payer : *{{11}}* FCFA\nMontant payé ce jour : *{{12}}* FCFA\nSolde restant : *{{13}}* FCFA\n\nAchats Academia Shop encaissés avec ce paiement : {{14}}\n\nLe reçu PDF officiel détaillé est disponible dans votre espace parent Academia Helm.\n\nWhatsApp de l'école : {{15}}\nAppeler l'école : {{16}}\nCordialement,\nLa Direction", ["M. ADANDE", "CSPEB", "CSPEBE-R-26-00002", "18/12/2026", "Espèces", "Aicha ADANDE", "6ème A", "15 000", "160 000", "20 000", "155 000", "70 500", "105 000", "2 kits scolaires (10 000 FCFA), 3 manuels scolaires (10 500 FCFA) - total boutique 20 500 FCFA", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+    metaCreationPayload: buildMetaPayload("recu_paiement_pdf", 'fr', 'UTILITY', 'DOCUMENT', "Reçu de paiement", "Bonjour {{1}},\n\nNous confirmons la réception de votre paiement à {{2}}.\n\nReçu n° : {{3}}\nDate : {{4}}\nMode de paiement : {{5}}\nÉlève : *{{6}}* ({{7}})\n\nFrais d'inscription / réinscription : {{8}} FCFA\nFrais de scolarité : {{9}} FCFA\nRéduction accordée : {{10}}\nNet à payer : *{{11}}* FCFA\nMontant payé ce jour : *{{12}}* FCFA\nSolde restant : *{{13}}* FCFA\n\nAchats Academia Shop encaissés avec ce paiement : {{14}}\n\nLe reçu PDF officiel détaillé est disponible dans votre espace parent Academia Helm.\n\nWhatsApp de l'école : {{15}}\nAppeler l'école : {{16}}\nCordialement,\nLa Direction", ["M. ADANDE", "CSPEB", "CSPEBE-R-26-00002", "18/12/2026", "Espèces", "Aicha ADANDE", "6ème A", "15 000", "160 000", "20 000", "155 000", "70 500", "105 000", "2 kits scolaires (10 000 FCFA), 3 manuels scolaires (10 500 FCFA) - total boutique 20 500 FCFA", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
   },
   {
-    // 📄 PDF JOINT (header DOCUMENT — Meta : 1 header max, remplace l'en-tête texte « Recu de boutique »).
+    // 📄 PDF JOINT (header DOCUMENT) — ⭐ 2026-12-20 : metaName → recu_boutique_pdf
+    //    (recréation Meta : édition interdite sur modèle approuvé, 2388124).
     templateKey: "recu_boutique",
-    metaName: "recu_boutique",
+    metaName: "recu_boutique_pdf",
     language: 'fr',
     category: 'UTILITY',
     creditCost: 1,
@@ -141,7 +146,7 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
     buttonUrl: "https://app.academiahelm.com/s/{{1}}",
     buttonText: "Consulter le site",
     example: ["M. ADANDE", "CSPEB", "CSPEBE-SHOP-26-00045", "18/12/2026", "Mobile Money", "Aicha ADANDE", "6ème A", "2 kits scolaires (5 000 FCFA l'unité), 3 manuels scolaires (3 500 FCFA l'unité)", "20 500", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
-    metaCreationPayload: buildMetaPayload("recu_boutique", 'fr', 'UTILITY', 'DOCUMENT', "Recu de boutique", "Bonjour {{1}},\n\nNous confirmons votre achat à la boutique de {{2}} (Academia Shop).\n\nReçu n° : {{3}}\nDate : {{4}}\nMode de paiement : {{5}}\nÉlève : *{{6}}* ({{7}})\n\nArticles achetés : {{8}}\nTotal payé : *{{9}}* FCFA\n\nLe reçu PDF officiel détaillé est disponible dans votre espace parent Academia Helm.\n\nWhatsApp de l'école : {{10}}\nAppeler l'école : {{11}}\nCordialement,\nLa Direction", ["M. ADANDE", "CSPEB", "CSPEBE-SHOP-26-00045", "18/12/2026", "Mobile Money", "Aicha ADANDE", "6ème A", "2 kits scolaires (5 000 FCFA l'unité), 3 manuels scolaires (3 500 FCFA l'unité)", "20 500", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+    metaCreationPayload: buildMetaPayload("recu_boutique_pdf", 'fr', 'UTILITY', 'DOCUMENT', "Recu de boutique", "Bonjour {{1}},\n\nNous confirmons votre achat à la boutique de {{2}} (Academia Shop).\n\nReçu n° : {{3}}\nDate : {{4}}\nMode de paiement : {{5}}\nÉlève : *{{6}}* ({{7}})\n\nArticles achetés : {{8}}\nTotal payé : *{{9}}* FCFA\n\nLe reçu PDF officiel détaillé est disponible dans votre espace parent Academia Helm.\n\nWhatsApp de l'école : {{10}}\nAppeler l'école : {{11}}\nCordialement,\nLa Direction", ["M. ADANDE", "CSPEB", "CSPEBE-SHOP-26-00045", "18/12/2026", "Mobile Money", "Aicha ADANDE", "6ème A", "2 kits scolaires (5 000 FCFA l'unité), 3 manuels scolaires (3 500 FCFA l'unité)", "20 500", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
   },
   {
     templateKey: "relance_scolarite_1",
@@ -195,23 +200,32 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
     metaCreationPayload: buildMetaPayload("mise_en_demeure", 'fr', 'UTILITY', 'TEXT', "Mise en demeure finale", "Bonjour {{1}},\n \nAprès plusieurs rappels restés sans suite, nous sommes au regret de vous informer qu'une mise en demeure finale est émise par {{2}} pour les frais scolaires de votre enfant.\n \nÉlève : *{{3}}*\nClasse : {{4}}\nFrais concernés : {{5}}\nSolde restant : *{{6}}* FCFA\nAnnée scolaire : {{7}}\n \nSans régularisation sous 8 jours, des mesures administratives seront engagées : suspension des services de l'établissement et blocage de l'accès aux résultats scolaires.\n \n\nWhatsApp de l'école : {{8}}\nAppeler l'école : {{9}}\nCordialement,\nLa Direction", ["M. ADANDE", "CSPEB", "Aicha ADANDE", "6ème A", "Frais de scolarité - Décembre", "21 000", "2026-2027", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
   },
   {
-    // ⭐ MISE À JOUR v2.1 via edit-template (modèle déjà approuvé sous ce nom) — repasse PENDING.
-    // 📄 PDF JOINT (header DOCUMENT — Meta : 1 header max, remplace l'en-tête texte « Bulletin disponible »).
+    // ⭐ 2026-12-20 — NOUVEAU MODÈLE PROMOTEUR (création bulletin_published_pdf :
+    //    Meta interdit d'éditer un modèle approuvé — erreur 2388124 verrou 24 h ;
+    //    le modèle bulletin_published d'origine (7 vars, sans PDF) reste APPROVED
+    //    en repli jusqu'à la bascule complète).
+    // 📄 PDF JOINT (header DOCUMENT) : le bulletin visé (directeur + enseignant)
+    //    est joint au message + lien de téléchargement {{8}}.
+    //    Corps EXACT du promoteur — 10 variables positionnelles :
+    //    {{1}} parent · {{2}} élève · {{3}} classe · {{4}} période ·
+    //    {{5}} évaluation · {{6}} moyenne · {{7}} rang · {{8}} lien ·
+    //    {{9}} WhatsApp école · {{10}} téléphone école (8-10 injectés par le
+    //    service central : branding + pdfUrl).
     templateKey: "bulletin_published",
-    metaName: "bulletin_published",
+    metaName: "bulletin_published_pdf",
     language: 'fr',
     category: 'UTILITY',
     creditCost: 1,
-    bodyText: "Bonjour {{1}},\n\nLe bulletin de *{{2}}* pour *{{3}}* est désormais disponible à {{4}}.\n\nConsultez et téléchargez le bulletin complet ici : {{5}}\nCe lien sécurisé reste valable 30 jours.\n\nWhatsApp de l'école : {{6}}\nAppeler l'école : {{7}}\nCordialement,\nLa Direction",
-    bodyVariables: ["parent_name", "student_name", "period_name", "school_name", "bulletin_link", "school_whatsapp_link", "school_phone_number"],
-    variableNames: ["parent_name", "student_name", "period_name", "school_name", "bulletin_link", "school_whatsapp_link", "school_phone_number"],
+    bodyText: "Bonjour {{1}}\n\nNous vous transmettons le bulletin de *{{2}}* ({{3}}) — {{4}} · Évaluation : {{5}}.\n\nMoyenne générale : {{6}}/20\nRang : {{7}}\n\nLe bulletin PDF, visé par le directeur et l'enseignant titulaire, est joint à ce message.\nVous pouvez également le télécharger ici :\n{{8}}\n\nWhatsApp de l'école : {{9}}\nAppeler l'école : {{10}}\n\nCordialement,\nLa Direction",
+    bodyVariables: ["parent_name", "student_name", "class_name", "period_name", "evaluation_label", "average_score", "rank_label", "bulletin_link", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["parent_name", "student_name", "class_name", "period_name", "evaluation_label", "average_score", "rank_label", "bulletin_link", "school_whatsapp_link", "school_phone_number"],
     headerType: 'DOCUMENT',
-    headerDocLabel: "Bulletin disponible",
+    headerDocLabel: "Bulletin",
     footerText: STANDARD_FOOTER,
     buttonUrl: "https://app.academiahelm.com/s/{{1}}",
     buttonText: "Consulter le site",
-    example: ["M. ADANDE", "Aicha ADANDE", "Premier trimestre 2026-2027", "CSPEB", "https://academiahelm.com/bulletin/8f3c1d9e2a", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
-    metaCreationPayload: buildMetaPayload("bulletin_published", 'fr', 'UTILITY', 'DOCUMENT', "Bulletin disponible", "Bonjour {{1}},\n\nLe bulletin de *{{2}}* pour *{{3}}* est désormais disponible à {{4}}.\n\nConsultez et téléchargez le bulletin complet ici : {{5}}\nCe lien sécurisé reste valable 30 jours.\n\nWhatsApp de l'école : {{6}}\nAppeler l'école : {{7}}\nCordialement,\nLa Direction", ["M. ADANDE", "Aicha ADANDE", "Premier trimestre 2026-2027", "CSPEB", "https://academiahelm.com/bulletin/8f3c1d9e2a", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+    example: ["Mme Paul ADANDE", "BABA MOUSSA Aziza", "CE1 A", "Trimestre 1", "Évaluation mensuelle 2 – mois de novembre 2026", "14.43", "10e sur 36", "https://downloads.academiahelm.com/bulletins/e0aaa032-bf95-494a-8dfb-7ea62d9fcdeb/02b669da-0c75-4ce6-ab9e-6ed1e83389bd/bulletin-a210cc14-08df-4b47-a0c0-1efd72899b6c-ee4838fb-b018-441b-8fc4-2220f96588a6.pdf", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: buildMetaPayload("bulletin_published_pdf", 'fr', 'UTILITY', 'DOCUMENT', "Bulletin", "Bonjour {{1}}\n\nNous vous transmettons le bulletin de *{{2}}* ({{3}}) — {{4}} · Évaluation : {{5}}.\n\nMoyenne générale : {{6}}/20\nRang : {{7}}\n\nLe bulletin PDF, visé par le directeur et l'enseignant titulaire, est joint à ce message.\nVous pouvez également le télécharger ici :\n{{8}}\n\nWhatsApp de l'école : {{9}}\nAppeler l'école : {{10}}\n\nCordialement,\nLa Direction", ["Mme Paul ADANDE", "BABA MOUSSA Aziza", "CE1 A", "Trimestre 1", "Évaluation mensuelle 2 – mois de novembre 2026", "14.43", "10e sur 36", "https://downloads.academiahelm.com/bulletins/e0aaa032-bf95-494a-8dfb-7ea62d9fcdeb/02b669da-0c75-4ce6-ab9e-6ed1e83389bd/bulletin-a210cc14-08df-4b47-a0c0-1efd72899b6c-ee4838fb-b018-441b-8fc4-2220f96588a6.pdf", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
   },
   {
     templateKey: "absence_created",
@@ -606,21 +620,25 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
     metaCreationPayload: buildMetaPayload("validation_document_pedago", 'fr', 'UTILITY', 'TEXT', "Document validé", "Bonjour {{1}},\n \nVotre document pédagogique \"{{2}}\" ({{3}}) a été {{4}} chez {{5}}.\n \nRetour : {{6}}\n \nConnectez-vous pour consulter les détails.\n \n\nWhatsApp de l'école : {{7}}\nAppeler l'école : {{8}}\nCordialement,\nLa Direction pédagogique", ["Erhel DEGBE", "Semaine 3 - Janvier 2026", "Fiche pédagogique", "validé", "CSPEB", "Très bon travail, contenus conformes au programme officiel", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
   },
   {
+    // ⭐ 2026-12-20 : metaName → recapitulatif_pedagogique_pdf + header DOCUMENT
+    //    (recréation Meta : édition interdite sur modèle approuvé, 2388124 —
+    //    APPROVED le 20/12 sur WABA 2379627572877752, corps inchangé ; le
+    //    document REMPLACE l'en-tête texte « Récapitulatif pédagogique »).
     templateKey: "recapitulatif_pedagogique",
-    metaName: "recapitulatif_pedagogique",
+    metaName: "recapitulatif_pedagogique_pdf",
     language: 'fr',
     category: 'UTILITY',
     creditCost: 1,
     bodyText: "Bonjour {{1}},\n \nVotre récapitulatif pédagogique ({{2}}) est disponible chez {{3}}.\n \nMatricule : {{4}}\nNiveau : {{5}}\nHeures assignées : {{6}} / {{7}} ({{8}})\n \nLe récapitulatif complet vous a été envoyé par email (avec PDF en pièce jointe).\n \n\nWhatsApp de l'école : {{9}}\nAppeler l'école : {{10}}\nCordialement,\nLa Direction pédagogique",
     bodyVariables: ["teacher_name", "academic_year", "school_name", "teacher_id", "teaching_level", "assigned_hours", "required_hours", "workload_status", "school_whatsapp_link", "school_phone_number"],
     variableNames: ["teacher_name", "academic_year", "school_name", "teacher_id", "teaching_level", "assigned_hours", "required_hours", "workload_status", "school_whatsapp_link", "school_phone_number"],
-    headerType: 'TEXT',
+    headerType: 'DOCUMENT',
     headerDocLabel: "Récapitulatif pédagogique",
     footerText: STANDARD_FOOTER,
     buttonUrl: "https://app.academiahelm.com/s/{{1}}",
     buttonText: "Consulter le site",
     example: ["Erhel DEGBE", "2025-2026", "CSPEB", "MAT001", "Primaire", "18", "24", "Sous-charge", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
-    metaCreationPayload: buildMetaPayload("recapitulatif_pedagogique", 'fr', 'UTILITY', 'TEXT', "Récapitulatif pédagogique", "Bonjour {{1}},\n \nVotre récapitulatif pédagogique ({{2}}) est disponible chez {{3}}.\n \nMatricule : {{4}}\nNiveau : {{5}}\nHeures assignées : {{6}} / {{7}} ({{8}})\n \nLe récapitulatif complet vous a été envoyé par email (avec PDF en pièce jointe).\n \n\nWhatsApp de l'école : {{9}}\nAppeler l'école : {{10}}\nCordialement,\nLa Direction pédagogique", ["Erhel DEGBE", "2025-2026", "CSPEB", "MAT001", "Primaire", "18", "24", "Sous-charge", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+    metaCreationPayload: buildMetaPayload("recapitulatif_pedagogique_pdf", 'fr', 'UTILITY', 'DOCUMENT', "Récapitulatif pédagogique", "Bonjour {{1}},\n \nVotre récapitulatif pédagogique ({{2}}) est disponible chez {{3}}.\n \nMatricule : {{4}}\nNiveau : {{5}}\nHeures assignées : {{6}} / {{7}} ({{8}})\n \nLe récapitulatif complet vous a été envoyé par email (avec PDF en pièce jointe).\n \n\nWhatsApp de l'école : {{9}}\nAppeler l'école : {{10}}\nCordialement,\nLa Direction pédagogique", ["Erhel DEGBE", "2025-2026", "CSPEB", "MAT001", "Primaire", "18", "24", "Sous-charge", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
   },
   {
     templateKey: "sanction_created",
@@ -677,10 +695,20 @@ export function buildCloudSendComponents(
   schoolSubdomain?: string,
 ): Record<string, any>[] {
   const components: Record<string, any>[] = [];
+  // ⭐ 2026-12-20 — header DOCUMENT (modèles _pdf) : handle resumable upload
+  //    (__header_document_handle) OU lien public direct du PDF
+  //    (__header_document_link — https://downloads.academiahelm.com/…). Le
+  //    lien évite un upload par envoi quand le PDF est déjà archivé en R2/S3.
   if (def.headerType === 'DOCUMENT' && variables.__header_document_handle) {
     components.push({
       type: 'header',
       parameters: [{ type: 'document', document: { id: variables.__header_document_handle } }],
+    });
+  } else if (def.headerType === 'DOCUMENT' && variables.__header_document_link
+             && /^https:\/\//.test(variables.__header_document_link)) {
+    components.push({
+      type: 'header',
+      parameters: [{ type: 'document', document: { link: variables.__header_document_link } }],
     });
   }
   const parameters = def.bodyVariables.map((name, idx) => {

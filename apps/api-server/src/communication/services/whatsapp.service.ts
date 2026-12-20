@@ -828,11 +828,20 @@ export class WhatsAppService {
       // Construire les components pour Meta Graph API
       const components: any[] = [];
 
-      // 1. Header component (TEXT, sans variable)
-      if (tpl.header) {
+      // 1. Header component — ⭐ FIX 2026-12-20 (bug #100) : UNIQUEMENT si
+      //    l'en-tête contient une variable {{…}}. Un header Meta STATIQUE
+      //    (ex. « Vos identifiants ») n'accepte AUCUN paramètre — pousser un
+      //    composant header text sur un modèle sans variable renvoyait
+      //    l'erreur Meta #100 Invalid parameter. Les modèles _pdf (header
+      //    DOCUMENT) partent par la chaîne Cloud (buildCloudSendComponents).
+      const headerVarMatch = tpl.header?.match(/\{\{([^}]+)\}\}/);
+      if (headerVarMatch) {
         components.push({
           type: 'header',
-          parameters: [{ type: 'text', text: tpl.header }],
+          parameters: [{
+            type: 'text',
+            text: (request.variables as Record<string, string>)?.[headerVarMatch[1]] ?? '',
+          }],
         });
       }
 

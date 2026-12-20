@@ -1485,12 +1485,36 @@ export class BulletinsController {
       };
     }
 
-    // 5. Envoi via la chaîne Cloud (CDC §5) — modèle bulletin_published
-    //    (APPROUVÉ par Meta le 19/12/2026 sur le WABA 2379627572877752,
-    //    variables POSITIONNELLES {{1}}..{{4}} dans l'ordre : parent, élève,
-    //    période, école). school_name est injectée automatiquement par le
-    //    service central (branding de l'école) si absente des variables.
+    // 5. Envoi via la chaîne Cloud (CDC §5) — modèle bulletin_published_pdf
+    //    ⭐ 2026-12-20 — NOUVEAU MODÈLE PROMOTEUR (10 variables + PDF JOINT) :
+    //    Meta interdit d'éditer un modèle approuvé (2388124 verrou 24 h) →
+    //    recréation bulletin_published_pdf APPROVED sur le WABA 2379627572877752.
+    //    Corps : parent {{1}} · élève {{2}} · classe {{3}} · période {{4}} ·
+    //    évaluation {{5}} · moyenne {{6}} · rang {{7}} · lien {{8}} ·
+    //    WhatsApp école {{9}} · téléphone école {{10}} (8-10 injectés par le
+    //    service central : branding + pdfUrl).
+    //    Header DOCUMENT : lien R2 direct quand disponible, sinon upload
+    //    resumable du buffer (uploadDocumentHandle).
     const periodLabel = body.periodName || body.evaluationTypeName || 'la période courante';
+    const isFeminine = body.studentGender === 'FEMALE' || body.studentGender === 'F';
+    const averageScore = typeof body.generalAverage === 'number'
+      ? Number(body.generalAverage).toFixed(2)
+      : '—';
+    const rankLabel = body.classRank != null
+      ? `${body.classRank}${body.classRank === 1 ? (isFeminine ? 'ère' : 'er') : 'e'}`
+        + (body.totalStudents ? ` sur ${body.totalStudents}` : '')
+      : '—';
+    // Lien R2/S3 = PDF direct (header link) ; lien de repli /bulletin/{token} =
+    // page HTML (interdit en header link) → upload resumable du buffer.
+    let headerDocumentLink: string | undefined;
+    let headerDocumentHandle: string | undefined;
+    if (pdfUrl && !fallbackShareToken) {
+      headerDocumentLink = pdfUrl;
+    } else if (buffer?.length) {
+      headerDocumentHandle = await this.whatsappCloudService.uploadDocumentHandle(
+        buffer, filename || 'bulletin.pdf',
+      );
+    }
     const cloud = await this.whatsappCloudService.send({
       tenantId: resolvedTenantId,
       module: 'exams',
@@ -1499,7 +1523,14 @@ export class BulletinsController {
       variables: {
         parent_name: parentName || 'Cher parent',
         student_name: body.studentName || 'l\'élève',
+        class_name: body.className || '—',
         period_name: String(periodLabel),
+        evaluation_label: body.evaluationTypeName || String(periodLabel),
+        average_score: averageScore,
+        rank_label: rankLabel,
+        bulletin_link: pdfUrl || '',
+        ...(headerDocumentHandle ? { __header_document_handle: headerDocumentHandle } : {}),
+        ...(headerDocumentLink ? { __header_document_link: headerDocumentLink } : {}),
       },
       recipientName: parentName || undefined,
       recipientType: 'PARENT',

@@ -132,6 +132,9 @@ export class ReceiptNotificationFinanceService {
     });
     let totalOriginalDue = totalDue;
     let personalizationNote = '';
+    // ⭐ 2026-12-20 — modèle recu_paiement_pdf (16 variables) : réduction +
+    //    décomposition inscription/scolarité du compte (même source que le PDF).
+    let discountAmount = 0;
     if (overrides.length > 0) {
       totalOriginalDue = 0;
       const breakdowns = tx.studentAccount?.breakdowns ?? [];
@@ -143,8 +146,18 @@ export class ReceiptNotificationFinanceService {
       }
       const reduction = totalOriginalDue - totalDue;
       if (reduction > 0) {
+        discountAmount = reduction;
         personalizationNote = `Une réduction de ${reduction.toLocaleString('fr-FR')} FCFA a été appliquée. Le montant total dû est désormais de ${totalDue.toLocaleString('fr-FR')} FCFA (au lieu de ${totalOriginalDue.toLocaleString('fr-FR')} FCFA).`;
       }
+    }
+    // Décomposition par type de frais (même calcul que le reçu PDF —
+    // receipt-finance.service.ts : initialAmount par feeStructure.feeType).
+    const feeSplit = { inscription: 0, scolarite: 0 };
+    for (const b of tx.studentAccount?.breakdowns ?? []) {
+      const ft = String(b.feeStructure?.feeType || 'OTHER').toUpperCase();
+      const amt = Number(b.initialAmount ?? 0);
+      if (ft.includes('INSCRIPTION')) feeSplit.inscription += amt;
+      else if (ft.includes('SCOLARITE')) feeSplit.scolarite += amt;
     }
 
     // 2. Générer (ou récupérer) le PDF
@@ -237,6 +250,14 @@ export class ReceiptNotificationFinanceService {
             pdfBuffer,
             amountAppliedToArrears,
             openArrearsTotal: openArrears.reduce((s, a) => s + Number(a.balanceDue ?? 0), 0),
+            // ⭐ 2026-12-20 — recu_paiement_pdf (16 variables) : données
+            //    détaillées du reçu, mêmes sources que le PDF généré.
+            paymentMethod: String(tx.paymentMethod || '—'),
+            className,
+            registrationFee: feeSplit.inscription,
+            tuitionTotal: feeSplit.scolarite,
+            discountAmount,
+            totalDue,
           });
         } else if (channel === 'sms') {
           results.sms = await this.sendBySMS({
@@ -420,6 +441,13 @@ export class ReceiptNotificationFinanceService {
     pdfBuffer?: Buffer | null;
     amountAppliedToArrears?: number;
     openArrearsTotal?: number;
+    // ⭐ 2026-12-20 — recu_paiement_pdf (16 variables)
+    paymentMethod?: string;
+    className?: string;
+    registrationFee?: number;
+    tuitionTotal?: number;
+    discountAmount?: number;
+    totalDue?: number;
   }): Promise<{ status: 'sent' | 'failed' | 'skipped' | 'blocked'; to?: string; error?: string; needsPlan?: boolean }> {
     if (!params.to) {
       return { status: 'skipped', error: 'Aucun téléphone parent disponible' };
@@ -428,15 +456,45 @@ export class ReceiptNotificationFinanceService {
     // ── ⭐ Chaîne API directe Meta (service central Cloud, CDC §5) ──
     if (this.whatsappCloudService.enabled) {
       const amountStr = params.amount.toLocaleString('fr-FR');
+      // ⭐ 2026-12-20 — modèle recu_paiement_pdf (header DOCUMENT — PDF réellement
+      //    joint) : la clé 'recu_paiement_scolarite' n'existait PAS dans le
+      //    catalogue Cloud (« Modèle inconnu » à chaque envoi). Le modèle Meta
+      //    recu_paiement étant verrouillé (2388124 — un modèle approuvé ne peut
+      //    pas être édité), recu_paiement_pdf a été recréé et APPROVED le 20/12.
+      //    Le reçu réel est uploadé (resumable) pour le header.
+      let __header_document_handle: string | undefined;
+      if (params.pdfBuffer?.length) {
+        __header_document_handle = (await this.whatsappCloudService.uploadDocumentHandle(
+          params.pdfBuffer, `recu-${params.receiptNumber}.pdf`,
+        )) || undefined;
+      }
       const cloud = await this.whatsappCloudService.send({
         tenantId: params.tenantId,
         module: 'finance',
-        templateKey: 'recu_paiement_scolarite',
+        templateKey: 'recu_paiement',
         to: params.to,
         variables: {
-          montant: amountStr,
-          eleve: params.studentName,
-          numero_recu: params.receiptNumber,
+          parent_name: params.parentName || 'Cher parent',
+          school_name: params.branding?.schoolName || 'l\'établissement',
+          receipt_number: params.receiptNumber,
+          payment_date: new Date(params.createdAt).toLocaleDateString('fr-FR', {
+            day: '2-digit', month: '2-digit', year: 'numeric',
+          }),
+          payment_method: params.paymentMethod || '—',
+          student_name: params.studentName,
+          class_name: params.className || '—',
+          registration_fee: (params.registrationFee ?? 0).toLocaleString('fr-FR'),
+          tuition_total: (params.tuitionTotal ?? 0).toLocaleString('fr-FR'),
+          discount_amount: (params.discountAmount ?? 0) > 0
+            ? (params.discountAmount ?? 0).toLocaleString('fr-FR') + ' FCFA'
+            : 'Aucune',
+          total_due: (params.totalDue ?? 0).toLocaleString('fr-FR'),
+          amount_paid: amountStr,
+          balance_after: (params.balanceAfter ?? 0).toLocaleString('fr-FR'),
+          shop_summary: 'Aucun',
+          // school_whatsapp_link + school_phone_number : injectés par le
+          // service central (branding).
+          ...(__header_document_handle ? { __header_document_handle } : {}),
         },
         recipientName: params.parentName,
         recipientType: 'PARENT',

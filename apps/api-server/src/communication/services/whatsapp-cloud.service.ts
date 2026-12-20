@@ -425,6 +425,53 @@ export class WhatsAppCloudService {
   /* ═══════════════════════ APPEL META (worker) ══════════════════════════ */
 
   /**
+   * ⭐ 2026-12-20 — UPLOAD RESUMABLE d'un PDF RÉEL à joindre au message
+   * (header DOCUMENT des modèles _pdf : bulletin_published_pdf,
+   * recu_paiement_pdf, recu_boutique_pdf, recapitulatif_pedagogique_pdf).
+   * Flux Meta (même API que les échantillons de création) :
+   *   (1) POST /{WABA}/uploads?file_length=&file_type= → { id: "upload:…" }
+   *   (2) POST /{upload:id} + binaire (Authorization: OAuth …, file_offset: 0)
+   *       → { h: "4::…" } — handle à passer via variables.__header_document_handle.
+   * Retourne null si l'upload échoue (l'appelant continue sans header —
+   * l'erreur Meta #132000 sera tracée dans l'historique).
+   */
+  async uploadDocumentHandle(
+    buffer: Buffer,
+    filename: string,
+    mime = 'application/pdf',
+  ): Promise<string | null> {
+    const token = this.config.get<string>('WHATSAPP_ACCESS_TOKEN', '');
+    const wabaId = this.config.get<string>('WHATSAPP_WABA_ID', '');
+    if (!token || !wabaId || !buffer?.length) return null;
+    try {
+      const sessRes = await fetch(
+        `https://graph.facebook.com/${this.apiVersion}/${wabaId}/uploads?file_name=${encodeURIComponent(filename)}&file_length=${buffer.length}&file_type=${encodeURIComponent(mime)}`,
+        { method: 'POST', headers: { Authorization: `Bearer ${token}` } },
+      );
+      const sess: any = await sessRes.json();
+      const uploadId: string | undefined = sess?.id;
+      if (!uploadId) {
+        this.logger.warn(`uploadDocumentHandle : session refusée (${JSON.stringify(sess).slice(0, 200)})`);
+        return null;
+      }
+      const upRes = await fetch(`https://graph.facebook.com/${this.apiVersion}/${uploadId}`, {
+        method: 'POST',
+        headers: { Authorization: `OAuth ${token}`, 'file_offset': '0' },
+        body: new Uint8Array(buffer),
+      });
+      const up: any = await upRes.json();
+      if (!up?.h) {
+        this.logger.warn(`uploadDocumentHandle : binaire refusé (${JSON.stringify(up).slice(0, 200)})`);
+        return null;
+      }
+      return String(up.h);
+    } catch (e: any) {
+      this.logger.warn(`uploadDocumentHandle : ${e?.message}`);
+      return null;
+    }
+  }
+
+  /**
    * Appel réel ou simulé vers Meta pour un message de la file.
    * Retourne le wamid en cas d'acceptation (200) — CDC §15.5.
    */

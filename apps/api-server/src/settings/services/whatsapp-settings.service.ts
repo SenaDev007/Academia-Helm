@@ -1344,7 +1344,11 @@ export class WhatsappSettingsService {
       };
       const me = await gGet('me?fields=id,name');
       const meId = String(me?.id || '');
-      if (meId) {
+      // ⭐ Chemin PREFERÉ : les apps abonnées aux webhooks du WABA — c'est
+      //    exactement l'app WhatsApp de l'établissement, lisible au jeton
+      //    whatsapp_business_messaging (sans permission business_management).
+      appId = await tryList([`${_wabaId}/subscribed_apps?fields=id,name&limit=5`]);
+      if (meId && !appId) {
         appId = await tryList([`${meId}/applications?fields=id,name&limit=5`]);
         if (!appId) {
           const bizs = await gGet(`${meId}/businesses?fields=id,name&limit=5`);

@@ -19,8 +19,8 @@
 import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ModuleRef } from '@nestjs/core';
-import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../../database/prisma.service';
+import { scheduleBootCatchup } from '../../common/boot-catchup';
 import { EmailService } from '../../communication/services/email.service';
 import { WhatsAppService } from '../../communication/services/whatsapp.service';
 import { StudentCountVerifierService } from './student-count-verifier.service';
@@ -63,21 +63,28 @@ export class SubscriptionLifecycleService {
    * grâce dépassée n'a jamais produit la suspension et la garantie
    * « lecture seule après grâce » (TenantSuspensionGuard) n'a jamais opéré.
    *
-   * Trois dorures désormais :
-   *   1. ce @Cron interne — le process API est long-vivant (Railway), le
-   *      @nestjs/schedule est déjà enregistré à la racine ;
+   * Trois dorures désormais — ⭐ STRICT §8 : la 1re est devenue un rattrapage
+   *   au BOOT (scheduleBootCatchup, plus aucun @Cron dans l'API) ;
    *   2. le rattrapage paresseux catchUpTenant() sur chaque lecture du statut
    *      (GET /billing/subscription-status) — voir plus bas ;
-   *   3. le cron externe historique, conservé tel quel.
+   *   3. l'endpoint externe historique /billing/cron/daily-check reste
+   *      appelable à la main mais n'est plus planifié nulle part.
    *
-   * ⭐ AUDIT SOMMEIL NEON (2026-12-20, docs/NEON-COST-AUDIT.md §7) — ancien
-   *    @Cron(CronExpression.EVERY_HOUR) : 24 réveils de base/jour = ~2 h de
-   *    compute éveillé sans utilisateur (autosuspend 5 min réarmé à chaque
-   *    tick). Ramené à 4×/jour (00/06/12/18, aligné sur les autres balayages
-   *    du système) — le rattrapage paresseux catchUpTenant() garantit de
-   *    toute façon un statut à jour à chaque lecture, cron ou pas.
+   * ⭐ AUDIT SOMMEIL STRICT (2026-12-20, docs/NEON-COST-AUDIT.md §8) — ex
+   *    @Cron quart-horaire ('0 0,6,12,18 * * *', lui-même ex-EVERY_HOUR) : un
+   *    balayage à heure fixe réveille Neon/Railway pour rien et ne s'exécute
+   *    de toute façon JAMAIS quand le conteneur dort (Railway scale-to-zero).
+   *    Le rattrapage paresseux catchUpTenant() (plus bas) garantit un statut à
+   *    jour à chaque lecture ; en complément, un unique run au BOOT du
+   *    conteneur (boot = utilisateur ou déploiement) matérialise les
+   *    transitions.
    */
-  @Cron('0 */6 * * *')
+  onApplicationBootstrap(): void {
+    scheduleBootCatchup(this.logger, 'BillingLifecycleSweep', 10_000, () =>
+      this.hourlyLifecycleSweep(),
+    );
+  }
+
   async hourlyLifecycleSweep(): Promise<void> {
     try {
       await this.runDailyCheck();

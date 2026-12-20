@@ -25,7 +25,7 @@
  */
 
 import { Injectable, Logger } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { scheduleBootCatchup } from '../../common/boot-catchup';
 import { PrismaService } from '../../database/prisma.service';
 import { AcademicPeriodSettingsService } from './academic-period-settings.service';
 
@@ -42,10 +42,16 @@ export class AcademicPeriodRolloverService {
   ) {}
 
   /**
-   * Cron principal — tourne chaque jour à 2h05 du matin.
-   * Idempotent. Multi-tenant. Auto-bascule des trimestres.
+   * ⭐ AUDIT SOMMEIL STRICT §8 (2026-12-20) — ex-@Cron('5 2 * * *') : rattrapage
+   *    au BOOT uniquement. Bascules idempotentes (une période déjà activée
+   *    n'est plus éligible).
    */
-  @Cron('5 2 * * *')
+  onApplicationBootstrap(): void {
+    scheduleBootCatchup(this.logger, 'AcademicPeriodRollover', 65_000, () =>
+      this.runDailyRollover(),
+    );
+  }
+
   async runDailyRollover(): Promise<void> {
     this.logger.log('🔄 Démarrage du cron d\'auto-rollover des périodes académiques (trimestres)');
     const tenants = await this.prisma.tenant.findMany({

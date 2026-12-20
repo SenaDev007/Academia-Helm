@@ -9,7 +9,8 @@
  * ⭐ Intégration :
  *   - Le service peut être appelé manuellement via GET /chat/announcements/dispatch-scheduled
  *   - Ou via un cron externe (Vercel Cron, Railway Cron, etc.) qui appelle l'endpoint
- *   - En V2.5, un @Cron() decorator NestJS pourra être ajouté pour un cron interne
+ *   - NOTE STRICT §8 : plus aucun @Cron/@Interval dans l'API (ScheduleModule
+ *     retiré) — tout déclenchement futur doit être événementiel ou au boot.
  * ============================================================================
  */
 

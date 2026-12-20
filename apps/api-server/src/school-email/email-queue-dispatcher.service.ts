@@ -12,13 +12,14 @@
  *
  * ⭐ AUDIT COÛT NEON — pattern v3 événementiel (comme scheduled-email-
  *   dispatcher) : ZÉRO polling périodique. Chaque enqueue notifie le
- *   dispatcher (timers en mémoire), le démarrage rattrape les items dus,
- *   et un balayage anti-crash 4×/jour suffit en filet de sécurité.
+ *   dispatcher (timers en mémoire), le démarrage rattrape les items dus.
+ *   ⭐ STRICT §8 (2026-12-20) : l'ex-balayage anti-crash @Cron 4×/jour est
+ *   supprimé — le rattrapage boot suffit (un conteneur endormi ne peut de
+ *   toute façon pas exécuter un cron).
  * ============================================================================
  */
 
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../database/prisma.service';
 import { prismaUpdateDefaults, uuid } from '../common/utils/prisma-helpers';
 import { SchoolEmailSettingsService } from './school-email-settings.service';
@@ -123,22 +124,13 @@ export class EmailQueueDispatcherService implements OnModuleInit, OnModuleDestro
   private armTimer(id: string, when: number): void {
     if (this.timers.has(id)) return;
     const delay = Math.max(0, when - Date.now());
-    if (delay > 24 * 24 * 60 * 60 * 1000) return; // > 24 j : le balayage 6 h s'en charge
+    if (delay > 24 * 24 * 60 * 60 * 1000) return; // > 24 j : rattrapage boot suivant
     const t = setTimeout(() => {
       this.timers.delete(id);
       this.dispatchDue().catch(() => {});
     }, delay);
     (t as any).unref?.();
     this.timers.set(id, t);
-  }
-
-  /**
-   * Balayage de rattrapage anti-crash 4×/jour (00/06/12/18 h).
-   * ⚠️ Format 5 champs uniquement — @nestjs/schedule rejette le 6 champs.
-   */
-  @Cron('0 */6 * * *')
-  async sweep(): Promise<void> {
-    await this.dispatchDue().catch(() => {});
   }
 
   /**

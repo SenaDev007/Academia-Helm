@@ -1,5 +1,4 @@
 import { Module } from '@nestjs/common';
-import { ScheduleModule } from '@nestjs/schedule';
 import { InstitutionalExamsModule } from './modules/exams/exams.module';
 import { FederisModule } from './federis/federis.module';
 import { AtlasModule } from './atlas/atlas.module';
@@ -121,8 +120,11 @@ import { PerformanceLoggingInterceptor } from './common/interceptors/performance
       envFilePath: '.env',
     }),
 
-    // ScheduleModule — MUST be registered ONCE at root level (fixes triple-registration OOM)
-    ScheduleModule.forRoot(),
+    // ⭐ AUDIT SOMMEIL STRICT §8 (2026-12-20) — ScheduleModule.forRoot() RETIRÉ :
+    // plus aucun @Cron/@Interval dans l'API (remplacés par des rattrapages au
+    // boot, common/boot-catchup.ts). Sans cette désactivation, un futur
+    // @Cron serait silencieusement inopérant ; avec elle, il planterait au
+    // démarrage — garde-fou contre la réintroduction d'un réveil périodique.
 
     // Rate Limiting
     // ⭐ FIX PERFORMANCE CONCURRENCE (SaaS multi-tenant) :

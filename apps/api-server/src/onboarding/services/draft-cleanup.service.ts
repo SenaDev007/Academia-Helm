@@ -9,7 +9,7 @@
  */
 
 import { Injectable, Logger } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { scheduleBootCatchup } from '../../common/boot-catchup';
 import { PrismaService } from '../../database/prisma.service';
 
 /** Durée de vie des drafts (en heures). Au-delà, ils sont considérés expirés et supprimés. */
@@ -22,10 +22,15 @@ export class DraftCleanupService {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * Tâche cron qui supprime automatiquement les drafts expirés
-   * Exécutée tous les jours à 2h00 du matin
+   * ⭐ AUDIT SOMMEIL STRICT §8 (2026-12-20) — ex-@Cron(EVERY_DAY_AT_2AM) :
+   *    rattrapage au BOOT uniquement. Purge idempotente (deleteMany filtré).
    */
-  @Cron(CronExpression.EVERY_DAY_AT_2AM)
+  onApplicationBootstrap(): void {
+    scheduleBootCatchup(this.logger, 'OnboardingDraftCleanup', 55_000, () =>
+      this.cleanupExpiredDrafts(),
+    );
+  }
+
   async cleanupExpiredDrafts() {
     this.logger.log('🧹 Starting cleanup of expired onboarding drafts...');
 

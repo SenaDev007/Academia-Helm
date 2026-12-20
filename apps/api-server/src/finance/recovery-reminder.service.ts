@@ -3,15 +3,16 @@
  * Détection retards, niveaux WARNING (J+3), URGENT (J+7), FINAL_NOTICE (J+15), anti-harcèlement.
  * Blocage automatique si balance > RECOVERY_BLOCK_THRESHOLD (paramètre env).
  */
-import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../database/prisma.service';
-import { Cron } from '@nestjs/schedule';
+import { scheduleBootCatchup } from '../common/boot-catchup';
 import { ReminderLevel, ReminderChannel } from '@prisma/client';
 import { RecoveryReminderEmailService } from './recovery-reminder-email.service';
 
 @Injectable()
 export class RecoveryReminderService {
+  private readonly logger = new Logger(RecoveryReminderService.name);
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
@@ -19,12 +20,23 @@ export class RecoveryReminderService {
   ) {}
 
   /**
-   * Cron quotidien : détecte les comptes en retard et crée les relances selon le niveau (J+3, J+7, J+15).
+   * ⭐ AUDIT SOMMEIL STRICT §8 (2026-12-20) — ex-@Cron('0 2 * * *') : rattrapage
+   *    au BOOT uniquement (conteneur réveillé par un utilisateur/déploiement).
+   *    Détection idempotente : les niveaux de relance (WARNING → URGENT →
+   *    FINAL_NOTICE) sont créés une seule fois (anti-harcèlement natif).
+   */
+  onApplicationBootstrap(): void {
+    scheduleBootCatchup(this.logger, 'RecoveryReminderDetection', 20_000, () =>
+      this.runNightlyDetection(),
+    );
+  }
+
+  /**
+   * Détecte les comptes en retard et crée les relances selon le niveau (J+3, J+7, J+15).
    *
    * FIX OOM: Process tenants in batches of 5, with forced GC between batches.
    * Previously loaded ALL tenants × ALL accounts in one go → OOM crash at ~2AM.
    */
-  @Cron('0 2 * * *')
   async runNightlyDetection() {
     const BATCH_SIZE = 5;
     let skip = 0;

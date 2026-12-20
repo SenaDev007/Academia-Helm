@@ -27,7 +27,7 @@
  */
 
 import { Injectable, Logger } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { scheduleBootCatchup } from '../common/boot-catchup';
 import { PrismaService } from '../database/prisma.service';
 import { AcademicYearsPrismaService } from './academic-years-prisma.service';
 import { AcademicYearCalculatorService } from './academic-year-calculator.service';
@@ -48,10 +48,16 @@ export class AcademicYearRolloverService {
   ) {}
 
   /**
-   * Cron principal — tourne chaque jour à 2h00 du matin.
-   * Idempotent. Multi-tenant. Auto-rollover des années scolaires.
+   * ⭐ AUDIT SOMMEIL STRICT §8 (2026-12-20) — ex-@Cron(EVERY_DAY_AT_2AM) :
+   *    rattrapage au BOOT uniquement. Transitions idempotentes : une année
+   *    déjà basculée n'est plus éligible (pas de doublon possible).
    */
-  @Cron(CronExpression.EVERY_DAY_AT_2AM)
+  onApplicationBootstrap(): void {
+    scheduleBootCatchup(this.logger, 'AcademicYearRollover', 40_000, () =>
+      this.runDailyRollover(),
+    );
+  }
+
   async runDailyRollover(): Promise<void> {
     this.logger.log('🔄 Démarrage du cron d\'auto-rollover des années scolaires');
     const tenants = await this.prisma.tenant.findMany({

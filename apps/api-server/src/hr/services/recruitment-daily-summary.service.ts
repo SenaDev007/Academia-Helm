@@ -20,7 +20,7 @@
  */
 
 import { Injectable, Logger } from '@nestjs/common';
-import { Cron } from '@nestjs/schedule';
+import { scheduleBootCatchup } from '../../common/boot-catchup';
 import { PrismaService } from '../../database/prisma.service';
 import { EmailService } from '../../communication/services/email.service';
 import { ConfigService } from '@nestjs/config';
@@ -29,6 +29,8 @@ import { ConfigService } from '@nestjs/config';
 export class RecruitmentDailySummaryService {
   private readonly logger = new Logger(RecruitmentDailySummaryService.name);
   private isRunning = false;
+  /** ⭐ STRICT §8 : garde anti-doublon in-process — 1 résumé max/jour/process. */
+  private lastSummaryDay = '';
 
   constructor(
     private readonly prisma: PrismaService,
@@ -37,11 +39,28 @@ export class RecruitmentDailySummaryService {
   ) {}
 
   /**
-   * Cron quotidien à 8h00 du matin (heure de Porto-Novo = UTC+1).
-   * Envoyé sous forme UTC donc 7h00 UTC = 8h00 UTC+1.
+   * ⭐ AUDIT SOMMEIL STRICT §8 (2026-12-20) — ex-@Cron('0 7 * * *') (08 h
+   *    Porto-Novo) : rattrapage au BOOT uniquement (conteneur réveillé par un
+   *    utilisateur ou un déploiement) + garde anti-doublon in-process (1
+   *    résumé par jour et par process) pour éviter les doublons au redémarrage.
    */
-  @Cron('0 7 * * *')
+  onApplicationBootstrap(): void {
+    scheduleBootCatchup(this.logger, 'RecruitmentDailySummary', 35_000, () =>
+      this.sendDailySummary(),
+    );
+  }
+
+  /**
+   * Résumé quotidien des candidatures de la veille (ex-cron 07:00 UTC).
+   */
   async sendDailySummary(): Promise<void> {
+    // ⭐ STRICT §8 : un seul résumé par jour et par process (boots répétés → skip)
+    const today = new Date().toISOString().slice(0, 10);
+    if (this.lastSummaryDay === today) {
+      return;
+    }
+    this.lastSummaryDay = today;
+
     if (this.isRunning) {
       this.logger.warn('Daily summary already running, skipping');
       return;

@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { scheduleBootCatchup } from '../common/boot-catchup';
 
 @Injectable()
 export class FederisSyncService {
@@ -9,10 +9,16 @@ export class FederisSyncService {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * Synchronise les données des écoles affiliées vers le Patronat (Federis)
-   * Cette tâche s'exécute périodiquement pour mettre à jour les statistiques.
+   * ⭐ AUDIT SOMMEIL STRICT §8 (2026-12-20) — ex-@Cron(EVERY_DAY_AT_MIDNIGHT) :
+   *    rattrapage au BOOT uniquement. Synchronisation idempotente (upsert
+   *    par patronat actif).
    */
-  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
+  onApplicationBootstrap(): void {
+    scheduleBootCatchup(this.logger, 'FederisSync', 60_000, () =>
+      this.handleDailySync(),
+    );
+  }
+
   async handleDailySync() {
     this.logger.log('Starting daily Federis synchronization...');
     

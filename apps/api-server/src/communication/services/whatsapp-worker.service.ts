@@ -35,11 +35,19 @@
  *         active bornée de 2 min après le dernier enfilage/envoi) ;
  *      2. FENÊTRE D'ENVOI — si tous les candidats attendent l'ouverture de la
  *         fenêtre 07-20 h (nuit), le prochain tick est programmé À L'HEURE
- *         D'OUVERTURE de la fenêtre (aucune requête entre-temps) ;
- *      3. FILE VIDE → balayage de rattrapage 6 h (aligné sur les autres
- *         balayages du système, cf. audit coût Neon du 03/11-13/11) ;
- *      4. BACKLOG BLOQUÉ (gouverneur/limite Meta) → dégradation à 15 min
- *         tant que rien ne part (le backlog = activité réelle).
+ *         D'OUVERTURE de la fenêtre (aucune requête entre-temps) ; s'il y a
+ *         des messages réellement en attente, leur traitement n'est PAS
+ *         « pour rien » (usage WhatsApp réel) ;
+ *      3. BACKLOG BLOQUÉ (gouverneur/limite Meta) → dégradation à 15 min
+ *         pendant 4 essais (~1 h) puis ARRÊT — réarmé par le prochain
+ *         enfilage ou le prochain boot ;
+ *      4. ⭐ MODE STRICT (§8, même jour) — FILE VIDE + fenêtre active
+ *         expirée → ARRÊT COMPLET (aucun timer) : le balayage 6 h (4
+ *         réveils Neon/jour SANS AUCUN usage WhatsApp) est SUPPRIMÉ. Le
+ *         rattrapage d'une file héritée d'un crash ne se fait qu'au boot
+ *         (conteneur réveillé par un utilisateur/déploiement) ou au
+ *         prochain enfilage. Exigence promoteur : « tant que l'utilisateur
+ *         n'utilise pas WhatsApp, le WhatsApp ne doit rien réveiller ».
  *    Ordre de vérification inversé : la fenêtre d'envoi est testée AVANT
  *    l'espacement et le gouverneur → la nuit, un message non urgent est
  *    écarté sans consommer les requêtes de gouverneur.
@@ -63,12 +71,12 @@ const DEFAULT_TIMEZONES: Record<string, string> = {
 const ACTIVE_INTERVAL_MS_DEFAULT = 2_000;
 /** Durée de la fenêtre active après le dernier enfilage ou le dernier envoi. */
 const ACTIVE_WINDOW_MS_DEFAULT = 120_000;
-/** Balayage de rattrapage quand la file est VIDE (aucune requête < 6 h → Neon dort). */
-const IDLE_SWEEP_MS_DEFAULT = 6 * 60 * 60 * 1000;
 /** Cadence dégradée quand un backlog est bloqué sans progresser (gouverneur Meta…). */
 const STALLED_INTERVAL_MS_DEFAULT = 15 * 60 * 1000;
 /** Nb de ticks actifs consécutifs sans aucun envoi avant de dégrader (~30 s). */
 const STALLED_TICKS_THRESHOLD = 15;
+/** ⭐ STRICT : nb max de ticks dégradés consécutifs (4 × 15 min ≈ 1 h) avant arrêt total. */
+const STALLED_MAX_CHECKS = 4;
 
 /** Résultat d'un tick de drain — pilote la programmation du tick suivant. */
 interface DrainOutcome {
@@ -89,6 +97,8 @@ export class WhatsAppWorkerService implements OnModuleInit, OnModuleDestroy {
   private running = false;
   private activeUntil = 0;
   private stalledTicks = 0;
+  private stalledChecks = 0;
+  private stopped = false;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -101,12 +111,15 @@ export class WhatsAppWorkerService implements OnModuleInit, OnModuleDestroy {
   onModuleInit(): void {
     // Rattrapage au boot (déploiement/restart) : la file peut contenir des
     // messages enfilés avant l'arrêt → un drain 20 s après le démarrage.
+    // ⭐ Le boot n'a lieu que si un utilisateur a réveillé Railway ou lors
+    // d'un déploiement — jamais périodiquement (mode strict sommeil).
+    this.stopped = false;
     this.activeUntil = Date.now() + this.activeWindowMs;
     this.queueSignal.register(() => this.notifyEnqueued());
     this.scheduleNext(20_000);
     this.logger.log(
-      `WhatsApp worker démarré (mode ${this.cloud.mode}) — boucle événementielle ` +
-      `(active ${this.activeIntervalMs} ms / rattrapage ${Math.round(this.idleSweepMs / 3600000)} h), audit sommeil Neon`,
+      `WhatsApp worker démarré (mode ${this.cloud.mode}) — boucle strictement événementielle ` +
+      `(active ${this.activeIntervalMs} ms, arrêt total quand la file est vide), audit sommeil strict §8`,
     );
   }
 
@@ -118,6 +131,8 @@ export class WhatsAppWorkerService implements OnModuleInit, OnModuleDestroy {
   private notifyEnqueued(): void {
     this.activeUntil = Date.now() + this.activeWindowMs;
     this.stalledTicks = 0;
+    this.stalledChecks = 0;
+    this.stopped = false;
     if (!this.running) this.scheduleNext(0);
   }
 
@@ -129,10 +144,6 @@ export class WhatsAppWorkerService implements OnModuleInit, OnModuleDestroy {
     return Math.max(10_000, Number(this.config.get<string>('WHATSAPP_WORKER_ACTIVE_WINDOW_MS', String(ACTIVE_WINDOW_MS_DEFAULT))));
   }
 
-  private get idleSweepMs(): number {
-    return Math.max(60_000, Number(this.config.get<string>('WHATSAPP_WORKER_IDLE_SWEEP_MS', String(IDLE_SWEEP_MS_DEFAULT))));
-  }
-
   private get stalledIntervalMs(): number {
     return Math.max(60_000, Number(this.config.get<string>('WHATSAPP_WORKER_STALLED_INTERVAL_MS', String(STALLED_INTERVAL_MS_DEFAULT))));
   }
@@ -141,50 +152,87 @@ export class WhatsAppWorkerService implements OnModuleInit, OnModuleDestroy {
   private scheduleNext(delayMs: number): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
+      this.timer = null;
       this.tick().catch((e) => this.logger.warn(`tick : ${e?.message}`));
     }, Math.max(0, delayMs));
     this.timer.unref?.(); // ne doit pas empêcher le process de sortir
+  }
+
+  /** ⭐ STRICT : arrêt complet — plus AUCUN timer tant qu'aucun enfilage/boot ne réarme. */
+  private stop(): void {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    this.stopped = true;
+    this.activeUntil = 0;
+    this.stalledTicks = 0;
+    this.stalledChecks = 0;
+    this.logger.log(
+      'WhatsApp worker en arrêt complet (file vide ou backlog bloqué) — ' +
+      'aucune requête périodique ; réarmement au prochain enfilage ou au boot.',
+    );
   }
 
   /** Un tick : drain puis programmation du tick suivant selon l'issue. */
   private async tick(): Promise<void> {
     const outcome = await this.drain();
 
-    // ── 1. File vide → balayage de rattrapage 6 h (Neon peut dormir) ──
-    //    Course possible : un enfilage (notifyEnqueued) survenu pendant CE drain
-    //    (après le findMany) → la fenêtre active est armée : on re-tique à la
-    //    cadence active au lieu de retomber dans le balayage 6 h.
+    // ── 1. File vide (ou devenue vide) → ⭐ ARRÊT COMPLET (mode strict §8) ──
+    //    Aucun balayage de rattrapage : tant que personne n'utilise WhatsApp,
+    //    le worker ne doit rien réveiller. Course possible : un enfilage
+    //    (notifyEnqueued) survenu pendant CE drain (après le findMany) → la
+    //    fenêtre active est armée : on re-tique à la cadence active pour ne
+    //    pas perdre ce message, sinon ARRÊT TOTAL.
     if (outcome.queued === 0) {
       if (Date.now() < this.activeUntil) {
         this.scheduleNext(this.activeIntervalMs);
         return;
       }
-      this.activeUntil = 0;
-      this.stalledTicks = 0;
-      this.scheduleNext(this.idleSweepMs);
+      this.stop();
       return;
     }
 
     // ── 2. Tous les candidats attendent la fenêtre 07-20 h (nuit) →
-    //      programmer le tick À L'OUVERTURE de la fenêtre, zéro requête entre-temps ──
+    //      programmer le tick À L'OUVERTURE de la fenêtre, zéro requête
+    //      entre-temps (messages réellement en attente = usage réel). ──
     if (outcome.windowBlocked === outcome.queued && outcome.sent === 0) {
       const delay = this.minWindowOpenDelayMs(outcome.windowTimezones);
-      this.scheduleNext(delay ?? this.stalledIntervalMs);
+      // Fallback : sans fuseau exploitable, essais dégradés bornés puis arrêt.
+      if (delay === null) {
+        if (++this.stalledChecks >= STALLED_MAX_CHECKS) {
+          this.stop();
+          return;
+        }
+        this.scheduleNext(this.stalledIntervalMs);
+        return;
+      }
+      this.stopped = false;
+      this.scheduleNext(delay);
       return;
     }
 
-    // ── 3. Backlog qui ne progresse pas (gouverneur/limite Meta) → cadence dégradée ──
+    // ── 3. Backlog qui ne progresse pas (gouverneur/limite Meta) →
+    //      cadence dégradée 15 min, BORNÉE à 4 essais (~1 h) puis arrêt :
+    //      la limite Meta ne se lève que le lendemain — réarmer alors via le
+    //      prochain enfilage ou le boot plutôt que réveiller Neon à vide. ──
     if (outcome.sent === 0) {
       this.stalledTicks += 1;
     } else {
       this.stalledTicks = 0;
+      this.stalledChecks = 0;
       this.activeUntil = Date.now() + this.activeWindowMs;
     }
     const withinActiveWindow = Date.now() < this.activeUntil;
-    const delay = !withinActiveWindow && this.stalledTicks >= STALLED_TICKS_THRESHOLD
-      ? this.stalledIntervalMs
-      : this.activeIntervalMs;
-    this.scheduleNext(delay);
+    if (!withinActiveWindow && this.stalledTicks >= STALLED_TICKS_THRESHOLD) {
+      if (++this.stalledChecks >= STALLED_MAX_CHECKS) {
+        this.stop();
+        return;
+      }
+      this.scheduleNext(this.stalledIntervalMs);
+      return;
+    }
+    this.scheduleNext(this.activeIntervalMs);
   }
 
   private get ratePerSecond(): number {

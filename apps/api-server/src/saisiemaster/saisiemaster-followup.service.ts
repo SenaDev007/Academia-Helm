@@ -17,7 +17,7 @@
  */
 
 import { Injectable, Logger } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { scheduleBootCatchup } from '../common/boot-catchup';
 import { PrismaService } from '../database/prisma.service';
 import { EmailService } from '../communication/services/email.service';
 
@@ -31,10 +31,16 @@ export class SaisieMasterFollowupService {
   ) {}
 
   /**
-   * Cron job : vérifie toutes les heures les prospects à relancer.
-   * Tourne à minuit, 6h, 12h, 18h (UTC) pour éviter la surcharge.
+   * ⭐ AUDIT SOMMEIL STRICT §8 (2026-12-20) — ex-@Cron('0 0,6,12,18 * * *') :
+   *    rattrapage au BOOT uniquement. Anti-doublon natif : flags
+   *    firstFollowupSent / secondFollowupSent / thirdFollowupSent par prospect.
    */
-  @Cron('0 0,6,12,18 * * *')
+  onApplicationBootstrap(): void {
+    scheduleBootCatchup(this.logger, 'SaisieMasterFollowups', 50_000, () =>
+      this.processFollowups(),
+    );
+  }
+
   async processFollowups() {
     this.logger.log('🔄 Vérification des prospects SaisieMaster à relancer...');
     try {

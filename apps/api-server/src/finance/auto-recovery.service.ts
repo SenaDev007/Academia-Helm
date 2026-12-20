@@ -24,7 +24,7 @@
  */
 
 import { Injectable, Logger } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { scheduleBootCatchup } from '../common/boot-catchup';
 import { PrismaService } from '../database/prisma.service';
 import { FinancialSettingsService } from './financial-settings.service';
 import { RecoveryNotificationFinanceService } from './recovery-notification-finance.service';
@@ -32,6 +32,8 @@ import { RecoveryNotificationFinanceService } from './recovery-notification-fina
 @Injectable()
 export class AutoRecoveryService {
   private readonly logger = new Logger(AutoRecoveryService.name);
+  /** ⭐ STRICT §8 : garde anti-doublon in-process — 1 relance max/tenant/jour. */
+  private readonly lastRunDayByTenant = new Map<string, string>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -45,11 +47,22 @@ export class AutoRecoveryService {
    * d'exécution correspond et lance la relance.
    *
    * ⭐ AUDIT COÛT NEON — ex '0 * * * *' (24 requêtes/jour qui réveillaient le
-   *    compute Neon 24×/jour même sans aucun utilisateur). Désormais 3×/jour
-   *    aux heures d'école : même couverture fonctionnelle (les échéances
-   *    journalières tombent dans la fenêtre), ~3 réveils au lieu de 24.
+   *    compute Neon 24×/jour même sans aucun utilisateur). Historique.
    */
-  @Cron('0 7,12,17 * * *') // 3×/jour (07:00, 12:00, 17:00)
+  /**
+   * ⭐ AUDIT SOMMEIL STRICT §8 (2026-12-20) — ex-@Cron('0 7,12,17 * * *') :
+   *    rattrapage au BOOT uniquement (conteneur réveillé par un utilisateur ou
+   *    un déploiement). La gating horaire exacte (HH:MM == maintenant) est
+   *    remplacée par une borne « à partir de l'heure configurée » : le premier
+   *    boot du jour postérieur à autoRecoveryTime déclenche la relance du
+   *    tenant, une seule fois par jour (garde in-process).
+   */
+  onApplicationBootstrap(): void {
+    scheduleBootCatchup(this.logger, 'AutoRecovery', 30_000, () =>
+      this.handleScheduledRecovery(),
+    );
+  }
+
   async handleScheduledRecovery() {
     this.logger.log('Vérification des relances automatiques...');
 
@@ -72,14 +85,21 @@ export class AutoRecoveryService {
     const currentHour = now.getHours();
     const currentMinute = now.getMinutes();
     const currentDay = now.getDay(); // 0 = dimanche, 1 = lundi, ...
+    const today = now.toISOString().slice(0, 10);
 
     for (const settings of tenantsWithAutoRecovery) {
       try {
-        // Vérifier l'heure d'exécution
-        const [targetHour, targetMinute] = (settings.autoRecoveryTime || '08:00').split(':').map(Number);
+        // ⭐ STRICT §8 : une seule relance par tenant et par jour (boot répétés)
+        if (this.lastRunDayByTenant.get(settings.tenantId) === today) {
+          continue;
+        }
 
-        // Vérifier si c'est le bon moment (heure correspond)
-        if (currentHour !== targetHour || currentMinute !== targetMinute) {
+        // Vérifier l'heure d'exécution — borne « à partir de » (ex-égalité
+        // stricte HH:MM, incompatible avec un déclenchement au boot)
+        const [targetHour, targetMinute] = (settings.autoRecoveryTime || '08:00').split(':').map(Number);
+        const nowMinutes = currentHour * 60 + currentMinute;
+        const targetMinutes = targetHour * 60 + targetMinute;
+        if (nowMinutes < targetMinutes) {
           continue;
         }
 
@@ -94,6 +114,7 @@ export class AutoRecoveryService {
         }
 
         // Lancer la relance pour ce tenant
+        this.lastRunDayByTenant.set(settings.tenantId, today);
         await this.runAutoRecoveryForTenant(settings);
       } catch (err: any) {
         this.logger.error(`Erreur relance auto pour tenant ${settings.tenantId}: ${err.message}`);

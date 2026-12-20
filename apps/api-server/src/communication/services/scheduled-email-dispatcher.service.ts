@@ -12,8 +12,9 @@
  *    Désormais (v3) : chaque email PENDING est armé en mémoire (setTimeout)
  *    à sa date exacte → zéro requête périodique. Le controller notifie ce
  *    dispatcher à chaque création/annulation/suppression, onModuleInit
- *    rattrape au démarrage (1 requête/déploiement), et @Cron 6 h = balayage
- *    de rattrapage anti-crash (4 requêtes/jour).
+ *    rattrape au démarrage (1 requête/déploiement). ⭐ STRICT §8 : l'ex-
+ *    balayage @Cron 6 h est supprimé — le rattrapage boot suffit (un
+ *    conteneur endormi ne peut de toute façon pas exécuter un cron).
  *
  * Logique (conservée) :
  *   1. Récupère les emails PENDING dus (scheduledAt <= now())
@@ -29,7 +30,6 @@
  */
 
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import { Cron } from '@nestjs/schedule';
 import { ScheduledEmailService } from './scheduled-email.service';
 import { EmailService } from './email.service';
 
@@ -72,7 +72,7 @@ export class ScheduledEmailDispatcherService implements OnModuleInit {
   /** Arme l'envoi d'un email à sa date exacte (in-process, zéro polling DB). */
   private armEmail(id: string, when: number): void {
     const delay = when - Date.now();
-    // Déjà dû → dispatch immédiat ; horizon > 24 j → balayage 6 h s'en charge
+    // Déjà dû → dispatch immédiat ; horizon > 24 j → rattrapage boot suivant
     if (delay > 24 * 24 * 60 * 60 * 1000) return;
     const fire = () => {
       this.timers.delete(id);
@@ -94,12 +94,10 @@ export class ScheduledEmailDispatcherService implements OnModuleInit {
   ) {}
 
   /**
-   * Balayage de rattrapage 4×/jour (00/06/12/18 h) — rattrape crash/restart
-   * et les emails au-delà de l'horizon de 24 j des timers.
-   * ⚠️ Format 5 champs uniquement (pas de secondes) — @nestjs/schedule rejette
-   *    les expressions 6 champs (crash au démarrage, cf. note Fly.io).
+   * Dispatch des emails dus — appelé par le boot (onModuleInit), par les
+   * timers armés en mémoire et par le controller à chaque modification.
+   * ⭐ STRICT §8 (2026-12-20) : l'ex-balayage @Cron 4×/jour est supprimé.
    */
-  @Cron('0 */6 * * *')
   async dispatchPendingEmails(): Promise<void> {
     // Évite les runs concurrents si le précédent n'a pas fini
     if (this.isRunning) {

@@ -316,3 +316,76 @@ courts/jour** → compute éveillé ~1-2 h/jour → retour au projection **$5-10
 - Reste humain (cf. §6.4) : rotation du mot de passe `neondb_owner` pour tuer
   définitivement le « Process A » historique s'il survit hors dépôt, et
   vérification de la liste complète des services Railway (aucun worker oublié).
+
+## 8. Passe STRICTE du 20/12/2026 (v2) — Railway ET Neon, zéro tâche programmée
+
+> Demande promoteur (même jour) : « ce travail n'est pas seulement sur Néon,
+> il est aussi valable pour Railway » et, pour WhatsApp : « tant que
+> l'utilisateur n'utilise pas WhatsApp, le WhatsApp ne doit pas fonctionner
+> pour éveiller la base de données Néon et Railway pour rien — il faut être
+> vraiment strict ». Le §7 laissait ~20-25 réveils courts/jour (crons métier,
+> balayages 6 h, cron Vercel). Cette passe les élimine TOUS : **zéro tâche
+> programmée** ne subsiste dans l'API.
+
+### 8.1 Ce qui change (commit 1.0.138)
+
+| # | Élément | Avant (§7) | Après (§8 STRICT) |
+|---|---|---|---|
+| 1 | Worker WhatsApp — file VIDE | balayage de rattrapage 6 h (4 réveils Neon/jour SANS usage) | **ARRÊT COMPLET** — plus aucun timer ; réarmement uniquement par enfilage (signal) ou boot |
+| 2 | Worker WhatsApp — backlog bloqué (limite Meta) | 15 min indéfiniment (96 réveils/jour possibles) | 4 essais de 15 min (~1 h) puis **arrêt** — réarmé par enfilage/boot |
+| 3 | Worker WhatsApp — nuit (fenêtre 07-20 h) | tick à l'ouverture de la fenêtre | CONSERVÉ uniquement s'il y a des messages réellement en attente (usage réel, pas « pour rien ») ; le conteneur endormi tue le timer de toute façon → rattrapage au boot suivant |
+| 4 | 16 `@Cron` métier (compta 8 h, recovery 2 h, closure 23 h 59, auto-recovery 3×/j, RH 7 h, billing 9 h + 4×/j, SaisieMaster 4×/j, drafts 2 h, Federis minuit, rollovers 2 h/2 h 05, lifecycle 4×/j, 4 dispatchers 4×/j) | réveils programmés tant que le conteneur survit | **SUPPRIMÉS** — remplacés par `common/boot-catchup.ts` : un unique run 10-65 s après le BOOT (boot = réveil par un utilisateur ou un déploiement → activité 100 % « causée utilisateur ») |
+| 5 | `@Interval(6 h)` helm-connect (re-purge) | 4 réveils/jour | SUPPRIMÉ — purge au boot + à l'onboarding uniquement (idempotente) |
+| 6 | `ScheduleModule.forRoot()` | enregistré | **RETIRÉ** de `app.module.ts` — un futur `@Cron` planterait au boot (garde-fou anti-réintroduction) |
+| 7 | Anti-doublons | n/a (crons une fois/jour) | natifs conservés (comptaAutoExportLastSent, billingReminderLog, flags follow-up, niveaux de relance, transitions idempotentes) + gardes in-process « 1 run/jour » (recruitment-summary, billing-reminders, auto-recovery par tenant) |
+
+### 8.2 Sémantique fonctionnelle — ce que perd/change l'utilisateur
+
+- **Un job quotidien s'exécute au PREMIER réveil du jour** (première connexion
+  d'un utilisateur) au lieu de son heure historique. Sous mode sommeil, un
+  cron nocturne ne s'exécutait de toute façon JAMAIS (conteneur tué) : le
+  rattrapage boot est donc strictement supérieur (il s'exécute, au réveil).
+- **WhatsApp** : envoi immédiat à l'enfilage (inchangé) ; un message non
+  urgent enfilé la nuit part à la première activité du matin (boot ou
+  enfilage) au lieu d'un tick automatique 07:00 — le conteneur endormi
+  rendait ce tick de toute façon inopérant.
+- **Facturation** : statut d'abonnement toujours exact grâce au rattrapage
+  paresseux `catchUpTenant()` à chaque lecture (inchangé).
+
+### 8.3 Ce qui reste DANS le process mais ne réveille RIEN (vérifié)
+
+- Moniteur mémoire 10 min (main.ts), caches 5/10 min (cache.service,
+  billing.guard), sweep connexions 60 s unref (interceptor) : **zéro SQL,
+  zéro réseau** — Maps en mémoire uniquement.
+- Rattrapages boot one-shot (worker WhatsApp 20 s, dispatchers 30 s,
+  jobs métier 10-65 s, purge Helm Connect 90 s) : s'exécutent UNE fois par
+  boot, jamais périodiquement.
+- Chat/emails/posts programmés : armés en mémoire (setTimeout unref) par
+  item, à leur date exacte ; aucun polling.
+
+### 8.4 Pingeurs EXTERNES (hors code — checklist exploitant Railway)
+
+Un ping HTTP entrant réveille Railway ET réarme sa veille ; c'est le seul
+mécanisme capable de maintenir le backend éveillé désormais :
+1. **Railway** : aucun cron intégré ne ping l'API ; vérifier qu'aucun
+   « Healthcheck Path » permanent n'est configuré sur le service API
+   (le healthcheck Railway ne court que pendant les déplois).
+2. **Vercel** : aucune clé `crons` dans vercel.json (vérifié) ; vérifier
+   aussi le tableau de bord Vercel → Cron Jobs (un `/api/billing/cron-trigger`
+   quotidien y figurait historiquement — à supprimer si présent).
+3. **VPS OVH** (`docker-compose.prod.yml`) : le healthcheck interne
+   (`curl /health` 30 s) ne ping que le conteneur local — mais si ce stack
+   VPS tourne encore avec l'URL Neon de PROD, il éveille Neon au boot et via
+   ses propres crons : le désactiver ou le pointe vers une base de test.
+4. **« Process A »** (§5-§6, jamais identifié, vit hors dépôt) : rotation du
+   mot de passe `neondb_owner` recommandée pour l'éradiquer définitivement.
+5. **Moniteurs uptime externes** (UptimeRobot, BetterStack…) : s'ils pingent
+   l'URL Railway, les désactiver — un ping toutes les X min = zéro sommeil.
+
+### 8.5 Trafic de fond attendu après cette passe
+
+**ZÉRO réveil programmé.** Neon ne peut être réveillé que par : (a) une
+requête utilisateur réelle (web/mobile), (b) un boot de conteneur causé par
+cette requête ou un déploiement, (c) un pingeur externe listé en §8.4.
+Sans utilisateur connecté : Railway dort (scale-to-zero) et Neon affiche
+« Suspended » ≤ 5 min après la dernière requête.

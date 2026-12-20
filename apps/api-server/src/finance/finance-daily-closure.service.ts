@@ -2,17 +2,30 @@
  * SOUS-MODULE 6 — Clôture journalière (FinanceDailyClosure)
  * Calcul auto, type MANUAL/AUTO, cron 23h59, anomalie.
  */
-import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
 import { ClosureType, Prisma } from '@prisma/client';
-import { Cron } from '@nestjs/schedule';
+import { scheduleBootCatchup } from '../common/boot-catchup';
 
 @Injectable()
 export class FinanceDailyClosureService {
+  private readonly logger = new Logger(FinanceDailyClosureService.name);
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Clôture automatique à 23h59 : un jour par tenant/année si pas déjà clôturé. */
-  @Cron('59 23 * * *')
+  /**
+   * ⭐ AUDIT SOMMEIL STRICT §8 (2026-12-20) — ex-@Cron('59 23 * * *') : un
+   *    cron nocturne ne s'exécute JAMAIS quand le conteneur dort (Railway
+   *    scale-to-zero) et réveille Neon pour rien quand il survit. Rattrapage
+   *    au BOOT uniquement : la clôture est idempotente (années isClosed=false
+   *    seulement) ; une journée sans utilisateur est clôturée à la première
+   *    connexion du lendemain, comme avec un cron endormi.
+   */
+  onApplicationBootstrap(): void {
+    scheduleBootCatchup(this.logger, 'FinanceDailyClosure', 25_000, () =>
+      this.runDailyAutoClosure(),
+    );
+  }
+
   async runDailyAutoClosure() {
     const yesterday = new Date();
     yesterday.setDate(yesterday.getDate() - 1);

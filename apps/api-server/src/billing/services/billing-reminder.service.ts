@@ -21,7 +21,7 @@
 import { Injectable, Logger, Inject, forwardRef } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../database/prisma.service';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { scheduleBootCatchup } from '../../common/boot-catchup';
 import { SmsService } from '../../auth/services/sms.service';
 import { EmailService } from '../../communication/services/email.service';
 import { WhatsAppService } from '../../communication/services/whatsapp.service';
@@ -31,6 +31,8 @@ import { PricingService } from './pricing.service';
 @Injectable()
 export class BillingReminderService {
   private readonly logger = new Logger(BillingReminderService.name);
+  /** ⭐ STRICT §8 : garde anti-doublon in-process — 1 balayage max/jour. */
+  private lastRemindersDay = '';
 
   constructor(
     private readonly prisma: PrismaService,
@@ -44,11 +46,25 @@ export class BillingReminderService {
   ) {}
 
   /**
-   * Tâche cron qui vérifie les souscriptions à rappeler
-   * Exécutée tous les jours à 9h00
+   * ⭐ AUDIT SOMMEIL STRICT §8 (2026-12-20) — ex-@Cron(EVERY_DAY_AT_9AM) :
+   *    rattrapage au BOOT uniquement (conteneur réveillé par un utilisateur ou
+   *    un déploiement). Anti-doublon natif (billingReminderLog) + garde
+   *    in-process : 1 balayage par jour et par process au maximum.
    */
-  @Cron(CronExpression.EVERY_DAY_AT_9AM)
+  onApplicationBootstrap(): void {
+    scheduleBootCatchup(this.logger, 'BillingReminders', 45_000, async () => {
+      await this.checkAndSendReminders();
+    });
+  }
+
   async checkAndSendReminders() {
+    // ⭐ STRICT §8 : un seul balayage par jour (boots répétés → skip)
+    const today = new Date().toISOString().slice(0, 10);
+    if (this.lastRemindersDay === today) {
+      return;
+    }
+    this.lastRemindersDay = today;
+
     this.logger.log('🔔 Checking subscriptions for reminders...');
 
     const now = new Date();

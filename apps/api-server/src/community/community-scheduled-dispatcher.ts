@@ -11,8 +11,10 @@
  *        exacte → publication à l'heure, zéro requête périodique ;
  *      - CommunityAdminService appelle notifyScheduledChanged() à chaque
  *        création/modification (action utilisateur → réarmement) ;
- *      - onModuleInit rattrape au démarrage (1 requête/déploiement) ;
- *      - @Cron 6 h = balayage de rattrapage anti-crash (4 requêtes/jour).
+ *      - onModuleInit rattrape au démarrage (1 requête/déploiement).
+ *      ⭐ STRICT §8 (2026-12-20) : l'ex-balayage @Cron 6 h est supprimé —
+ *        le rattrapage boot suffit (un conteneur endormi ne peut de toute
+ *        façon pas exécuter un cron).
  *
  * Garanties conservées :
  *   - Idempotent : statut PENDING uniquement, passage SENT atomique
@@ -23,7 +25,6 @@
  */
 
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import { Cron } from '@nestjs/schedule';
 import { CommunityRepository } from './community.repository';
 
 @Injectable()
@@ -67,7 +68,7 @@ export class CommunityScheduledDispatcher implements OnModuleInit {
   /** Arme la publication d'un post à sa date exacte (in-process, zéro polling DB). */
   private armPost(id: string, when: number): void {
     const delay = when - Date.now();
-    // Déjà dû → sweep immédiat ; horizon > 24 j → balayage 6 h s'en charge
+    // Déjà dû → sweep immédiat ; horizon > 24 j → rattrapage boot suivant
     if (delay > 24 * 24 * 60 * 60 * 1000) return;
     const fire = () => {
       this.timers.delete(id);
@@ -83,8 +84,11 @@ export class CommunityScheduledDispatcher implements OnModuleInit {
     this.timers.clear();
   }
 
-  /** Balayage de rattrapage 4×/jour (00/06/12/18 h) — ex-polling 30 s. */
-  @Cron('0 */6 * * *')
+  /**
+   * Cycle de publication des posts dus — appelé par le boot (onModuleInit),
+   * par les timers armés en mémoire et par CommunityAdminService à chaque
+   * modification. ⭐ STRICT §8 : l'ex-balayage @Cron 4×/jour est supprimé.
+   */
   async sweep(): Promise<void> {
     if (this.running) return; // ⭐ pas de réentrance (cycle > durée possible)
     this.running = true;

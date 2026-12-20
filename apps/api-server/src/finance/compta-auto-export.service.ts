@@ -17,7 +17,7 @@
  * ============================================================================
  */
 import { Injectable, Logger } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { scheduleBootCatchup } from '../common/boot-catchup';
 import { PrismaService } from '../database/prisma.service';
 import { ComptaExportService } from './compta-export.service';
 import { EmailService } from '../communication/services/email.service';
@@ -33,9 +33,18 @@ export class ComptaAutoExportService {
   ) {}
 
   /**
-   * Cron job : vérifie tous les jours à 08:00 si des exports doivent être envoyés.
+   * ⭐ AUDIT SOMMEIL STRICT §8 (2026-12-20) — ex-@Cron('0 8 * * *') : un cron
+   *    à heure fixe réveille Neon/Railway pour rien et ne s'exécute pas quand
+   *    le conteneur dort. Rattrapage au BOOT uniquement (conteneur réveillé
+   *    par un utilisateur ou un déploiement). Anti-doublon natif conservé :
+   *    comptaAutoExportDay (jour du mois) + comptaAutoExportLastSent.
    */
-  @Cron('0 8 * * *') // Tous les jours à 08:00
+  onApplicationBootstrap(): void {
+    scheduleBootCatchup(this.logger, 'ComptaAutoExport', 15_000, () =>
+      this.handleScheduledComptaExport(),
+    );
+  }
+
   async handleScheduledComptaExport() {
     this.logger.log('Vérification des exports comptables automatiques...');
 

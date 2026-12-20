@@ -22,7 +22,6 @@
  */
 
 import { Injectable, Logger, NotFoundException, BadRequestException, ForbiddenException, UnsupportedMediaTypeException, OnModuleInit } from '@nestjs/common';
-import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../../database/prisma.service';
 import { StorageService } from '../../common/services/storage.service';
 import { ParentUserProvisioningService } from '../../students/services/parent-user-provisioning.service';
@@ -132,8 +131,9 @@ export class ChatService implements OnModuleInit {
   // ⭐ AUDIT COÛT NEON — messages programmés v2 (ex @Interval 60 s) :
   //    le polling 60 s interrogeait la base 1 440×/jour et maintenait le
   //    compute Neon éveillé 24h/24. Désormais chaque message programmé est
-  //    armé en mémoire (setTimeout) à sa création/rattrapage boot, et un
-  //    balayage 4×/jour couvre crash/restart. Zéro requête périodique.
+  //    armé en mémoire (setTimeout) à sa création et rattrapé au BOOT du
+  //    conteneur (onModuleInit ci-dessous) — audit sommeil STRICT §8 :
+  //    l'ex-balayage @Cron 4×/jour est supprimé. Zéro requête périodique.
   private scheduledMsgTimers = new Map<string, NodeJS.Timeout>();
 
   /** Arme l'envoi différé d'un message programmé (in-process, zéro polling DB). */
@@ -1629,8 +1629,13 @@ export class ChatService implements OnModuleInit {
    *    ForbiddenException (conversation introuvable pour ce tenant) →
    *    statut FAILED : le message programmé n'était JAMAIS envoyé.
    *    On récupère maintenant le tenantId via un JOIN sur chat_conversations.
+   *
+   * ⭐ AUDIT SOMMEIL STRICT §8 (2026-12-20) — ex-@Cron quart-horaire ('0 0,6,12,18 * * *') : le
+   *    balayage de rattrapage est remplacé par le rattrapage BOOT
+   *    (onModuleInit) + réarmement par message programmé. Un conteneur
+   *    endormi ne peut de toute façon pas exécuter un cron ; au boot suivant
+   *    (réveil par un utilisateur), les messages dus partent immédiatement.
    */
-  @Cron('0 */6 * * *') // balayage de rattrapage 4×/jour — supprime l'ex-polling 60 s (audit coût Neon)
   async dispatchScheduledMessages(): Promise<number> {
     const due: any[] = await this.prisma.$queryRawUnsafe<any[]>(`
       SELECT sm.*, c."tenantId" AS "tenantId"

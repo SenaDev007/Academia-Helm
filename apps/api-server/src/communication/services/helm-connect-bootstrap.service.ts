@@ -11,8 +11,8 @@
  *    groupe. »
  *
  * Ce service ne CRÉE donc PLUS RIEN. Au démarrage de l'API (après un
- * délai), périodiquement (toutes les 6 heures) et à l'activation d'un
- * nouvel établissement (onboarding), il garantit pour chaque tenant :
+ * délai) et à l'activation d'un nouvel établissement (onboarding), il
+ * garantit pour chaque tenant :
  *   - la PURGE DÉFINITIVE des canaux auto-créés (createdBy='system' dans
  *     chat_channels — Direction, Vie scolaire, Finance, Transport…) ;
  *   - la PURGE DÉFINITIVE des communautés auto-créées (conversations
@@ -28,15 +28,12 @@
  */
 
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import { Interval } from '@nestjs/schedule';
 import { PrismaService } from '../../database/prisma.service';
 import { AutoChannelService } from './auto-channel.service';
 import { AutoGroupService } from './auto-group.service';
 
 /** Délai avant la première purge (laisse l'API démarrer + Neon s'éveiller). */
 const INITIAL_DELAY_MS = 90_000;
-/** Période de re-purge (6 heures) — rattrape tout résidu, idempotent. */
-const RESYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 @Injectable()
 export class HelmConnectBootstrapService implements OnModuleInit {
@@ -57,11 +54,16 @@ export class HelmConnectBootstrapService implements OnModuleInit {
     }, INITIAL_DELAY_MS);
   }
 
-  /** Re-purge périodique — idempotent, aucune écriture sur une base propre. */
-  @Interval(RESYNC_INTERVAL_MS)
-  periodicResync(): void {
-    this.syncAllTenants().catch(e =>
-      this.logger.warn(`Re-purge périodique Helm Connect échouée: ${e.message}`),
+  /**
+   * ⭐ AUDIT SOMMEIL STRICT §8 (2026-12-20) — ex-@Interval(6 h) : la re-purge
+   *    périodique réveillait Neon 4×/jour SANS AUCUN utilisateur. La purge au
+   *    boot (conteneur réveillé par un utilisateur ou un déploiement) et à
+   *    l'onboarding d'un établissement suffit : la purge est idempotente et
+   *    les résidus sont rattrapés au boot suivant.
+   */
+  onApplicationBootstrap(): void {
+    this.logger.log(
+      'Helm Connect purge : boot uniquement (audit sommeil STRICT §8) — aucune re-purge périodique',
     );
   }
 

@@ -197,6 +197,26 @@ export class WhatsAppCloudService {
       };
     }
 
+    /* ── 2.bis Modèles avec PDF joint (header DOCUMENT) : pièce jointe OBLIGATOIRE ──
+     * ⭐ FIX #132012 (test réel CSP 20/12) — Meta rejette « (#132012) Parameter
+     * format does not match format in the created template » quand le composant
+     * header est absent. On échoue ICI, AVANT la réservation de crédits, avec un
+     * message explicite — aucun message voué à l'échec en file. */
+    if (
+      templateDef.headerType === 'DOCUMENT' &&
+      !params.variables.__header_document_handle &&
+      !params.variables.__header_document_link
+    ) {
+      await this.persistBlocked(params, templateDef, WA_STATUS.FAILED,
+        'Pièce jointe PDF indisponible — le modèle exige un document en en-tête');
+      return {
+        success: false,
+        status: WA_STATUS.FAILED,
+        error: 'Pièce jointe PDF indisponible : le message exige le document en en-tête. Réessayez ou contactez l\'administration.',
+        errorCode: 'HEADER_DOCUMENT_MISSING',
+      };
+    }
+
     /* ── 3. Coût en crédits selon la catégorie déclarée (CDC §5.3) ── */
     const cost = templateRow?.creditCost ?? templateDef.creditCost;
 
@@ -715,6 +735,19 @@ export class WhatsAppCloudService {
     }
 
     const variables = (log.variables as Record<string, string>) || {};
+
+    // ── ⭐ FIX #132012 (20/12) — garde-fou worker : modèle PDF joint SANS pièce
+    // jointe dans les variables persistées ⇒ échec explicite immédiat (crédits
+    // libérés) au lieu d'un rejet Meta cryptique #132012.
+    if (
+      def.headerType === 'DOCUMENT' &&
+      !variables.__header_document_handle &&
+      !variables.__header_document_link
+    ) {
+      await this.failLog(logId, log.tenantId, log.creditsReserved ?? 1, 'HEADER_DOCUMENT_MISSING',
+        'Pièce jointe PDF indisponible (header document manquant) — modèle PDF joint');
+      return { ok: false, error: 'header document manquant', errorCode: 'HEADER_DOCUMENT_MISSING' };
+    }
 
     // ── ⭐ FILTRE CONTACTS (avis Meta AI 20/12) : ne JAMAIS poster vers un
     // numéro hors WhatsApp. Statut « invalid » (ou déjà consigné) ⇒ statut

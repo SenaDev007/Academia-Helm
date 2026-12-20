@@ -25,6 +25,7 @@ import { WhatsAppService } from '../communication/services/whatsapp.service';
 import { WhatsAppCloudService } from '../communication/services/whatsapp-cloud.service';
 import { SmsService } from '../communication/services/sms.service';
 import { ReceiptFinanceService } from './receipt-finance.service';
+import { StorageService } from '../../common/services/storage.service';
 import { renderReceiptEmail } from './receipt-email-templates';
 import { HelmConnectFinanceNotificationService } from './helm-connect-finance-notification.service';
 // ⭐ 2026-11-26 (retour promoteur) — signature par rôle : les reçus sont signés
@@ -53,6 +54,9 @@ export class ReceiptNotificationFinanceService {
     //    for receipt delivery. The parent receives the PDF receipt directly
     //    in their Helm Connect chat account.
     private readonly helmConnectFinanceNotificationService: HelmConnectFinanceNotificationService,
+    // ⭐ FIX #132012 (20/12) — stockage R2 : repli du header DOCUMENT du modèle
+    //    recu_paiement_v2 quand l'upload resumable Meta échoue (lien public).
+    private readonly storageService: StorageService,
   ) {}
 
   /**
@@ -473,6 +477,32 @@ export class ReceiptNotificationFinanceService {
           params.pdfBuffer, `recu-${params.receiptNumber}.pdf`,
         )) || undefined;
       }
+      // ⭐ FIX #132012 (retour test réel CSP 20/12) — le modèle recu_paiement_v2
+      //    exige un composant header DOCUMENT : sans lui Meta rejette l'envoi
+      //    « (#132012) Parameter format does not match format in the created
+      //    template ». Repli obligatoire = lien public du PDF (R2, même mécanique
+      //    que les bulletins) ; si RIEN n'est disponible, échec AVANT la mise en
+      //    file (aucun message voué à l'échec, aucun crédit gaspillé).
+      let __header_document_link: string | undefined;
+      if (!__header_document_handle && params.pdfBuffer?.length) {
+        try {
+          const key = `recus/${params.tenantId}/${params.transactionId}/recu-${params.receiptNumber}.pdf`;
+          const stored = await this.storageService.uploadBuffer(params.pdfBuffer, key);
+          if (typeof stored === 'string' && /^https:\/\//.test(stored)) {
+            __header_document_link = stored;
+          }
+        } catch (e: any) {
+          this.logger.warn(`reçu : repli R2 du header document impossible : ${e?.message}`);
+        }
+      }
+      if (!__header_document_handle && !__header_document_link) {
+        this.logger.error(`reçu ${params.receiptNumber} : PDF indisponible — envoi WhatsApp annulé (header document obligatoire)`);
+        return {
+          status: 'failed' as const,
+          to: params.to,
+          error: 'Pièce jointe PDF indisponible — le reçu WhatsApp exige le document en en-tête (réessayez ou contactez l\'administration).',
+        };
+      }
       const cloud = await this.whatsappCloudService.send({
         tenantId: params.tenantId,
         module: 'finance',
@@ -500,6 +530,7 @@ export class ReceiptNotificationFinanceService {
           // school_whatsapp_link + school_phone_number : injectés par le
           // service central (branding).
           ...(__header_document_handle ? { __header_document_handle } : {}),
+          ...(__header_document_link ? { __header_document_link } : {}),
         },
         recipientName: params.parentName,
         recipientType: 'PARENT',

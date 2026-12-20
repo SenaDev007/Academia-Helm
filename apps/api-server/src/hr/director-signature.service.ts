@@ -654,6 +654,13 @@ export class DirectorSignatureService {
       levels: outLevels,
       signatureDataUrl: signature,
       hasFiches: (fiches || []).length > 0,
+      // ⭐ 2026-12-21 — diagnostic exposé (les frontends le lisaient déjà sans
+      //    le recevoir : garde mobile _allowed + carte web) : true dès qu'un
+      //    périmètre de direction est résolu (niveaux, fiches directeurs ou
+      //    signature existante). L'UI applique le pattern enseignants : la zone
+      //    se rend toujours, ce champ ne sert qu'au bandeau informatif.
+      hasDirectorProfile:
+        outLevels.length > 0 || (fiches || []).length > 0 || !!signature,
     };
   }
 

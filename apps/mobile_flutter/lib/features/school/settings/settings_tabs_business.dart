@@ -569,50 +569,12 @@ class _DirectorSignatureSectionState
     if (_loading) {
       return const ShimmerBox(width: double.infinity, height: 220, radius: 16);
     }
-    // ⭐ Visibilité — le backend renvoie le poste résolu (affectation RH →
-    // Administration, ou filets fiches directeurs). Le message d'absence de
-    // poste n'est affiché QUE si le serveur a répondu sans poste (scope non
-    // nul) : une erreur réseau reste un bandeau neutre (pas une erreur rouge).
-    if (!_allowed) {
-      if (widget.hideWhenNotAllowed) return const SizedBox.shrink();
-      // ⭐ FIX 2026-12-19 — échec réseau (3 tentatives) → bandeau + bouton
-      //    RÉESSAYER intégré (fin du « revenez dans cet onglet pour
-      //    réessayer » sans aucun bouton) ; sinon consigne d'affectation RH.
-      //    ⭐ FIX 2026-12-20 — le détail RÉEL de l'échec (type Dio, statut
-      //    HTTP, message serveur) est affiché : le diagnostic ne repose plus
-      //    sur un « réseau » générique qui masque la cause.
-      if (_loadFailed) {
-        return Column(
-          children: <Widget>[
-            SettingsNotice(
-              error: true,
-              text: 'Périmètre de signature indisponible (réseau) — le serveur '
-                  'n\'a pas répondu. Réessayez ci-dessous.'
-              '${_loadErrorDetail == null ? '' : '\nDétail : ${_loadErrorDetail}'}',
-            ),
-            const SizedBox(height: 10),
-            GradientButton(
-              label: 'Réessayer',
-              icon: Icons.refresh,
-              height: 44,
-              onPressed: _load,
-            ),
-          ],
-        );
-      }
-      return SettingsNotice(
-        error: true,
-        text: _scope != null
-            ? 'Aucun poste de direction n\u2019est affecté à votre compte dans le '
-                'module RH → onglet Administration — la signature de direction '
-                'apparaît dès qu\u2019un poste de directeur (maternelle, primaire ou '
-                'secondaire) vous est assigné. Les promoteurs peuvent aussi '
-                'signer via Paramètres → Directeurs (fiches) si aucun niveau '
-                'n\'est encore désigné.'
-            : 'Périmètre de signature indisponible (réseau) — revenez dans cet '
-                'onglet pour réessayer.',
-      );
-    }
+    // ⭐ PATTERN ENSEIGNANTS (directive promoteur 21/12) — la zone se rend
+    //    TOUJOURS dès que le serveur a répondu : le pad est affiché même sans
+    //    poste de direction résolu, avec un bandeau ambre informatif au-dessus
+    //    (plus JAMAIS de SizedBox.shrink() ni de remplacement du pad par le
+    //    bandeau — c'est le comportement enseignants : « la zone se charge
+    //    toujours, seul le libellé change »).
     final String? existing =
         _scope?['signatureDataUrl'] ?? _scope?['signatureUrl'];
     final List<String> levelNames = _levelNames;
@@ -622,45 +584,77 @@ class _DirectorSignatureSectionState
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           const SectionHeader(title: 'Ma signature de direction'),
+          // ⭐ Bandeau informatif quand aucun poste n'est résolu (le pad reste
+          //    utilisable : dès qu'un directeur est affecté dans RH →
+          //    Administration, la signature s'applique à ses niveaux).
+          if (!_allowed) ...<Widget>[
+            if (_loadFailed) ...<Widget>[
+              // Échec réseau après 3 tentatives — bandeau ERREUR + Réessayer,
+              // mais le pad reste rendu en dessous (jamais de zone masquée).
+              SettingsNotice(
+                error: true,
+                text: 'Périmètre de signature indisponible (réseau) — le '
+                    'serveur n\u2019a pas répondu.'
+                '${_loadErrorDetail == null ? '' : '\nDétail : $_loadErrorDetail'}',
+              ),
+              const SizedBox(height: 8),
+              GradientButton(
+                label: 'Réessayer',
+                icon: Icons.refresh,
+                height: 40,
+                onPressed: _load,
+              ),
+            ] else
+              SettingsNotice(
+                error: false,
+                text: 'Aucun poste de direction n\u2019est encore résolu pour ce '
+                    'compte (affectation RH → onglet Administration). Vous '
+                    'pouvez déjà tracer votre signature : elle sera apposée sur '
+                    'les documents de vos niveaux dès qu\u2019un poste vous est '
+                    'assigné.',
+              ),
+            const SizedBox(height: 10),
+          ],
           // ── Niveaux dirigés (périmètre STRICT de l'affectation RH) ──
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: <Widget>[
-              for (final String name in levelNames)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: HelmPalette.navySite.withValues(alpha: 0.06),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(
-                        color: HelmPalette.navySite.withValues(alpha: 0.25)),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Icon(
-                        levelNames.length > 1
-                            ? Icons.merge_type_outlined
-                            : Icons.school_outlined,
-                        size: 13,
-                        color: HelmPalette.navySite,
-                      ),
-                      const SizedBox(width: 5),
-                      Text(
-                        name,
-                        style: const TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w700,
-                          color: HelmPalette.navy900,
+          if (levelNames.isNotEmpty)
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: <Widget>[
+                for (final String name in levelNames)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: HelmPalette.navySite.withValues(alpha: 0.06),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                          color: HelmPalette.navySite.withValues(alpha: 0.25)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Icon(
+                          levelNames.length > 1
+                              ? Icons.merge_type_outlined
+                              : Icons.school_outlined,
+                          size: 13,
+                          color: HelmPalette.navySite,
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 5),
+                        Text(
+                          name,
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: HelmPalette.navy900,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-            ],
-          ),
+              ],
+            ),
           const SizedBox(height: 4),
           Text(
             existing != null && existing.isNotEmpty

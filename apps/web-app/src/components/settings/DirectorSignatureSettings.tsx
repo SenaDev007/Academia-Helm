@@ -212,7 +212,7 @@ export default function DirectorSignatureSettings({
     );
   }
 
-  if (notDirector || !state) {
+  if (!state) {
     // ⭐ RÈGLE 2026-12-09 : la signature est liée à l'affectation du poste de
     // directeur dans le module RH → onglet Administration. Plutôt qu'une
     // disparition silencieuse (retour promoteur : « la zone ne s'affiche
@@ -238,6 +238,24 @@ export default function DirectorSignatureSettings({
 
   return (
     <div className="space-y-4">
+      {/* ⭐ PATTERN ENSEIGNANTS (directive promoteur 21/12) — aucun niveau
+          dirigé résolu : bandeau ambre INFORMATIF AU-DESSUS de la zone, mais
+          le pad reste rendu (plus JAMAIS de remplacement du pad par le
+          bandeau — la zone se charge toujours, seul le libellé change). */}
+      {notDirector && (
+        <div className="p-4 rounded-lg border border-amber-200 bg-amber-50 text-sm text-amber-800 flex items-start gap-2">
+          <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+          <div>
+            <p className="font-semibold mb-1">Aucun niveau scolaire dirigé n&apos;a été trouvé pour votre compte</p>
+            <p className="text-xs leading-relaxed">
+              Vous pouvez déjà tracer votre signature ci-dessous : elle sera apposée sur les
+              documents de vos niveaux dès qu&apos;un poste de directeur (maternelle, primaire ou
+              secondaire) sera affecté à votre compte dans le module <strong>RH → onglet
+              Administration</strong>.
+            </p>
+          </div>
+        </div>
+      )}
       {/* En-tête explicatif */}
       {!compact && (
         <div className="p-4 rounded-lg border border-indigo-200 bg-indigo-50 flex items-start gap-3">
@@ -256,6 +274,7 @@ export default function DirectorSignatureSettings({
       )}
 
       {/* Niveaux couverts */}
+      {(state.levels.length > 0) && (
       <div className="flex flex-wrap items-center gap-2">
         {state.levels.map((lv) => (
           <span
@@ -274,9 +293,12 @@ export default function DirectorSignatureSettings({
         <span className="text-xs text-slate-500">
           {current
             ? 'Signature active — appliquée aux bulletins de ces niveaux'
-            : 'Aucune signature enregistrée pour ces niveaux'}
+            : notDirector
+              ? 'Aucune signature enregistrée — active dès qu\'un poste de direction est affecté'
+              : 'Aucune signature enregistrée'}
         </span>
       </div>
+      )}
 
       {/* Signature actuelle */}
       {current && !showDrawing && (

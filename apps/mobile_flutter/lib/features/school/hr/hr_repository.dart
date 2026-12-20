@@ -82,6 +82,12 @@ class HrStaff {
   final String? address;
   final String? nationality;
 
+  // ⭐ 2026-12-21 — SÉPARATION PAR NIVEAU (miroir web level-separation.tsx) :
+  //    GET /hr/staff inclut schoolLevel { id, name, code } — base de la
+  //    catégorisation « Maternelle & Primaire » vs « Secondaire ».
+  final String? schoolLevelName;
+  final String? schoolLevelCode;
+
   const HrStaff({
     required this.id,
     required this.firstName,
@@ -104,12 +110,18 @@ class HrStaff {
     this.gender,
     this.address,
     this.nationality,
+    this.schoolLevelName,
+    this.schoolLevelCode,
   });
 
   factory HrStaff.fromJson(Map<String, dynamic> json) {
     final List<Map<String, dynamic>> contracts = _asMapList(json['contracts']);
     final Map<String, dynamic> contract =
         contracts.isNotEmpty ? contracts.first : const <String, dynamic>{};
+    final Map<String, dynamic> schoolLevel =
+        json['schoolLevel'] is Map<String, dynamic>
+            ? json['schoolLevel'] as Map<String, dynamic>
+            : const <String, dynamic>{};
     return HrStaff(
       id: _s(json['id']) ?? '',
       firstName: _s(json['firstName']) ?? '',
@@ -132,6 +144,8 @@ class HrStaff {
       gender: _s(json['gender']),
       address: _s(json['address']),
       nationality: _s(json['nationality']),
+      schoolLevelName: _s(schoolLevel['name']),
+      schoolLevelCode: _s(schoolLevel['code']),
     );
   }
 

@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -620,6 +621,7 @@ Future<bool> hrConfirm(
 }
 
 /// Ouvre une feuille de saisie (radius [HelmRadius.sheet], fond blanc).
+/// ⭐ useSafeArea — la sheet ne passe plus sous la barre de statut.
 Future<T?> hrShowSheet<T>(
   BuildContext context, {
   required WidgetBuilder builder,
@@ -628,6 +630,7 @@ Future<T?> hrShowSheet<T>(
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: scrollControlled,
+    useSafeArea: true,
     backgroundColor: Colors.white,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(HelmRadius.sheet)),
@@ -980,6 +983,186 @@ class HrActionChip extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SÉPARATION PAR NIVEAU SCOLAIRE — Module RH (miroir EXACT du web
+// level-separation.tsx, retour promoteur 2026-11-26 réclamé en mobile le
+// 21/12 : « tu as tout mélangé, il faut exactement la même séparation »).
+//
+// Si l'école est MIXTE (niveaux maternel/primaire ET secondaire activés),
+// tous les espaces RH séparent le personnel :
+//   • « Personnel Maternelle / Primaire » (émeraude) d'un côté ;
+//   • « Personnel du Secondaire » (bleu Academia) de l'autre.
+// La catégorie d'un membre vient de (dans l'ordre) : schoolLevel (name/code),
+// département RH (« Département Secondaire »…), poste (« … du secondaire »).
+// Un membre sans niveau détecté reste côté Maternelle & Primaire (personnel
+// administratif transverse) — règle web conservée.
+// ═══════════════════════════════════════════════════════════════════════════
+
+enum HrLevelCategory { maternelPrimaire, secondaire }
+
+/// Codes des niveaux ACTIVÉS de l'école (GET /school-levels) — cache module.
+List<String>? _hrEnabledLevelCodesCache;
+
+/// Charge (une fois par session) les codes des niveaux activés.
+/// [dio] vient de `ref.read(apiClientProvider).dio` côté appelant.
+Future<List<String>> hrLoadEnabledLevelCodes(Dio dio) async {
+  final List<String>? cached = _hrEnabledLevelCodesCache;
+  if (cached != null) return cached;
+  try {
+    final dynamic res = await dio.get<dynamic>('/school-levels');
+    final dynamic data = res.data;
+    final List<dynamic> list = data is List
+        ? data
+        : (data is Map ? (data['data'] as List<dynamic>? ?? const <dynamic>[]) : const <dynamic>[]);
+    final List<String> codes = list
+        .whereType<Map<String, dynamic>>()
+        .map<String>((Map<String, dynamic> l) =>
+            '${l['code'] ?? l['name'] ?? ''}')
+        .where((String c) => c.isNotEmpty)
+        .toList();
+    _hrEnabledLevelCodesCache = codes;
+    return codes;
+  } catch (_) {
+    return const <String>[];
+  }
+}
+
+/// Le niveau secondaire est-il activé ET l'école est-elle mixte
+/// (maternel/primaire + secondaire) ? Condition d'affichage de la séparation
+/// (identique au hook web useSecondaryLevelEnabled).
+bool hrSecondaryLevelEnabled(Iterable<String> codes) {
+  final bool hasSecondary =
+      codes.any((String c) => RegExp(r'SECOND|COLLEGE|LYCEE', caseSensitive: false).hasMatch(c));
+  final bool hasMatPri =
+      codes.any((String c) => RegExp(r'MATERN|PRIMA', caseSensitive: false).hasMatch(c));
+  return hasSecondary && hasMatPri;
+}
+
+/// Catégorie de niveau d'un membre du personnel — miroir web
+/// staffLevelCategory : schoolLevel (name/code) → département → poste.
+HrLevelCategory hrStaffLevelCategory({
+  String? schoolLevelName,
+  String? schoolLevelCode,
+  String? department,
+  String? position,
+}) {
+  final String raw = <String>[
+    schoolLevelName ?? '',
+    schoolLevelCode ?? '',
+    department ?? '',
+    position ?? '',
+  ].join(' ').toUpperCase();
+  if (raw.contains('SECOND') ||
+      raw.contains('COLLÈGE') ||
+      raw.contains('COLLEGE') ||
+      raw.contains('LYCÉE') ||
+      raw.contains('LYCEE')) {
+    return HrLevelCategory.secondaire;
+  }
+  return HrLevelCategory.maternelPrimaire;
+}
+
+/// Catégorie d'une fiche [HrStaff] (wrappers de confort).
+HrLevelCategory hrStaffCategoryOf(dynamic staff) {
+  return hrStaffLevelCategory(
+    schoolLevelName: staff?.schoolLevelName,
+    schoolLevelCode: staff?.schoolLevelCode,
+    department: staff?.department,
+    position: staff?.position,
+  );
+}
+
+/// Sépare une liste en deux groupes de niveau (ordre conservé dans chacun) —
+/// miroir web splitByLevel.
+({List<T> maternelPrimaire, List<T> secondaire}) hrSplitByLevel<T>(
+  List<T> items,
+  HrLevelCategory Function(T item) categoryOf,
+) {
+  final List<T> maternelPrimaire = <T>[];
+  final List<T> secondaire = <T>[];
+  for (final T item in items) {
+    if (categoryOf(item) == HrLevelCategory.secondaire) {
+      secondaire.add(item);
+    } else {
+      maternelPrimaire.add(item);
+    }
+  }
+  return (maternelPrimaire: maternelPrimaire, secondaire: secondaire);
+}
+
+/// Bandeau de section « Maternelle / Primaire » ou « Secondaire » — même
+/// palette que le corps enseignant web : émeraude maternel-primaire,
+/// bleu Academia (#1A2BA6) secondaire, traits fins de part et d'autre.
+class HrLevelSectionHeader extends StatelessWidget {
+  const HrLevelSectionHeader({
+    super.key,
+    required this.category,
+    required this.count,
+  });
+
+  final HrLevelCategory category;
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isSecondary = category == HrLevelCategory.secondaire;
+    final Color pillText =
+        isSecondary ? const Color(0xFF1A2BA6) : const Color(0xFF047857);
+    final Color pillBg = isSecondary
+        ? const Color(0xFFEFF6FF)
+        : const Color(0xFFECFDF5);
+    final Color pillBorder =
+        isSecondary ? const Color(0xFFBFDBFE) : const Color(0xFFA7F3D0);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: <Widget>[
+          Expanded(child: Container(height: 1, color: HelmPalette.borderLight)),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+            decoration: BoxDecoration(
+              color: pillBg,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: pillBorder),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(
+                  isSecondary ? Icons.school_outlined : Icons.child_care_outlined,
+                  size: 15,
+                  color: pillText,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  isSecondary
+                      ? 'Personnel du Secondaire'
+                      : 'Personnel Maternelle / Primaire',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: pillText,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  '($count)',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: pillText.withValues(alpha: 0.7),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(child: Container(height: 1, color: HelmPalette.borderLight)),
+        ],
       ),
     );
   }

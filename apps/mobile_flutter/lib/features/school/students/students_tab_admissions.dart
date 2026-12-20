@@ -318,6 +318,7 @@ class _StudentsAdmissionsTabState extends ConsumerState<StudentsAdmissionsTab> {
     final Map<String, dynamic>? result = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -351,6 +352,7 @@ class _StudentsAdmissionsTabState extends ConsumerState<StudentsAdmissionsTab> {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -1468,7 +1470,10 @@ class _AdmissionDetailSheetState extends ConsumerState<_AdmissionDetailSheet> {
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
       child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.88,
+        // ⭐ P2 — hauteur réduite du viewInsets pour éviter l'overflow quand
+        //    le clavier virtuel s'ouvre (les champs restent accessibles).
+        height: MediaQuery.of(context).size.height * 0.88 -
+            MediaQuery.of(context).viewInsets.bottom,
         child: Column(
           children: <Widget>[
             Container(
@@ -2238,7 +2243,10 @@ class _AdmissionFormSheetState extends State<_AdmissionFormSheet> {
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
       child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.92,
+        // ⭐ P2 — hauteur réduite du viewInsets pour éviter l'overflow quand
+        //    le clavier virtuel s'ouvre (les champs restent accessibles).
+        height: MediaQuery.of(context).size.height * 0.92 -
+            MediaQuery.of(context).viewInsets.bottom,
         child: Column(
           children: <Widget>[
             Container(

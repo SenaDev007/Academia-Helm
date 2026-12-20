@@ -980,6 +980,7 @@ class _FederisModuleScreenState extends ConsumerState<FederisModuleScreen>
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
@@ -1725,9 +1726,14 @@ class _NoteLetterSheetState extends State<_NoteLetterSheet> {
   Widget build(BuildContext context) {
     final FedSchoolRequest request = widget.request;
     final FedParsedNote parsed = parseCircularNote(request.message);
-    return SizedBox(
-      height: MediaQuery.of(context).size.height * 0.92,
-      child: Column(
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: SizedBox(
+        // ⭐ P2 — hauteur réduite du viewInsets pour éviter l'overflow quand
+        //    le clavier virtuel s'ouvre (les champs restent accessibles).
+        height: MediaQuery.of(context).size.height * 0.92 -
+            MediaQuery.of(context).viewInsets.bottom,
+        child: Column(
         children: <Widget>[
           // Barre d'action
           Container(
@@ -2052,6 +2058,7 @@ class _NoteLetterSheetState extends State<_NoteLetterSheet> {
             ),
           ),
         ],
+        ),
       ),
     );
   }

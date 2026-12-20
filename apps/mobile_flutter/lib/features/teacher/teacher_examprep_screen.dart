@@ -88,6 +88,7 @@ class _TeacherExamPrepScreenState extends ConsumerState<TeacherExamPrepScreen> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(HelmRadius.sheet)),
@@ -930,9 +931,13 @@ class _BlockDetailSheetState extends ConsumerState<_BlockDetailSheet> {
   Widget build(BuildContext context) {
     final double topInset = MediaQuery.of(context).padding.top;
     return Padding(
-      padding: EdgeInsets.fromLTRB(0, topInset + 10, 0, 0),
+      padding: EdgeInsets.fromLTRB(0, topInset + 10, 0,
+          MediaQuery.of(context).viewInsets.bottom),
       child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.88,
+        // ⭐ P2 — hauteur réduite du viewInsets pour éviter l'overflow quand
+        //    le clavier virtuel s'ouvre (les champs restent accessibles).
+        height: MediaQuery.of(context).size.height * 0.88 -
+            MediaQuery.of(context).viewInsets.bottom,
         child: _loading
             ? const _SheetLoader()
             : _error != null

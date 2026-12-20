@@ -317,6 +317,7 @@ class _TabBodyState extends ConsumerState<_TabBody> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(HelmRadius.sheet)),
@@ -994,6 +995,7 @@ class _FollowupTabState extends ConsumerState<_FollowupTab> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(HelmRadius.sheet)),
@@ -1260,9 +1262,13 @@ class _TaskStudentsSheetState extends ConsumerState<_TaskStudentsSheet> {
   Widget build(BuildContext context) {
     final double topInset = MediaQuery.of(context).padding.top;
     return Padding(
-      padding: EdgeInsets.fromLTRB(0, topInset + 10, 0, 0),
+      padding: EdgeInsets.fromLTRB(0, topInset + 10, 0,
+          MediaQuery.of(context).viewInsets.bottom),
       child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.82,
+        // ⭐ P2 — hauteur réduite du viewInsets pour éviter l'overflow quand
+        //    le clavier virtuel s'ouvre (les champs restent accessibles).
+        height: MediaQuery.of(context).size.height * 0.82 -
+            MediaQuery.of(context).viewInsets.bottom,
         child: Column(
           children: <Widget>[
             Padding(

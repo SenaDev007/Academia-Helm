@@ -227,6 +227,7 @@ class _StudentsTransfersTabState extends ConsumerState<StudentsTransfersTab> {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (BuildContext ctx) => _TransferDossierSheet(repo: _repo, rec: t),
     );
@@ -1790,7 +1791,9 @@ class _TransferDossierSheetState extends State<_TransferDossierSheet> {
   Widget build(BuildContext context) {
     final _TransferRec t = widget.rec;
     final ({String label, Color bg, Color fg, Color border}) badge = t.statusBadge;
-    return Container(
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: Container(
       decoration: const BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.only(
@@ -1800,7 +1803,10 @@ class _TransferDossierSheetState extends State<_TransferDossierSheet> {
       ),
       child: SafeArea(
         child: SizedBox(
-          height: MediaQuery.of(context).size.height * 0.78,
+          // ⭐ P2 — hauteur réduite du viewInsets pour éviter l'overflow quand
+          //    le clavier virtuel s'ouvre (les champs restent accessibles).
+          height: MediaQuery.of(context).size.height * 0.78 -
+              MediaQuery.of(context).viewInsets.bottom,
           child: Column(
             children: <Widget>[
               Container(
@@ -1960,6 +1966,7 @@ class _TransferDossierSheetState extends State<_TransferDossierSheet> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

@@ -2911,6 +2911,7 @@ class _PedagogyRegistersViewState extends ConsumerState<PedagogyRegistersView> {
     final String? saved = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
@@ -3355,7 +3356,10 @@ class _AppelSheetState extends State<_AppelSheet> {
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
       child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.85,
+        // ⭐ P2 — hauteur réduite du viewInsets pour éviter l'overflow quand
+        //    le clavier virtuel s'ouvre (les champs restent accessibles).
+        height: MediaQuery.of(context).size.height * 0.85 -
+            MediaQuery.of(context).viewInsets.bottom,
         child: Column(
           children: <Widget>[
             Container(

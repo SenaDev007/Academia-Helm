@@ -1166,6 +1166,7 @@ class _ShopPosTabState extends ConsumerState<ShopPosTab> {
             ({String id, String name, String? matricule, String? className})>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (BuildContext bctx) => StatefulBuilder(
@@ -1185,7 +1186,10 @@ class _ShopPosTabState extends ConsumerState<ShopPosTab> {
             padding:
                 EdgeInsets.only(bottom: MediaQuery.of(bctx2).viewInsets.bottom),
             child: SizedBox(
-              height: MediaQuery.of(bctx2).size.height * 0.7,
+              // ⭐ P2 — hauteur réduite du viewInsets pour éviter l'overflow
+              //    quand le clavier virtuel s'ouvre (les champs restent accessibles).
+              height: MediaQuery.of(bctx2).size.height * 0.7 -
+                  MediaQuery.of(bctx2).viewInsets.bottom,
               child: Column(
                 children: <Widget>[
                   const Padding(
@@ -2582,6 +2586,7 @@ class _ShopKitsTabState extends ConsumerState<ShopKitsTab> {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (BuildContext bctx) => StatefulBuilder(
@@ -2590,7 +2595,10 @@ class _ShopKitsTabState extends ConsumerState<ShopKitsTab> {
           padding:
               EdgeInsets.only(bottom: MediaQuery.of(bctx2).viewInsets.bottom),
           child: SizedBox(
-          height: MediaQuery.of(bctx2).size.height * 0.78,
+          // ⭐ P2 — hauteur réduite du viewInsets pour éviter l'overflow
+          //    quand le clavier virtuel s'ouvre (les champs restent accessibles).
+          height: MediaQuery.of(bctx2).size.height * 0.78 -
+              MediaQuery.of(bctx2).viewInsets.bottom,
             child: Column(
               children: <Widget>[
                 const Padding(

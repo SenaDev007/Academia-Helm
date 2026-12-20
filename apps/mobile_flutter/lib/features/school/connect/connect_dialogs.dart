@@ -708,6 +708,7 @@ Future<void> showMembersSheet(
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
     builder: (BuildContext bctx) => StatefulBuilder(
@@ -721,7 +722,10 @@ Future<void> showMembersSheet(
         return Padding(
           padding: EdgeInsets.only(bottom: MediaQuery.of(bctx2).viewInsets.bottom),
           child: SizedBox(
-            height: MediaQuery.of(bctx2).size.height * 0.72,
+            // ⭐ P2 — hauteur réduite du viewInsets pour éviter l'overflow
+            //    quand le clavier virtuel s'ouvre (les champs restent accessibles).
+            height: MediaQuery.of(bctx2).size.height * 0.72 -
+                MediaQuery.of(bctx2).viewInsets.bottom,
             child: Column(
               children: <Widget>[
                 Padding(
@@ -1294,6 +1298,7 @@ Future<void> showConversationSearchSheet(BuildContext context,
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
     builder: (BuildContext bctx) => StatefulBuilder(
@@ -1302,7 +1307,10 @@ Future<void> showConversationSearchSheet(BuildContext context,
         padding:
             EdgeInsets.only(bottom: MediaQuery.of(bctx2).viewInsets.bottom),
         child: SizedBox(
-        height: MediaQuery.of(bctx2).size.height * 0.6,
+        // ⭐ P2 — hauteur réduite du viewInsets pour éviter l'overflow
+        //    quand le clavier virtuel s'ouvre (les champs restent accessibles).
+        height: MediaQuery.of(bctx2).size.height * 0.6 -
+            MediaQuery.of(bctx2).viewInsets.bottom,
         child: Column(
           children: <Widget>[
             Padding(
@@ -1531,6 +1539,7 @@ Future<String?> showGifPicker(
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
     builder: (BuildContext bctx) => StatefulBuilder(
@@ -1544,7 +1553,10 @@ Future<String?> showGifPicker(
         return Padding(
           padding: EdgeInsets.only(bottom: MediaQuery.of(bctx2).viewInsets.bottom),
           child: SizedBox(
-            height: MediaQuery.of(bctx2).size.height * 0.6,
+            // ⭐ P2 — hauteur réduite du viewInsets pour éviter l'overflow
+            //    quand le clavier virtuel s'ouvre (les champs restent accessibles).
+            height: MediaQuery.of(bctx2).size.height * 0.6 -
+                MediaQuery.of(bctx2).viewInsets.bottom,
             child: Column(
               children: <Widget>[
                 Padding(

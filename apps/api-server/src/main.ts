@@ -461,10 +461,22 @@ async function bootstrap() {
     // vers un numéro consigné est bloqué AVANT l'appel Meta (crédits libérés,
     // AUCUNE nouvelle tentative). Alimente le sous-onglet
     // Paramètres → WhatsApp → Numéros non WhatsApp. Idempotent.
+    // ⭐ FIX 1.0.148 : la première version du patch créait les colonnes en
+    // camelCase (« tenantId », « studentName »…) NON conformes au @map du
+    // modèle Prisma (snake_case : tenant_id, student_name…) → P2022
+    // « colonne inconnue » sur chaque requête (la migration 20261220120000
+    // n'est PAS appliquée automatiquement en prod — entrypoint la saute).
+    // Le patch crée désormais en snake_case ET renomme les colonnes camelCase
+    // d'une table déjà créée dans le mauvais format (auto-réparation).
     const whatsappInvalidNumberStatements = [
-      `CREATE TABLE IF NOT EXISTS "whatsapp_invalid_numbers" ("id" TEXT NOT NULL, "tenantId" TEXT NOT NULL, "phone" TEXT NOT NULL, "studentName" TEXT, "className" TEXT, "templateKey" TEXT, "metaName" TEXT, "reason" TEXT NOT NULL DEFAULT 'not_whatsapp', "metaStatus" TEXT, "attempts" INTEGER NOT NULL DEFAULT 1, "detectedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "lastAttemptAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT "whatsapp_invalid_numbers_pkey" PRIMARY KEY ("id"))`,
-      `CREATE UNIQUE INDEX IF NOT EXISTS "whatsapp_invalid_numbers_tenantId_phone_key" ON "whatsapp_invalid_numbers"("tenantId", "phone")`,
-      `CREATE INDEX IF NOT EXISTS "whatsapp_invalid_numbers_tenantId_idx" ON "whatsapp_invalid_numbers"("tenantId")`,
+      `CREATE TABLE IF NOT EXISTS "whatsapp_invalid_numbers" ("id" TEXT NOT NULL, "tenant_id" TEXT NOT NULL, "phone" TEXT NOT NULL, "student_name" TEXT, "class_name" TEXT, "template_key" TEXT, "meta_name" TEXT, "reason" TEXT NOT NULL DEFAULT 'not_whatsapp', "meta_status" TEXT, "attempts" INTEGER NOT NULL DEFAULT 1, "detected_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "last_attempt_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT "whatsapp_invalid_numbers_pkey" PRIMARY KEY ("id"))`,
+      // Les index camelCase suivent le renommage des colonnes (les index
+      // référencent les colonnes par identifiant interne) mais gardent leur
+      // ancien NOM — on les remplace par les noms conformes à la migration.
+      `DROP INDEX IF EXISTS "whatsapp_invalid_numbers_tenantId_phone_key"`,
+      `DROP INDEX IF EXISTS "whatsapp_invalid_numbers_tenantId_idx"`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "whatsapp_invalid_numbers_tenant_id_phone_key" ON "whatsapp_invalid_numbers"("tenant_id", "phone")`,
+      `CREATE INDEX IF NOT EXISTS "whatsapp_invalid_numbers_tenant_id_idx" ON "whatsapp_invalid_numbers"("tenant_id")`,
     ];
     for (const stmt of whatsappInvalidNumberStatements) {
       try {
@@ -472,6 +484,40 @@ async function bootstrap() {
       } catch (e: any) {
         logger.warn(`WhatsApp invalid numbers statement warning: ${e.message}`);
       }
+    }
+    // Auto-réparation : si la table avait été créée par l'ancien patch en
+    // camelCase (1.0.143-1.0.147), les colonnes sont renommées une par une
+    // pour correspondre au @map du modèle Prisma — sinon P2022 sur chaque
+    // requête Prisma (« colonne inconnue »).
+    try {
+      const invalidCols: Array<{ column_name: string }> = await prisma.$queryRawUnsafe(
+        `SELECT column_name FROM information_schema.columns WHERE table_name = 'whatsapp_invalid_numbers'`,
+      );
+      const hasCol = (c: string) => invalidCols.some((r: any) => r.column_name === c);
+      const invalidRenames: Array<[string, string]> = [
+        ['tenantId', 'tenant_id'],
+        ['studentName', 'student_name'],
+        ['className', 'class_name'],
+        ['templateKey', 'template_key'],
+        ['metaName', 'meta_name'],
+        ['metaStatus', 'meta_status'],
+        ['detectedAt', 'detected_at'],
+        ['lastAttemptAt', 'last_attempt_at'],
+      ];
+      for (const [from, to] of invalidRenames) {
+        if (hasCol(from) && !hasCol(to)) {
+          try {
+            await prisma.$executeRawUnsafe(
+              `ALTER TABLE "whatsapp_invalid_numbers" RENAME COLUMN "${from}" TO "${to}"`,
+            );
+            logger.log(`WhatsApp invalid numbers : colonne ${from} renommée en ${to}`);
+          } catch (e: any) {
+            logger.warn(`WhatsApp invalid numbers rename ${from} warning: ${e.message}`);
+          }
+        }
+      }
+    } catch (e: any) {
+      logger.warn(`WhatsApp invalid numbers column introspection warning: ${e.message}`);
     }
     logger.log('WhatsApp invalid numbers table ensured');
 

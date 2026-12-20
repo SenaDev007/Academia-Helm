@@ -1723,7 +1723,7 @@ export class BulletinsController {
             //    enrichi (mois par DATE DE FIN) depuis les évaluations
             //    programmées de la classe × période.
             classId: true,
-            class: { select: { name: true } },
+            class: { select: { name: true, schoolLevel: { select: { code: true } } } },
             schoolLevel: { select: { code: true } },
           },
         })
@@ -1769,6 +1769,8 @@ export class BulletinsController {
         }
         return {
           name: it.subject?.name ?? 'Matière',
+          // ⭐ subjectId : jointure avec les grades (CM/CP réels, ci-dessous).
+          subjectId: it.subjectId ?? null,
           // ⭐ CONTRAT PDF : `score` (et non `average`) — bulletin-pdf.service
           //    lit s.score / s.cm / s.cp / s.qualitativeCode / s.isAbsent.
           score: it.average == null ? null : Number(it.average),
@@ -1827,9 +1829,80 @@ export class BulletinsController {
     }
     if (!classSize) classSize = averages.length || null;
 
-    const levelCode = String(enrollment?.schoolLevel?.code ?? '').toUpperCase();
+    // ⭐ FIX CRITIQUE (retour promoteur 20/12 : « le bulletin CP A n'a aucune
+    //    note ») — le NIVEAU ne doit PAS venir de student_enrollments.schoolLevelId
+    //    (colonne dénormalisée : chez CSP les enrôlements CP A/CP B portent
+    //    « MATERNELLE » alors que la CLASSE est PRIMAIRE) ni de
+    //    report_cards.schoolLevelId (copiée de l'enrôlement au moment de la
+    //    génération). Le niveau VÉRIDIQUE est celui de la CLASSE
+    //    (classes.schoolLevelId → PRIMAIRE) — sinon le gabarit maternelle
+    //    (TS/S/PS) est rendu à la place du gabarit primaire (CM/CP/Total /20)
+    //    et les notes numériques n'apparaissent jamais.
+    const classLevelCode = String(
+      (enrollment as any)?.class?.schoolLevel?.code ?? '',
+    ).toUpperCase();
+    const enrollmentLevelCode = String(enrollment?.schoolLevel?.code ?? '').toUpperCase();
+    const levelCode = classLevelCode || enrollmentLevelCode;
     const isMaternelle = levelCode.includes('MAT');
     const isSecondaryLevel = levelCode.includes('SEC');
+
+    // ⭐ CM/CP RÉELS depuis les grades VALIDÉS de l'évaluation (même source que
+    //    le web : grade.comment JSON {cm, cp, comment}) — les ReportCardItems
+    //    ne portent que l'agrégat (average) et l'appréciation en texte libre,
+    //    donc le gabarit primaire recevait cm/cp null (approximation 0,9 au
+    //    mieux). Portée : l'évaluation demandée, sinon toutes les évaluations
+    //    programmées de la classe pour la période. Best-effort, jamais bloquant.
+    if (enrollment?.classId && subjects.length > 0) {
+      try {
+        const evalWhere: any = {
+          tenantId: resolvedTenantId,
+          classId: enrollment.classId,
+          periodId: body.periodId,
+        };
+        if (body.evaluationTypeId) evalWhere.evaluationTypeId = body.evaluationTypeId;
+        const evals = await this.prisma.evaluation
+          .findMany({ where: evalWhere, select: { id: true } })
+          .catch(() => []);
+        if (evals.length > 0) {
+          const gradeRows = await this.prisma.grade
+            .findMany({
+              where: {
+                tenantId: resolvedTenantId,
+                studentId: body.studentId,
+                evaluationId: { in: evals.map((e: any) => e.id) },
+                status: 'VALIDATED',
+              },
+              select: { subjectId: true, score: true, comment: true, isAbsent: true },
+            })
+            .catch(() => []);
+          const bySubject = new Map<string, any>();
+          for (const g of gradeRows) {
+            // Dernière note gagnante par matière (sécurité multi-lignes).
+            bySubject.set(g.subjectId, g);
+          }
+          for (const s of subjects) {
+            const g = bySubject.get((s as any).subjectId || '');
+            if (!g) continue;
+            if (typeof g.score === 'number' || g.score != null) {
+              (s as any).score = Number(g.score);
+            }
+            if (g.comment && String(g.comment).startsWith('{') && String(g.comment).includes('"cm"')) {
+              try {
+                const parsed = JSON.parse(g.comment);
+                if (parsed.cm != null) (s as any).cm = Number(parsed.cm);
+                if (parsed.cp != null) (s as any).cp = Number(parsed.cp);
+                if (parsed.comment) (s as any).appreciation = parsed.comment;
+              } catch {
+                // commentaire non JSON — conservé tel quel
+              }
+            }
+            if (g.isAbsent) (s as any).isAbsent = true;
+          }
+        }
+      } catch {
+        // best-effort : sans grades, cm/cp retombent sur l'approximation du gabarit
+      }
+    }
 
     body.subjects = subjects;
     body.generalAverage = card.overallAverage;

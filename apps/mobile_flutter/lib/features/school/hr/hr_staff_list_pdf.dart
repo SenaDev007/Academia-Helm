@@ -12,7 +12,7 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../../../core/theme/helm_palette.dart';
 import 'hr_repository.dart';
-import 'hr_shared.dart' show hrDate;
+import 'hr_shared.dart' show hrDate, hrSplitByLevel, hrStaffCategoryOf;
 
 /// Convertit une couleur [HelmPalette] en couleur PDF (ARGB32).
 PdfColor _pdf(Color c) => PdfColor.fromInt(c.toARGB32());
@@ -22,40 +22,71 @@ PdfColor _pdf(Color c) => PdfColor.fromInt(c.toARGB32());
 /// [schoolName] provient de la session (auth.tenant.name) ; [yearLabel] de
 /// l'année académique enrichie. Les rangées sont regroupées par département
 /// avec bandeau bleu marine — même structure que le tableau web.
+/// ⭐ [levelsEnabled] (écoles mixtes) — séparation web StaffListPDF : deux
+///    grandes sections « Personnel Maternelle / Primaire » puis « Personnel
+///    du Secondaire », chacune subdivisée par département.
 Future<Uint8List> buildHrStaffListPdf({
   required String schoolName,
   required String yearLabel,
   required List<HrStaff> staff,
+  bool levelsEnabled = false,
 }) {
   final PdfColor navy = _pdf(HelmPalette.navySite);
   final PdfColor blue = _pdf(HelmPalette.navy800);
   final PdfColor gold = _pdf(HelmPalette.goldSite);
   final PdfColor zebra = _pdf(HelmPalette.mist);
 
-  // Regroupement par département (« Non classé » comme le web).
-  final Map<String, List<HrStaff>> grouped = <String, List<HrStaff>>{};
-  for (final HrStaff s in staff) {
-    final String dept =
-        (s.department == null || s.department!.trim().isEmpty) ? 'Non classé' : s.department!;
-    grouped.putIfAbsent(dept, () => <HrStaff>[]).add(s);
-  }
-
+  // Marqueurs de section : __LEVEL__ (bandeau niveau) / __SECTION__ (dépt).
   final List<List<String>> rows = <List<String>>[];
   int index = 0;
-  grouped.forEach((String dept, List<HrStaff> members) {
-    rows.add(<String>['__SECTION__', '$dept (${members.length})']);
+
+  void addRows(List<HrStaff> members) {
+    // Regroupement par département (« Non classé » comme le web).
+    final Map<String, List<HrStaff>> grouped = <String, List<HrStaff>>{};
     for (final HrStaff s in members) {
-      index++;
-      rows.add(<String>[
-        '$index',
-        s.fullName.isEmpty ? 'Collaborateur' : s.fullName,
-        (s.position == null || s.position!.isEmpty) ? '—' : s.position!,
-        (s.employeeNumber == null || s.employeeNumber!.isEmpty) ? '—' : s.employeeNumber!,
-        (s.phone == null || s.phone!.isEmpty) ? '—' : s.phone!,
-        hrDate(s.hireDate),
-      ]);
+      final String dept =
+          (s.department == null || s.department!.trim().isEmpty) ? 'Non classé' : s.department!;
+      grouped.putIfAbsent(dept, () => <HrStaff>[]).add(s);
     }
-  });
+    grouped.forEach((String dept, List<HrStaff> list) {
+      rows.add(<String>['__SECTION__', '$dept (${list.length})']);
+      for (final HrStaff s in list) {
+        index++;
+        rows.add(<String>[
+          '$index',
+          s.fullName.isEmpty ? 'Collaborateur' : s.fullName,
+          (s.position == null || s.position!.isEmpty) ? '—' : s.position!,
+          (s.employeeNumber == null || s.employeeNumber!.isEmpty) ? '—' : s.employeeNumber!,
+          (s.phone == null || s.phone!.isEmpty) ? '—' : s.phone!,
+          hrDate(s.hireDate),
+        ]);
+      }
+    });
+  }
+
+  if (levelsEnabled) {
+    // ⭐ Séparation par niveau (miroir web) — Mat/Pri d'abord, Secondaire ensuite.
+    final ({List<HrStaff> maternelPrimaire, List<HrStaff> secondaire}) groups =
+        hrSplitByLevel<HrStaff>(staff, hrStaffCategoryOf);
+    if (groups.maternelPrimaire.isNotEmpty) {
+      rows.add(<String>[
+        '__LEVEL__',
+        'Personnel Maternelle / Primaire (${groups.maternelPrimaire.length})',
+        'MAT_PRI',
+      ]);
+      addRows(groups.maternelPrimaire);
+    }
+    if (groups.secondaire.isNotEmpty) {
+      rows.add(<String>[
+        '__LEVEL__',
+        'Personnel du Secondaire (${groups.secondaire.length})',
+        'SEC',
+      ]);
+      addRows(groups.secondaire);
+    }
+  } else {
+    addRows(staff);
+  }
 
   final pw.Document doc = pw.Document();
   doc.addPage(
@@ -139,7 +170,29 @@ Future<Uint8List> buildHrStaffListPdf({
               ],
             ),
             for (int i = 0; i < rows.length; i++)
-              rows[i][0] == '__SECTION__'
+              rows[i][0] == '__LEVEL__'
+                  ? pw.TableRow(
+                      decoration: pw.BoxDecoration(
+                        color: rows[i][2] == 'SEC'
+                            ? const PdfColor.fromInt(0xFF1A2BA6)
+                            : const PdfColor.fromInt(0xFF047857),
+                      ),
+                      children: <pw.Widget>[
+                        pw.Padding(
+                          padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                          child: pw.Text(
+                            rows[i][1],
+                            style: pw.TextStyle(
+                              fontSize: 10,
+                              fontWeight: pw.FontWeight.bold,
+                              color: PdfColors.white,
+                            ),
+                          ),
+                        ),
+                        for (int c = 1; c < 6; c++) pw.Container(),
+                      ],
+                    )
+                  : rows[i][0] == '__SECTION__'
                   ? pw.TableRow(
                       decoration: pw.BoxDecoration(color: navy),
                       children: <pw.Widget>[

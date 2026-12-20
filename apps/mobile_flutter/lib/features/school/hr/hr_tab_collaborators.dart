@@ -214,7 +214,12 @@ class _HrCollaboratorsTabState extends ConsumerState<HrCollaboratorsTab> {
       'Liste du personnel enregistrée dans Téléchargements.',
       () async {
         final Uint8List bytes = await buildHrStaffListPdf(
-            schoolName: schoolName, yearLabel: yearLabel, staff: snapshot);
+            schoolName: schoolName,
+            yearLabel: yearLabel,
+            staff: snapshot,
+            // ⭐ Écoles mixtes : sections « Maternelle / Primaire » puis
+            //    « Secondaire » dans le PDF (miroir web StaffListPDF).
+            levelsEnabled: _levelsEnabled);
         return ExportService.saveToDownloads(
           bytes: bytes,
           fileName: 'liste-personnel-${DateTime.now().toIso8601String().substring(0, 10)}.pdf',

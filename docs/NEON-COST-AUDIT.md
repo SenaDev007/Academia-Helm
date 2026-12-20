@@ -298,3 +298,21 @@ courts/jour** → compute éveillé ~1-2 h/jour → retour au projection **$5-10
 4. Si la base ne dort toujours pas ALORS QUE le sond est propre : le pingeur
    externe « Process A » (cf. §5-§6, jamais identifié) vit hors dépôt —
    éradication par rotation du mot de passe `neondb_owner` (§6.4.2).
+
+### 7.5 Vérification LIVE (20/12/2026, déploiement 4a59595 à 07:58 UTC)
+
+- **Avant déploiement** (sond 07:56-08:01, `neon-probe-top-queries.py 5`) :
+  `SELECT "public"."whatsapp_logs"…` ≈ **1 195 appels/min** (polling 2 s du
+  worker, plusieurs centaines d'appels cumulés pendant la fenêtre d'envoi) —
+  le réveil permanent était bien le coupable n°1.
+- Déploiement Railway vérifié : `/health` → `{"version":"1.0.136",
+  "commit":"4a59595"}` (auto-déploy GitHub opérationnel).
+- **Après déploiement** (sond 08:08-08:11, `neon-probe-app-only.py 3`) :
+  **AUCUNE requête applicative** — zéro tick worker, zéro poller. Seuls les
+  moniteurs internes Neon (neon.*, pg_*) apparaissent ; ils tournent DANS le
+  compute et ne réarment pas l'autosuspend.
+- Verdict : *sans utilisateur, la base doit afficher « Suspended » ≤ 5 min*
+  après la dernière requête (à confirmer dans la console Neon).
+- Reste humain (cf. §6.4) : rotation du mot de passe `neondb_owner` pour tuer
+  définitivement le « Process A » historique s'il survit hors dépôt, et
+  vérification de la liste complète des services Railway (aucun worker oublié).

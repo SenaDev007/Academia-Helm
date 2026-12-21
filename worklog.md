@@ -18583,3 +18583,17 @@ DÉPLOIEMENT VÉRIFIÉ (2026-12-21 ~04:5x) :
 - Test E2E final à faire par le promoteur : répondre depuis WhatsApp au message
   de test reçu — la réponse doit apparaître dans « Réponses WhatsApp » avec
   parent + élèves résolus, et la fenêtre de 24 h permet de répondre directement.
+
+MOBILE FLUTTER — BOÎTE DE RÉCEPTION WHATSAPP (1.0.114+122, commit 38356ba09) :
+- Parité mobile complète de la boîte de réception web : Paramètres → WhatsApp →
+  carte « Réponses WhatsApp » (compteur non-lus + conversations) → écran dédié.
+- settings_repository.dart : whatsappInboxConversations/Messages/Stats/MarkRead/
+  Reply — la réponse expose l'erreur API (EXPIRED_WINDOW/échec Meta) au lieu de
+  l'échec silencieux (fenêtre 24 h = consigne modèle approuvé affichée).
+- whatsapp_inbox_screen.dart (2 écrans) : liste (recherche, filtres, badges
+  non-lus, élèves liés, polling 15 s + pull-to-refresh) + fil (bandeau fenêtre
+  24 h vert/ambre, bulles IN/OUT groupées par jour, réponses boutons, badge
+  « auto », signature staff, polling 10 s, auto-scroll, markRead, réponse
+  signée du compte connecté).
+- flutter analyze 3.50.3 → 0 erreur, aucun nouveau warning (baseline infos
+  2165, avant 2177). Version pubspec 1.0.114+122.

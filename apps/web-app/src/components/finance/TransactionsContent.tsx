@@ -603,7 +603,11 @@ export default function TransactionsContent() {
                                   }
                                   else if (s?.status === 'skipped') toast({ title: 'Contact manquant', description: s.reason, variant: 'destructive' });
                                   else if (s?.status === 'failed') toast({ title: 'Échec d\'envoi', description: s.error || 'Échec de l\'envoi', variant: 'destructive' });
-                                  else toast({ title: 'Reçu envoyé', description: `WhatsApp envoyé${s?.to ? ` à ${s.to}` : ''}` });
+                                  // ⭐ INCIDENT 2026-12-21 — VÉRACITÉ : l'API enfile le reçu (QUEUED), le
+                                  //    worker le délivre ensuite (fenêtre 07-20 h, gouverneur Meta 24 h).
+                                  //    « Reçu envoyé » est faux quand la file est ralentie → libellé de
+                                  //    mise en file + renvoi au journal d'envoi (Paramètres → WhatsApp).
+                                  else toast({ title: 'Reçu en file d\'envoi WhatsApp', description: `Message transmis${s?.to ? ` à ${s.to}` : ''} — confirmation de livraison dans Paramètres → WhatsApp (journal d'envoi).` });
                                 } catch (e: any) { toast({ title: 'Erreur', description: e.message, variant: 'destructive' }); }
                               }}
                             >

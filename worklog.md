@@ -18622,3 +18622,35 @@ RÉPONSES WHATSAPP — ENTRÉE VISIBLE DANS HELM CONNECT (web rail + mobile modu
   vers le numéro de l'école → la conversation doit apparaître dans le rail « Réponses WhatsApp » (< 1 min).
 - ⚠️ Jeton Meta expiré (« Bad signature ») : si aucune conversation n'apparaît après le test, vérifier l'abonnement
   webhook champ « messages » dans la console Meta (les statuts seuls ne prouvent pas le champ messages).
+
+FILE WHATSAPP GELÉE — BILLETS/REÇUS « ENVOYÉS » MAIS JAMAIS DISTRIBUÉS (2026-12-21 ~14:30, api 1.0.157) :
+- Signalement promoteur : « hier ça marchait, ce matin les notifications disent envoyé mais le destinataire ne reçoit
+  rien » — reçus (finance) ET bulletins (exams), sans mention de quota de crédits.
+- DIAGNOSTIC (base Neon, tenant CSP Mon Avenir Plus) : crédits NON en cause (solde 5 000, aucun blocage quota). La
+  chaîne réelle : (1) le lot de bulletins de la veille 18 h + les envois du matin ont porté l'école à 71 destinataires
+  distincts sur la fenêtre glissante 24 h ; (2) le plafond équitable « 40 % de la limite restante » (cap = ceil((250 −
+  usage global) × 0,4)) SE RÉTRÉCIT dès que l'école envoie → auto-étranglement garanti vers 4/14 de la limite (bloqué
+  à 70) ; (3) le worker « sommeil strict » (c8c9ee49, déployé 12-20) s'ARRÊTE TOTALEMENT après 4 essais dégradés (~1 h)
+  quand le backlog ne progresse pas → plus PERSONNE ne consulte la file quand la fenêtre 24 h libère de la capacité →
+  gel jusqu'au boot suivant (77 bulletins de 03 h + reçus de 10 h/11 h restés QUEUED 9 h+). Le boot de 05:00 avait
+  dévidé 103 messages de la veille (25 DELIVERED + 32 READ + 28 SENT + 18 FAILED 131026) puis s'est figé à 05:03 quand
+  le plafond a été atteint en plein envoi.
+- VÉRACITÉ DES ENVOIS D'HIER (2026-12-20) : 61 READ + 4 DELIVERED (accusés Meta réels, webhooks) = VRAIMENT reçus et
+  lus ; 31 FAILED 131026 = numéros hors WhatsApp (honnêtement marqués) ; 12 SENT sans accusé de livraison = acceptés
+  par Meta (wamid) jamais confirmés délivrés (~20 h plus tard : téléphones injoignables, à relancer par l'école) ;
+  les 103 messages créés le 12-20 à 18 h n'ont quitté la file QUE CE MATIN à 05:01 (preuve du gel).
+- FIX (whatsapp-worker.service.ts) : (a) plafond équitable recalculé sur la capacité des AUTRES écoles (limite − usage
+  des autres) — l'usage de l'école ne se compte plus contre elle-même, la limite globale 24 h reste l'arbitre ;
+  (b) fin de l'arrêt définitif pendant un backlog : UN réveil unique programmé à l'instant où la fenêtre glissante
+  libère le plafond (envoi éligible le plus ancien + 24 h), même mécanisme que le réveil à l'ouverture 07-20 h —
+  aucun balayage périodique, l'exigence promoteur « sommeil strict » reste respectée ; (c) limite Meta lue dans
+  whatsapp_config.meta_daily_limit (réglable sans redéploiement, repli env/250), cache 5 min.
+- FIX UX VÉRACITÉ : toasts « Bulletin envoyé par WhatsApp » (bulletins/page.tsx) et « Reçu envoyé »
+  (TransactionsContent.tsx) → « en file d'envoi WhatsApp » avec renvoi au journal d'envoi (le message n'est QUE
+  enfilé à ce stade ; la livraison se confirme dans Paramètres → WhatsApp).
+- PRODUCTION : déploiement 1.0.157 → au boot, le rattrapage draine les 82 messages restés QUEUED (plafond corrigé =
+  98 vs 71 utilisés). Si Meta relève le tier du numéro (250 → 1K), mettre à jour whatsapp_config.meta_daily_limit
+  (désormais lu par le gouverneur) ou l'env Railway WHATSAPP_META_DAILY_LIMIT — sans redéploiement.
+- À SURVEILLER : 1 × erreur 132012 « Parameter format does not match » sur recu_paiement (12-20 13:46) — si ça
+  réapparaît après drain complet, vérifier les composants du modèle côté Meta vs variables envoyées ; 1 × 190
+  Authentication Error (12-18) — jeton Meta à surveiller (voir entrée précédente « Bad signature »).

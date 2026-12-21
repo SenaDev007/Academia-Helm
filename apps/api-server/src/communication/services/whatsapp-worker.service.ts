@@ -52,6 +52,24 @@
  *    l'espacement et le gouverneur → la nuit, un message non urgent est
  *    écarté sans consommer les requêtes de gouverneur.
  * ============================================================================
+ * ⭐ INCIDENT 2026-12-21 — FILE GELÉE (bulletins/reçus bloqués en QUEUED) :
+ *    deux défauts conjoints, corrigés ici :
+ *      a) PLAFOND ÉQUITABLE AUTO-ÉTRANGLEUR — cap = 40 % de « remaining »
+ *         (limite − usage global) : dès que l'école envoie, remaining
+ *         rétrécit et le cap rétrécit avec elle → blocage garanti vers
+ *         4/14 de la limite (71/250 observés). Le cap est désormais calculé
+ *         sur la capacité des AUTRES écoles : limite − usage des autres.
+ *      b) ARRÊT DÉFINITIF PENDANT UN BACKLOG — après 4 essais dégradés
+ *         (~1 h) le worker s'arrêtait TOTALEMENT alors que des messages
+ *         restaient en QUEUED : quand la fenêtre glissante 24 h libère de
+ *         la capacité (plus tard dans la journée), PLUS PERSONNE ne consultait
+ *         la file → gel jusqu'au boot suivant. Désormais : UN réveil unique
+ *         programmé à l'instant où le plafond se libère (envoi le plus ancien
+ *         de la fenêtre + 24 h), à l'image du réveil à l'ouverture de la
+ *         fenêtre 07-20 h — jamais de balayage périodique.
+ *    + la limite Meta est lue dans whatsapp_config (réglable sans
+ *      redéploiement, comme prévu par le schéma), cache 5 min.
+ * ============================================================================
  */
 
 import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
@@ -78,6 +96,9 @@ const STALLED_TICKS_THRESHOLD = 15;
 /** ⭐ STRICT : nb max de ticks dégradés consécutifs (4 × 15 min ≈ 1 h) avant arrêt total. */
 const STALLED_MAX_CHECKS = 4;
 
+/** Statuts comptés dans la fenêtre glissante du gouverneur (destinataires « consommés »). */
+const GOVERNOR_QUALIFYING = [WA_STATUS.ACCEPTED, WA_STATUS.SENT, WA_STATUS.DELIVERED, WA_STATUS.READ];
+
 /** Résultat d'un tick de drain — pilote la programmation du tick suivant. */
 interface DrainOutcome {
   /** Nombre de candidats QUEUED vus ce tick. */
@@ -88,6 +109,8 @@ interface DrainOutcome {
   windowBlocked: number;
   /** fuseaux distincts concernés par l'attente de fenêtre (pour programmer l'ouverture). */
   windowTimezones: Set<string>;
+  /** ⭐ écoles dont des candidats restent bloqués gouverneur/espacement. */
+  blockedTenantIds: Set<string>;
 }
 
 @Injectable()
@@ -99,6 +122,8 @@ export class WhatsAppWorkerService implements OnModuleInit, OnModuleDestroy {
   private stalledTicks = 0;
   private stalledChecks = 0;
   private stopped = false;
+  /** Cache de la limite Meta lue en base (whatsapp_config) — 5 min. */
+  private limitCache: { value: number; at: number } | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -213,9 +238,14 @@ export class WhatsAppWorkerService implements OnModuleInit, OnModuleDestroy {
     }
 
     // ── 3. Backlog qui ne progresse pas (gouverneur/limite Meta) →
-    //      cadence dégradée 15 min, BORNÉE à 4 essais (~1 h) puis arrêt :
-    //      la limite Meta ne se lève que le lendemain — réarmer alors via le
-    //      prochain enfilage ou le boot plutôt que réveiller Neon à vide. ──
+    //      cadence dégradée 15 min, BORNÉE à 4 essais (~1 h) puis — au lieu
+    //      d'un arrêt définitif (⭐ INCIDENT 2026-12-21 : la file restait
+    //      gelée même quand la fenêtre 24 h libérait de la capacité) — UN
+    //      réveil unique programmé à l'instant où le plafond se libère.
+    //      La limite Meta ne se lève qu'au fil de la fenêtre glissante :
+    //      ce réveil est un usage réel (messages en attente), pas un
+    //      balayage périodique — l'exigence promoteur « sommeil strict »
+    //      reste respectée (aucun tick quand la file est vide). ──
     if (outcome.sent === 0) {
       this.stalledTicks += 1;
     } else {
@@ -226,6 +256,19 @@ export class WhatsAppWorkerService implements OnModuleInit, OnModuleDestroy {
     const withinActiveWindow = Date.now() < this.activeUntil;
     if (!withinActiveWindow && this.stalledTicks >= STALLED_TICKS_THRESHOLD) {
       if (++this.stalledChecks >= STALLED_MAX_CHECKS) {
+        const releaseAt = await this.governorReleaseAt(outcome.blockedTenantIds);
+        if (releaseAt !== null) {
+          const delay = Math.min(Math.max(releaseAt - Date.now() + 30_000, 60_000), 24 * 3600 * 1000);
+          this.stopped = false;
+          this.stalledChecks = 0;
+          this.logger.log(
+            `WhatsApp worker : backlog bloqué par le gouverneur — réveil unique programmé dans ` +
+            `${Math.round(delay / 60_000)} min (${outcome.blockedTenantIds.size} école(s) en attente, ` +
+            `${outcome.queued}+ message(s) QUEUED)`,
+          );
+          this.scheduleNext(delay);
+          return;
+        }
         this.stop();
         return;
       }
@@ -247,16 +290,79 @@ export class WhatsAppWorkerService implements OnModuleInit, OnModuleDestroy {
     return Math.max(1, Number(this.config.get<string>('WHATSAPP_META_DAILY_LIMIT', '250')));
   }
 
-  private get windowStart(): string {
-    return this.config.get<string>('WHATSAPP_SEND_WINDOW_START', '07:00');
+  /**
+   * ⭐ Incident 2026-12-21 — limite de messagerie Meta lue en base
+   * (whatsapp_config.meta_daily_limit, réglable sans redéploiement),
+   * repli sur l'env/250 si aucune ligne. Cache 5 min pour ne pas
+   * interroger Neon à chaque tick.
+   */
+  private async resolveDailyLimit(): Promise<number> {
+    const now = Date.now();
+    if (this.limitCache && now - this.limitCache.at < 5 * 60_000) return this.limitCache.value;
+    let value = this.metaDailyLimit;
+    try {
+      const cfg = await this.prisma.whatsappConfig.findFirst({ select: { metaDailyLimit: true } });
+      if (cfg?.metaDailyLimit && cfg.metaDailyLimit > 0) value = cfg.metaDailyLimit;
+    } catch { /* table absente → défaut env */ }
+    this.limitCache = { value, at: now };
+    return value;
   }
 
-  private get windowEnd(): string {
-    return this.config.get<string>('WHATSAPP_SEND_WINDOW_END', '20:00');
+  /**
+   * ⭐ Incident 2026-12-21 — instant (ms epoch) où la fenêtre glissante 24 h
+   * libère assez de capacité pour qu'une école bloquée repasse sous son
+   * plafond : l'envoi éligible le plus ANCIENT sort de la fenêtre à
+   * sentAt + 24 h et décrémente les compteurs de 1. On retourne le réveil
+   * le plus tôt parmi les écoles en attente (et le dégagement global si la
+   * limite Meta globale est atteinte). null = aucun dégagement calculable.
+   */
+  private async governorReleaseAt(tenantIds: Set<string>): Promise<number | null> {
+    if (!tenantIds.size) return null;
+    const limit = await this.resolveDailyLimit();
+    const since24h = new Date(Date.now() - 24 * 3600 * 1000);
+    const wakeCandidates: number[] = [];
+
+    // Global : si la limite est atteinte, le (n − limite + 1)-ème envoi
+    // éligible le plus ancien libère une place à sentAt + 24 h.
+    const globalRows = await this.prisma.whatsappLog.findMany({
+      where: { provider: 'meta-cloud', sentAt: { gte: since24h }, status: { in: GOVERNOR_QUALIFYING } },
+      orderBy: { sentAt: 'asc' },
+      select: { sentAt: true },
+    });
+    const usedGlobal = globalRows.length;
+    if (usedGlobal >= limit) {
+      const idx = Math.min(usedGlobal - limit, usedGlobal - 1);
+      wakeCandidates.push(globalRows[idx].sentAt.getTime() + 24 * 3600 * 1000);
+    }
+
+    // Par école : plafond équitable sur la capacité des AUTRES (formule corrigée).
+    for (const tenantId of tenantIds) {
+      const schoolRows = await this.prisma.whatsappLog.findMany({
+        where: { provider: 'meta-cloud', tenantId, sentAt: { gte: since24h }, status: { in: GOVERNOR_QUALIFYING } },
+        orderBy: { sentAt: 'asc' },
+        select: { sentAt: true },
+      });
+      const usedSchool = schoolRows.length;
+      const usedOthers = Math.max(0, usedGlobal - usedSchool);
+      const perSchoolCap = Math.ceil(Math.max(1, limit - usedOthers) * 0.4);
+      if (usedSchool >= perSchoolCap) {
+        const idx = Math.min(usedSchool - perSchoolCap, usedSchool - 1);
+        wakeCandidates.push(schoolRows[idx].sentAt.getTime() + 24 * 3600 * 1000);
+      }
+    }
+
+    if (!wakeCandidates.length) return null;
+    return Math.min(...wakeCandidates);
   }
 
   async drain(): Promise<DrainOutcome> {
-    const outcome: DrainOutcome = { queued: 0, sent: 0, windowBlocked: 0, windowTimezones: new Set<string>() };
+    const outcome: DrainOutcome = {
+      queued: 0,
+      sent: 0,
+      windowBlocked: 0,
+      windowTimezones: new Set<string>(),
+      blockedTenantIds: new Set<string>(),
+    };
     if (this.running) return outcome;
     this.running = true;
     try {
@@ -272,12 +378,17 @@ export class WhatsAppWorkerService implements OnModuleInit, OnModuleDestroy {
       });
       outcome.queued = candidates.length;
       const timezoneCache = new Map<string, string>();
+      const dailyLimit = await this.resolveDailyLimit();
       for (const msg of candidates) {
-        const decision = await this.shouldSendNow(msg.tenantId, msg.recipient, msg.urgent, timezoneCache);
+        const decision = await this.shouldSendNow(msg.tenantId, msg.recipient, msg.urgent, timezoneCache, dailyLimit);
         if (!decision.ok) {
           if (decision.reason?.startsWith('hors fenêtre')) {
             outcome.windowBlocked += 1;
             outcome.windowTimezones.add(decision.timezone ?? 'Africa/Porto-Novo');
+          } else {
+            // école/destinataire bloqué par le gouverneur ou l'espacement :
+            // mémorisé pour le réveil unique à la libération du plafond.
+            outcome.blockedTenantIds.add(msg.tenantId);
           }
           continue; // reporté : fenêtre, gouverneur ou espacement
         }
@@ -300,6 +411,7 @@ export class WhatsAppWorkerService implements OnModuleInit, OnModuleDestroy {
     recipientE164: string,
     urgent: boolean,
     timezoneCache?: Map<string, string>,
+    dailyLimit?: number,
   ): Promise<{ ok: boolean; reason?: string; timezone?: string }> {
     // ── 1. Fenêtre d'envoi locale 07 h – 20 h (messages non urgents) ──
     //    ⭐ Testée EN PREMIER (audit sommeil 2026-12-20) : la nuit, un message
@@ -338,7 +450,7 @@ export class WhatsAppWorkerService implements OnModuleInit, OnModuleDestroy {
     }
 
     // ── 3. Gouverneur de limite de messagerie Meta (fenêtre glissante 24 h) ──
-    const limit = this.metaDailyLimit;
+    const limit = Math.max(1, dailyLimit ?? this.metaDailyLimit);
     const since24h = new Date(Date.now() - 24 * 3600 * 1000);
     const distinctGlobal = await this.prisma.$queryRawUnsafe<Array<{ n: bigint }>>(
       `SELECT COUNT(DISTINCT "recipient") AS n FROM whatsapp_logs
@@ -352,9 +464,13 @@ export class WhatsAppWorkerService implements OnModuleInit, OnModuleDestroy {
     if (usedGlobal >= Math.floor(limit * 0.9) && !urgent) {
       return { ok: false, reason: '90 % de la limite Meta : envois non urgents reportés au lendemain' };
     }
-    // Répartition équitable : aucune école > 40 % de la limite restante par jour (CDC §5).
-    const remaining = Math.max(1, limit - usedGlobal);
-    const perSchoolCap = Math.ceil(remaining * 0.4);
+    // Répartition équitable — ⭐ INCIDENT 2026-12-21 : l'ancienne formule
+    // (40 % de « remaining » = limite − usage global) faisait rétrécir le
+    // plafond à mesure que L'ÉCOLE ELLE-MÊME envoyait → auto-étranglement
+    // garanti vers 4/14 de la limite (71/250 observés ce jour). Le plafond
+    // est désormais calculé sur la capacité des AUTRES écoles uniquement :
+    // limite − usage des autres. L'usage de l'école ne se compte pas contre
+    // elle-même ; la limite globale 24 h reste l'arbitre final.
     const distinctSchool = await this.prisma.$queryRawUnsafe<Array<{ n: bigint }>>(
       `SELECT COUNT(DISTINCT "recipient") AS n FROM whatsapp_logs
        WHERE "provider" = 'meta-cloud' AND "tenantId" = $1 AND "sentAt" >= $2
@@ -363,8 +479,13 @@ export class WhatsAppWorkerService implements OnModuleInit, OnModuleDestroy {
       since24h,
     );
     const usedSchool = Number(distinctSchool?.[0]?.n ?? 0);
+    const usedOthers = Math.max(0, usedGlobal - usedSchool);
+    const perSchoolCap = Math.ceil(Math.max(1, limit - usedOthers) * 0.4);
     if (usedSchool >= perSchoolCap && !urgent) {
-      return { ok: false, reason: 'quotient équitable de l\u2019école atteint (40 % de la limite restante)' };
+      return {
+        ok: false,
+        reason: 'quotient équitable de l\u2019école atteint (40 % de la capacité restante pour les autres écoles)',
+      };
     }
 
     return { ok: true };

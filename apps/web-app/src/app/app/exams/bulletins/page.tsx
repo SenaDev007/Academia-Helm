@@ -1706,10 +1706,15 @@ function BulletinsContent() {
         return;
       }
       if (data.success) {
-        toastSuccess(isEN ? 'Report card sent by WhatsApp' : 'Bulletin envoyé par WhatsApp', {
+        // ⭐ INCIDENT 2026-12-21 — VÉRACITÉ : l'API enfile le message (QUEUED),
+        //    le worker le délivre ensuite (fenêtre 07-20 h, gouverneur Meta
+        //    24 h, espacement 6 s). Affirmer « envoyé » ici est faux quand la
+        //    file est ralentie : le libellé annonce désormais la mise en file
+        //    et renvoie au journal d'envoi pour la confirmation réelle.
+        toastSuccess(isEN ? 'Report card queued for WhatsApp delivery' : 'Bulletin en file d\u2019envoi WhatsApp', {
           description: (isEN
-            ? `WhatsApp notification sent to ${who}${data.phone ? ` (${data.phone})` : ''} — direct Meta Cloud API, no manual action required.`
-            : `Notification WhatsApp envoyée à ${who}${data.phone ? ` (${data.phone})` : ''} — API directe Meta, aucune manipulation requise.`),
+            ? `Message queued for ${who}${data.phone ? ` (${data.phone})` : ''} — delivery is confirmed in Settings → WhatsApp (send log), typically within a few minutes during the 07–20 h sending window.`
+            : `Message transmis à ${who}${data.phone ? ` (${data.phone})` : ''} — la confirmation de livraison apparaît dans Paramètres → WhatsApp (journal d'envoi), généralement en quelques minutes dans la fenêtre d'envoi 07 h – 20 h.`),
         });
         return;
       }

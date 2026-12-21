@@ -18736,3 +18736,36 @@ Stage Summary:
 - File gelée débloquée le jour même sans redéploiement (limite en base) ; 103 messages réellement délivrés (wamid + accusés).
 - Prochaines étapes : redéployer l'API (1.0.159) + le web (1.0.125) ; migrer les derniers flux legacy vers le Cloud ;
   relever le tier Meta si les effectifs dépassent 250 destinataires distincts/24 h.
+
+## 2026-12-21 — 5 corrections promoteur (suite travail compte Z.AI, fait sur ce compte)
+Task: ① auto-réponse WhatsApp en bon français ② réponses parents visibles web+mobile
+③ dialog Play « mise à jour » en boucle ④ sidebar mobile masque les modules
+⑤ bulletin : signature chevauchant le cachet circulaire.
+- ARBITRAGE IMPORTANT : origin/main contenait déjà l'implémentation inbox des
+  sessions parallèles (api 1.0.159 : whatsapp-inbox.controller+service, tables
+  whatsapp_conversations/whatsapp_inbox_messages ; web 1.0.125 : WhatsAppInboxPanel
+  + rail « Réponses WhatsApp » ; mobile : section reponsesWhatsApp du module Connect).
+  Mon travail dupliqué (API inbox parallèle, page web, section mobile) a été
+  ABANDONNÉ (branche backup-corrections-doublons conservée localement) au profit
+  de l'implémentation déployée ; j'ai réappliqué UNIQUEMENT les corrections uniques :
+  1) 19c1cba54 fix(whatsapp) : texte auto-réponse « ...appelez ou écrivez au numéro
+     de l'école. » — le fallback vide doublait l'article (« au le numéro ») ;
+  2) 266217689 feat(bulletin) v3 : signature superposée au cachet circulaire
+     (z-index 2/1, bas à 30 % du cachet), cachet rectangulaire dessous ; compatible
+     fitHeight (zone 1.42× au lieu de 1.92× → A4 une page préservée) ; dégradation
+     propre sans signature/cachet ;
+  3) 20ace643b feat(mobile) : drawer repliable — bloc bas (accueil/profil/à
+     propos/casquette/paramètres/avis/déconnexion) replié derrière « Mon compte » ;
+     bump 1.0.116+124 (versionCode > 122-123 distribués → plus de dialog Play en
+     boucle ; cause racine du dialog : builds installés (1.0.114+122) > versionCode
+     des builds de ce dépôt (54) → Google Play réclamait une MAJ en permanence).
+- Push ef42e9903..20ace643b → Railway redéploie (api 1.0.160 attendu).
+- NOTE réponses reçues AVANT le déploiement inbox : les anciens entrants sont
+  dans whatsapp_logs mais PAS rétro-répertoriés dans whatsapp_inbox_messages
+  (alimentée à la réception par handleIncoming → findOrCreateConversation).
+  Option si le promoteur veut les voir : script de backfill whatsapp_logs →
+  whatsapp_inbox_messages (IN, dédup providerId) — à demander.
+- Test E2E à refaire par le promoteur : répondre depuis le téléphone parent →
+  l'école ouvre Helm Connect → rail « Réponses WhatsApp » (web) / section
+  « Réponses WhatsApp » du module Connect (mobile) ; la réponse auto correcte
+  arrive une fois par 24 h ; réponse école possible pendant 24 h.

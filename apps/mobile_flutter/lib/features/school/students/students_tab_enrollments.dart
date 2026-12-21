@@ -1218,6 +1218,71 @@ class _RowActions extends StatelessWidget {
     );
   }
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Wizard « Nouvelle inscription / Édition » — 5 étapes mobiles
+// (identité → photo → responsables → affectation → récap), miroir exact du
+// StudentEnrollmentForm.tsx (web). La photo est prise à la caméra ou choisie
+// dans la galerie (image_picker, JPEG compressé), puis uploadée en arrière-plan
+// via POST /students/:id/upload-photo — la persistance student_photos est
+// identique au web. Chaîne backend : preRegister → admit → guardians (PLAT).
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Brouillon d'un responsable légal dans le wizard.
+/// ⭐ Mode édition : `guardianId`/`studentGuardianId` non vides = responsable
+///    EXISTANT (PUT + relation), vides = responsable à créer (POST plat).
+class _GuardianDraft {
+  // Identifiants backend (mode édition) — '' pour un nouveau responsable.
+  final String guardianId; // guardian.id — PUT /students/:sid/guardians/:gid
+  final String studentGuardianId; // junction id — relation PUT / DELETE
+  final bool isPrimary;
+
+  final TextEditingController firstName = TextEditingController();
+  final TextEditingController lastName = TextEditingController();
+  final TextEditingController phone = TextEditingController();
+  final TextEditingController email = TextEditingController();
+  final TextEditingController address = TextEditingController();
+  String relationship = 'GUARDIAN';
+
+  _GuardianDraft({
+    this.guardianId = '',
+    this.studentGuardianId = '',
+    this.isPrimary = false,
+  });
+
+  /// Responsable déjà persisté (PUT relation / DELETE) vs nouveau (POST).
+  bool get isExisting =>
+      guardianId.isNotEmpty && studentGuardianId.isNotEmpty;
+
+  bool get complete =>
+      firstName.text.trim().isNotEmpty && lastName.text.trim().isNotEmpty;
+
+  /// ⭐ Préremplissage depuis l'inscription existante (mode édition) —
+  ///    miroir du initialData web (guardians.map(g => ({...g}))).
+  factory _GuardianDraft.fromEnrollment(EnrollmentGuardian g) {
+    final _GuardianDraft d = _GuardianDraft(
+      guardianId: g.id,
+      studentGuardianId: g.studentGuardianId,
+      isPrimary: g.isPrimary,
+    );
+    d.firstName.text = g.firstName;
+    d.lastName.text = g.lastName;
+    d.phone.text = g.phone;
+    d.email.text = g.email;
+    d.address.text = g.address;
+    d.relationship = g.relationship;
+    return d;
+  }
+
+  void dispose() {
+    firstName.dispose();
+    lastName.dispose();
+    phone.dispose();
+    email.dispose();
+    address.dispose();
+  }
+}
+
 class _EnrollmentWizardSheet extends StatefulWidget {
   const _EnrollmentWizardSheet({
     required this.yearId,

@@ -574,11 +574,20 @@ export class WhatsappInboxService {
    */
   async sendAutoReply(tenantId: string, phoneE164: string, text: string): Promise<void> {
     try {
+      // ⭐ 2026-12-22 v3 — conversation retrouvée UNE seule fois : si elle
+      //    n'existe pas et ne peut être créée, on trace et on sort (l'ancien
+      //    code créait le message OUT avec conversationId '' → violation FK →
+      //    catch global → auto-réponse perdue sans trace exploitable).
+      const conv = await this.findOrCreateConversation(tenantId, phoneE164);
+      if (!conv) {
+        this.logger.warn(`sendAutoReply(${phoneE164}) : conversation introuvable (tenant ${tenantId})`);
+        return;
+      }
       const sent = await this.sendSchoolText(tenantId, phoneE164, text);
       await this.prisma.whatsappInboxMessage.create({
         data: {
           tenantId,
-          conversationId: (await this.findOrCreateConversation(tenantId, phoneE164))?.id ?? '',
+          conversationId: conv.id,
           direction: 'OUT',
           type: 'text',
           body: text.slice(0, 4000),
@@ -589,17 +598,16 @@ export class WhatsappInboxService {
         },
       });
       if (sent.ok) {
-        const conv = await this.findOrCreateConversation(tenantId, phoneE164);
-        if (conv) {
-          await this.prisma.whatsappConversation.update({
-            where: { id: conv.id },
-            data: {
-              lastMessageAt: new Date(),
-              lastMessagePreview: text.slice(0, 160),
-              lastMessageDirection: 'OUT',
-            },
-          });
-        }
+        await this.prisma.whatsappConversation.update({
+          where: { id: conv.id },
+          data: {
+            lastMessageAt: new Date(),
+            lastMessagePreview: text.slice(0, 160),
+            lastMessageDirection: 'OUT',
+          },
+        });
+      } else {
+        this.logger.warn(`sendAutoReply(${phoneE164}) : échec Meta — ${sent.error}`);
       }
     } catch (e: any) {
       this.logger.warn(`sendAutoReply(${phoneE164}) : ${e?.message}`);

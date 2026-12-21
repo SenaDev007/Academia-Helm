@@ -422,17 +422,29 @@ export class WhatsappCloudWebhookController {
     // ⭐ 2026-12-22 — throttle par SUFFIXE : un même parent peut être vu sous
     //    deux formats (22995722234 chez Meta vs 2290195722234 en base) — une
     //    seule auto-réponse par 24 h dans tous les cas.
+    // ⭐ 2026-12-22 v3 — throttle NON BLOQUANT : un échec de cette requête
+    //    (timeout, DB en cold start…) ne doit JAMAIS empêcher l'auto-réponse
+    //    ni tuer handleIncoming (c'est exactement ce qui s'est passé pour le
+    //    message « Merci » de 18:31 : journal INCOMING ok, auto-réponse
+    //    jamais tentée). Pire cas si le throttle échoue : une auto-réponse
+    //    supplémentaire — acceptable ; un crash : aucune — inacceptable.
     const since = new Date(Date.now() - 24 * 3600 * 1000);
     const autoSuffix = from.replace(/\D+/g, '').slice(-8);
-    const lastAuto = await this.prisma.whatsappLog.findFirst({
-      where: {
-        recipient: { endsWith: autoSuffix },
-        message: { startsWith: '[réponse automatique]' },
-        createdAt: { gte: since },
-      },
-      select: { id: true },
-    });
-    if (lastAuto) return;
+    let autoBlocked = false;
+    try {
+      const lastAuto = await this.prisma.whatsappLog.findFirst({
+        where: {
+          recipient: { endsWith: autoSuffix },
+          message: { startsWith: '[réponse automatique]' },
+          createdAt: { gte: since },
+        },
+        select: { id: true },
+      });
+      autoBlocked = !!lastAuto;
+    } catch (e: any) {
+      this.logger.warn(`throttle auto-réponse ${e164} : ${e?.message} — envoi tenté quand même`);
+    }
+    if (autoBlocked) return;
 
     const branding = await this.cloud.resolveBranding(tenantId);
     // ⭐ 2026-12-21 — bon français : « appelez ou écrivez au le numéro de
@@ -445,6 +457,7 @@ export class WhatsappCloudWebhookController {
       : `Merci pour votre message. Pour joindre l'école, appelez ou écrivez au numéro de l'école.`;
     // ⭐ Boîte de réception : la réponse auto apparaît aussi dans le fil de la
     // conversation (isAutoReply=true) pour que le secrétariat voie l'accusé.
+    this.logger.log(`[WHATSAPP IN] envoi auto-réponse → ${e164} (tenant ${tenantId || '?'})`);
     await this.inbox.sendAutoReply(tenantId, e164, reply).catch((e) =>
       this.logger.warn(`sendAutoReply(${tenantId || '?'}, ${e164}) : ${e?.message}`),
     );

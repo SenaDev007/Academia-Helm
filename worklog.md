@@ -18862,3 +18862,35 @@ mobile) ③ auto-réponse « plus envoyée » au parent qui répond.
   (1) diagnostic → nouveaux incoming: ; (2) whatsapp_logs CSP → INCOMING ;
   (3) Helm Connect web rail + mobile Connect → conversation visible ;
   (4) auto-réponse reçue par le parent une fois par 24 h.
+
+## 2026-12-22 (validation terrain) — LE FIX SUFFIXE MARCHE : entrant journalisé + conversation + parent résolu (api 1.0.161→1.0.162)
+- VALIDATION E2E RÉELLE : après déploiement 1.0.161 (boot 18:26 UTC), le
+  parent « Sèna » (+22995722234 = Mr ABOU LASSISSI, élève Saïdath ABOU
+  LASSISI) a envoyé « Merci » à 18:31:25 :
+  * [INCOMING] journalisé dans whatsapp_logs CSP (LE PREMIER de l'histoire
+    du tenant) — « [entrant WhatsApp] Merci » ;
+  * conversation inbox créée (a0adcdb9) : contact=Sèna, parent RH=Mr ABOU
+    LASSISSI, élèves=Saïdath ABOU LASSISI, unread=1 ;
+  * fenêtre de réponse 24 h OUVERTE (expire 22/12 18:31) ;
+  * stats inbox : totalConversations=1, unreadTotal=1, incomingLast24h=1.
+  → « rien n'est reçu dans Helm Connect » est CORRIGÉ (web ET mobile : même
+  API, même conversation, visible immédiatement).
+- RESTE : l'AUTO-RÉponse n'est pas partie pour ce message (fil sans message
+  OUT AUTO, aucun journal auto). Analyse : entre le journal INCOMING (ok,
+  18:31:25.912) et sendAutoReply, la seule étape NON protégée était la
+  requête de throttle (findFirst endsWith sans index — timeout/crash possible
+  en cold start Neon). FIX v3 (api 1.0.162) :
+  * throttle 24 h NON BLOQUANT (try/catch — pire cas : 1 auto-réponse en
+    plus ; jamais plus de crash du flux entrant) ;
+  * log [WHATSAPP IN] « envoi auto-réponse » avant l'envoi ;
+  * sendAutoReply durci : conversation retrouvée 1×, sortie explicite avec
+    trace si introuvable (l'ancien code créait un message OUT avec
+    conversationId '' → FK violation → catch global → auto-réponse perdue
+    sans trace), échec Meta tracé dans errorMessage + warn.
+- NOTE throttle : l'auto-réponse du message 18:31 n'ayant PAS été journalisée
+  (compteur non incrémenté), le PROCHAIN message du parent déclenchera bien
+  l'auto-réponse après déploiement 1.0.162.
+- Push → Railway (api 1.0.162 attendu). Test promoteur : renvoyer un message
+  parent → auto-réponse « Merci pour votre message. Pour joindre l'école,
+  appelez ou écrivez au numéro de l'école. » une fois, puis visible dans le
+  fil (badge AUTO) + journal « [réponse automatique] ».

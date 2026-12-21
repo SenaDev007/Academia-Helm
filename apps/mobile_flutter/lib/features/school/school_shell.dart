@@ -60,6 +60,13 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   int _index = 0;
 
+  /// ⭐ 2026-12-21 — Bloc bas du drawer REPLIABLE (retour promoteur : la
+  ///    section « Page d’accueil · Mon profil · À propos · Paramètres ·
+  ///    Donner mon avis · Se déconnecter » masquait les modules sur petits
+  ///    écrans). Replié par défaut → la liste des modules occupe toute la
+  ///    hauteur ; un appui sur « Mon compte » déplie le bloc complet.
+  bool _accountMenuOpen = false;
+
   @override
   void initState() {
     super.initState();
@@ -876,11 +883,49 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
               ),
             ),
             const Divider(height: 1),
-            // ── Bloc bas — À PART (comme la sidebar web) ──
-            // ⭐ 2026-12-12 — PAGE D'ACCUEIL : depuis l'application,
-            //    l'utilisateur peut toujours revenir à la vitrine d'accueil
-            //    puis REVENIR dans son espace (session conservée).
-            ListTile(
+            // ── Bloc bas — À PART, REPLIABLE (comme la sidebar web) ──
+            // ⭐ 2026-12-21 — REPLIER/DÉPLIER : le bloc complet (Page d'accueil,
+            //    Mon profil, À propos, double casquette, Paramètres, Donner
+            //    mon avis, Se déconnecter) est replié par défaut derrière
+            //    « Mon compte » afin que la liste des modules reste
+            //    entièrement visible sur tous les écrans.
+            InkWell(
+              onTap: () => setState(() => _accountMenuOpen = !_accountMenuOpen),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                child: Row(
+                  children: <Widget>[
+                    const Icon(Icons.manage_accounts_outlined,
+                        size: 20, color: HelmPalette.graphite700),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Text(
+                        'Mon compte',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: _accountMenuOpen
+                              ? HelmPalette.navy900
+                              : HelmPalette.graphite700,
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      _accountMenuOpen
+                          ? Icons.keyboard_arrow_down
+                          : Icons.keyboard_arrow_up,
+                      size: 20,
+                      color: HelmPalette.graphite500,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (_accountMenuOpen) ...<Widget>[
+              // ⭐ 2026-12-12 — PAGE D'ACCUEIL : depuis l'application,
+              //    l'utilisateur peut toujours revenir à la vitrine d'accueil
+              //    puis REVENIR dans son espace (session conservée).
+              ListTile(
               leading: const Icon(Icons.home_outlined, size: 20),
               iconColor: HelmPalette.graphite700,
               title: const Text("Page d'accueil",
@@ -974,6 +1019,7 @@ class _SchoolShellState extends ConsumerState<SchoolShell> {
                       color: HelmPalette.crimson600)),
               onTap: _confirmLogout,
             ),
+            ], // fin if (_accountMenuOpen)
           ],
         ),
       ),

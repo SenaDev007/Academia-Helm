@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 
 import '../../../core/api/api_exception.dart';
@@ -526,6 +528,99 @@ class SettingsRepository {
   Future<bool> unlockWhatsappInvalidNumber(String id) => _action(
       () => _dio.post<dynamic>('/settings/whatsapp/invalid-numbers/$id/unlock',
           data: <String, dynamic>{}));
+
+  // ⭐ 2026-12-21 — BOÎTE DE RÉCEPTION WHATSAPP (réponses des parents, miroir
+  //    web « Réponses WhatsApp » de Helm Connect) : les parents répondent aux
+  //    messages de l'école ; ces réponses sont ingérées par le webhook Meta
+  //    dans whatsapp_conversations / whatsapp_inbox_messages. Endpoints :
+  //    GET /whatsapp/inbox/conversations (+ messages) · POST read · POST reply.
+  //    Contrairement aux helpers silencieux ci-dessus, la RÉPONSE expose
+  //    l'erreur renvoyée par l'API (fenêtre 24 h expirée, échec Meta…) pour
+  //    l'afficher clairement au secrétariat.
+
+  /// GET /whatsapp/inbox/conversations — liste paginée des conversations.
+  /// Retour { data[], total, totalPages, unreadTotal } ou null (échec).
+  Future<Map<String, dynamic>?> whatsappInboxConversations({
+    String? search,
+    String? status,
+    int page = 1,
+    int pageSize = 25,
+  }) async =>
+      _asMap(await _getRaw('/whatsapp/inbox/conversations', query: <String, dynamic>{
+        if (search != null && search.isNotEmpty) 'search': search,
+        if (status != null && status.isNotEmpty) 'status': status,
+        'page': '$page',
+        'pageSize': '$pageSize',
+      }));
+
+  /// GET /whatsapp/inbox/conversations/:id/messages — fil chronologique +
+  /// conversation + fenêtre de réponse 24 h ({ open, expiresAt, remainingMs }).
+  Future<Map<String, dynamic>?> whatsappInboxMessages(
+      String conversationId,
+      {int page = 1, int pageSize = 100}) async =>
+      _asMap(await _getRaw('/whatsapp/inbox/conversations/$conversationId/messages',
+          query: <String, dynamic>{'page': '$page', 'pageSize': '$pageSize'}));
+
+  /// GET /whatsapp/inbox/stats — compteur d'en-tête.
+  Future<Map<String, dynamic>?> whatsappInboxStats() async =>
+      _asMap(await _getRaw('/whatsapp/inbox/stats'));
+
+  /// POST /whatsapp/inbox/conversations/:id/read — marquer la conversation lue.
+  Future<bool> whatsappInboxMarkRead(String conversationId) => _action(() =>
+      _dio.post<dynamic>('/whatsapp/inbox/conversations/$conversationId/read',
+          data: <String, dynamic>{}));
+
+  /// POST /whatsapp/inbox/conversations/:id/reply — réponse écrite de l'école
+  /// (fenêtre 24 h Meta). Retourne { ok, message? } : ok=true → wamid renvoyé ;
+  /// sinon `message` contient l'erreur française à afficher (EXPIRED_WINDOW,
+  /// erreur Meta, conversation introuvable…).
+  Future<Map<String, String>> whatsappInboxReply(
+      String conversationId, String text, String? senderName) async {
+    try {
+      final Response<dynamic> res = await _dio
+          .post<dynamic>('/whatsapp/inbox/conversations/$conversationId/reply',
+              data: <String, dynamic>{
+                'text': text,
+                if (senderName != null && senderName.isNotEmpty)
+                  'senderName': senderName,
+              })
+          .timeout(const Duration(seconds: 40));
+      if (res.statusCode != null && res.statusCode! >= 200 && res.statusCode! < 300) {
+        return const <String, String>{'ok': 'true'};
+      }
+      return <String, String>{
+        'ok': 'false',
+        'message': 'Échec de l\u2019envoi (HTTP ${res.statusCode})',
+      };
+    } on DioException catch (e) {
+      // L'API renvoie { message: '…' } pour EXPIRED_WINDOW / META_ERROR —
+      // le message français du backend est affiché tel quel (miroir web).
+      final dynamic body = e.response?.data;
+      String? msg;
+      if (body is Map) {
+        final dynamic m = body['message'] ?? body['error'];
+        if (m != null && '$m'.isNotEmpty) msg = '$m';
+      }
+      if (msg != null && msg.startsWith('{') && msg.contains('"message"')) {
+        // Le backend renvoie parfois l'erreur métier JSON-stringifiée
+        // ({ code: EXPIRED_WINDOW, message: « … » }) dans `message` → extraire.
+        try {
+          final Map<String, dynamic> parsed =
+              jsonDecode(msg) as Map<String, dynamic>;
+          if (parsed['message'] != null) msg = '${parsed['message']}';
+        } catch (_) {}
+      }
+      return <String, String>{
+        'ok': 'false',
+        'message': msg ?? 'Échec de l\u2019envoi — vérifiez la connexion',
+      };
+    } catch (_) {
+      return const <String, String>{
+        'ok': 'false',
+        'message': 'Échec de l\u2019envoi — vérifiez la connexion',
+      };
+    }
+  }
 
   // ⭐ 2026-12-18 — parité web complète de l'onglet WhatsApp : catalogue de
   //    plans + recharge, abonnement en ligne (FedaPay), OTP manuel, historique

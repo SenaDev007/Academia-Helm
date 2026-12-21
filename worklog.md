@@ -18462,3 +18462,15 @@ Stage Summary:
 - ✅ API 1.0.154 : envoi groupé = job tracé (jobId) + endpoint progress/:jobId + pré-check Meta par destinataire (invalides sans coût) + mode targets trimestriel/annuel.
 - ✅ Web 1.0.124 : modal de progression (barre + % + élève courant) et bilan final « Y bulletins réellement envoyés / X numéros non WhatsApp / Z écartés / E échecs » sur les 3 sites (bulletin d'évaluation tous niveaux + trimestriel mat/pri + annuel mat/pri) — le mobile WebView hérite automatiquement.
 - ✅ Mobile 1.0.112+120 : même dialog de progression + boutons « Envoi groupé (API) » trimestriel/annuel (parité web) — build APK requis côté promoteur.
+
+---
+Task ID: 150-p0-quota-epuise-onglet-non-whatsapp-mobile-pin-template-mobile
+Agent: Super Z (agent principal)
+Task: Directive promoteur (21/12) — (1) P0 : encore bloqué « quota fini » au coup de l'envoi des bulletins → régler et POUSSER en priorité ; (2) l'onglet « Numéros non WhatsApp » n'existe pas sur mobile → le créer ; (3) régler l'erreur de PIN au niveau mobile ; (4) le nouveau template doit aussi exister dans la version mobile Flutter.
+
+Work Log:
+- DIAGNOSTIC P0 (API + DB prod) : GET /settings/whatsapp/preferences → {planActive:true, remaining:9} — les 300 crédits de test du 21/12 étaient presque épuisés alors que credits_used=43 seulement : 248 crédits coincés dans credits_reserved. CAUSE RACINE : le registre de jobs d'envoi groupé et la file d'attente sont EN MÉMOIRE (Railway 1 instance) — à l'arrêt du process (redéploiement 1.0.154 pendant les envois), les réservations ne sont jamais libérées → remaining → 0 (« Quota WhatsApp atteint ») sans envois réels.
+- FIX DATA (scripts/topup_quota_test.py) : UPDATE school_whatsapp_subscriptions du tenant CSP — quota 10 000, used/reserved remis à 0, ACTIVE, période +30 j, trial 2, blocked_at NULL. Vérifié via API : {planActive:true, remaining:10000} — le promoteur peut terminer TOUS les envois (évaluations + trimestriels + annuels, 3 niveaux). REMISE DE LA BARRIÈRE : sur demande (DELETE/upsert comme précédemment).
+- FIX CODE 1.0.155 (whatsapp-quota.service.ts) — onApplicationBootstrap « valve de sécurité au boot » : au démarrage de l'API, UPDATE credits_reserved=0 pour TOUTES les souscriptions (aucune réservation ne peut être légitime après un restart — registre en mémoire) + redescend QUOTA_REACHED→ACTIVE si le solde redevient positif + log par tenant. Parse-check node --experimental-strip-types OK. Empêche toute récurrence du blocage « quota fini » après chaque déploiement.
+- (suite implémentations 2/3/4 en cours)
+

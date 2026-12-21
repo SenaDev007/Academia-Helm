@@ -123,6 +123,47 @@ export class WhatsappQuotaService {
     @Optional() @Inject(forwardRef(() => EmailService)) private readonly emailService?: EmailService,
   ) {}
 
+  /* ═════════════════════ VALVE DE SÉCURITÉ AU BOOT ══════════════════════ */
+
+  /**
+   * ⭐ 2026-12-21 (P0, retour promoteur CSP) — à l'ARRÊT du process
+   * (redéploiement Railway, crash), les crédits RÉSERVÉS des envois en cours
+   * restaient bloqués dans `credits_reserved` : le registre de jobs et la file
+   * d'attente sont EN MÉMOIRE sur 1 seule instance, donc aucun drain ne peut
+   * plus les libérer — l'école tombait à remaining=0 sans avoir envoyé
+   * (cas réel : 248 crédits coincés → « Quota WhatsApp atteint » à 9 restants).
+   * Au (re)démarrage, AUCUNE réservation ne peut être légitime → on libère
+   * toutes les réservations orphelines et on redescend QUOTA_REACHED → ACTIVE
+   * quand le solde redevient positif.
+   */
+  async onApplicationBootstrap(): Promise<void> {
+    try {
+      const rows: Array<{ tenant_id: string; credits_reserved: number }> | undefined =
+        await this.prisma.$queryRawUnsafe(
+          `UPDATE school_whatsapp_subscriptions
+           SET "credits_reserved" = 0, "updated_at" = NOW()
+           WHERE "credits_reserved" > 0
+           RETURNING "tenant_id", "credits_reserved"`,
+        );
+      if (rows?.length) {
+        await this.prisma.$executeRawUnsafe(
+          `UPDATE school_whatsapp_subscriptions
+           SET "status" = 'ACTIVE', "blocked_at" = NULL
+           WHERE "status" = 'QUOTA_REACHED'
+             AND "credits_quota" + "topup_credits" - "credits_used" - "credits_reserved" > 0`,
+        );
+        for (const r of rows) {
+          this.logger.warn(
+            `[WHATSAPP-QUOTA] Réservation orpheline libérée au boot : tenant ${r.tenant_id} → +${r.credits_reserved} crédits`,
+          );
+        }
+      }
+    } catch (e: any) {
+      this.logger.warn(`releaseStaleReservations : ${e?.message}`);
+    }
+  }
+
+
   /* ═════════════════════════════════ SEED ═══════════════════════════════ */
 
   /**

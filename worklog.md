@@ -18558,3 +18558,28 @@ dernier message du parent (messages de service gratuits, aucun crédit réservé
 consigne explicite de renvoyer un modèle approuvé via le flux d'envoi normal — jamais de
 contournement (CDC §2.3, §12.10) ; idempotence wamid (retries Meta) ; STOP traité avant
 tout enregistrement de conversation ouvert ; tenants résolus par optin/whatsapp_logs.
+
+DÉPLOIEMENT VÉRIFIÉ (2026-12-21 ~04:5x) :
+- Railway : API 1.0.156 déployée ; la migration inbox n'était PAS appliquée au boot
+  (entrypoint Railway saute prisma migrate deploy volontairement) → routes inbox en
+  P2021 (500) pendant quelques minutes.
+- Neon production (ep-winter-firefly, db « academia helm ») : migration
+  20261221090000_add_whatsapp_inbox appliquée à la main en transaction (script
+  wa_inbox_apply_neon.mjs — DSN repris silencieusement du worklog « ACCÈS DB
+  RETROUVÉ ») : 2 tables + 8 index créés + ligne _prisma_migrations (checksum
+  sha256). Table whatsapp_invalid_numbers (1.0.155) déjà en place.
+- Prod OK après migration : GET /api/whatsapp/inbox/stats → 200
+  {totalConversations:0, unreadTotal:0, incomingLast24h:0, repliesLast24h:0} ;
+  GET /whatsapp/inbox/conversations → 200 paginé ; POST reply sur conversation
+  inconnue → 400 « Conversation introuvable pour cette école » (chaîne
+  contrôleur→service validée).
+- Vercel : page /app/communication/whatsapp-inbox déployée (307 = protégée par
+  session) ; BFF /api/communication/whatsapp-inbox/conversations → 200
+  (proxy Vercel → NestJS fonctionnel).
+- Webhook LIVE inchangé (hub.challenge sonde 403, POST sans signature 401) :
+  l'abonnement Meta champ « messages » est déjà actif (les statuts sont captés
+  depuis 1.0.15x) → la PREMIÈRE réponse d'un parent (texte ou bouton rapide)
+  créera la conversation et apparaîtra dans Helm Connect sans autre action.
+- Test E2E final à faire par le promoteur : répondre depuis WhatsApp au message
+  de test reçu — la réponse doit apparaître dans « Réponses WhatsApp » avec
+  parent + élèves résolus, et la fenêtre de 24 h permet de répondre directement.

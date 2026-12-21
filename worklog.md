@@ -18654,3 +18654,27 @@ FILE WHATSAPP GELÉE — BILLETS/REÇUS « ENVOYÉS » MAIS JAMAIS DISTRIBUÉS (
 - À SURVEILLER : 1 × erreur 132012 « Parameter format does not match » sur recu_paiement (12-20 13:46) — si ça
   réapparaît après drain complet, vérifier les composants du modèle côté Meta vs variables envoyées ; 1 × 190
   Authentication Error (12-18) — jeton Meta à surveiller (voir entrée précédente « Bad signature »).
+
+BULLETINS WHATSAPP VIDES (0.00/20, AUCUNE MATIÈRE) — CAUSE RACINE + FIX (2026-12-21 ~15:30, api 1.0.158) :
+- Retour promoteur avec capture : bulletin de Charbane OROU (CE2 A) reçu par le parent avec « Moyenne 0.00/20 »,
+  « Nombre de matières évaluées : 0 », alors que l'envoi individuel semble correct et que le module finance (reçus)
+  n'a pas le problème. Les parents croyaient que c'était l'envoi GROUPÉ.
+- ENQUÊTE PAR LES PDF RÉELS (téléchargés depuis les liens des messages) : les 2 envois du 20/12 17:55/17:57 vers
+  Charbane (1 numéro) contiennent des PDF VIDES (0 sujet, total 0.00, effectif 55 — stats de niveau, pas de classe) ;
+  les envois du lot du 21/12 (drainé après fix file) contiennent des PDF COMPLETS (ADAMOU Soulémou CP A : 9 matières,
+  131/440, moyenne 14.56, rang 21e/36) — le « groupé » était donc CORRECT ce jour ; le mensonge venait des envois
+  unitaires d'hier. Perception promoteur inversée : le bug frappe tout envoi à CORPS MINIMAL (mobile / flux de masse)
+  qui dépend de l'hydratation serveur.
+- CAUSE RACINE (chaîne exacte) : (1) hier ~17 h, un flux de masse a créé 46 fiches ReportCard EM1 VIDES (45/46 sans
+  items) ; (2) les envois 17:55/17:57 ont hydraté depuis ces fiches-coquilles : hydrateWhatsAppBodyFromReportCard
+  retenait cards[0] MÊME SANS ITEMS → subjects=[] → PDF 0.00 envoyé + fiche vidée persistée ; (3) aujourd'hui les
+  fiches de Charbane ont été re-générées (items écrits 13:50/13:56) — les autres élèves gardent des fiches VIDES qui
+  restaient une mine pour tout envoi minimal.
+- FIX (bulletins.controller.ts) : (a) hydrateWhatsAppBodyFromReportCard ne retient PLUS une fiche sans items — aucune
+  fiche avec notes ⇒ return false → repli « notes VALIDÉES » (hydrateWhatsAppBodyFromValidatedGrades) ou échec
+  honnête ; (b) FILET ANTI-BULLETIN-VIDE dans sendOneBulletinCloud : si le frontend n'a pas fourni subjects et que le
+  rendu n'a AUCUNE matière → envoi REFUSÉ (status EMPTY_BULLETIN) au lieu d'un PDF 0.00 transmis — les flux web qui
+  fournissent subjects restent inchangés (cas maternelle préservé).
+- À SURVEILLER : les 45 fiches-coquilles EM1/EM2 restées vides sont désormais inoffensives (ignorées par l'hydrateur)
+  ; le libellé « Évaluation mensuelle 1 » porté par le PDF EM2 de Charbane (écart de label entre les 2 envois d'hier)
+  vient du flux d'hier, à re-vérifier au prochain envoi réel.

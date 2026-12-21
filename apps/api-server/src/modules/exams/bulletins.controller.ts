@@ -1618,6 +1618,29 @@ export class BulletinsController {
 
     const { pdfData, filename, studentId: studentIdFromMatricule, schoolLevelId } =
       await this.buildBulletinPdfPayload(resolvedTenantId, academicYearId, body);
+
+    // ⭐ INCIDENT 2026-12-21 — FILET ANTI-BULLETIN-VIDE : si le frontend n'a
+    //    PAS fourni de matières (corps minimal mobile / envoi groupé standard)
+    //    et que l'hydratation n'a produit AUCUNE matière (fiche-coquille sans
+    //    items + notes non validées), l'envoi échoue EXPLICITEMENT au lieu de
+    //    transmettre au parent un PDF 0.00/20 sans notes. Les flux web qui
+    //    fournissent subjects (même vide — cas maternelle) restent inchangés.
+    const frontProvidedSubjects = Array.isArray(body?.subjects);
+    if (
+      !frontProvidedSubjects &&
+      (!Array.isArray(pdfData?.subjects) || (pdfData.subjects as any[]).length === 0)
+    ) {
+      this.logger.warn(
+        `[Bulletins Cloud] envoi REFUSÉ — bulletin sans notes (studentId=${body?.studentId}, ` +
+        `periodId=${body?.periodId}, evaluationTypeId=${body?.evaluationTypeId ?? '-'})`,
+      );
+      return {
+        success: false,
+        status: 'EMPTY_BULLETIN',
+        error: 'Bulletin sans notes — aucune matière évaluée disponible (fiche vide ou notes non '
+          + 'validées). Générez/validez les notes puis relancez ; aucun bulletin erroné n\'a été transmis.',
+      };
+    }
     // ⭐ LOT 226 — repli explicite : l'envoi groupé passe l'ID élève RÉSOLU
     //    en base (mode payloads / vue par matière). Si la résolution par
     //    matricule échoue (matricule manquant), l'ID du corps garde l'envoi
@@ -1948,7 +1971,16 @@ export class BulletinsController {
     const withItems = cards.filter(
       (c: any) => Array.isArray(c.items) && c.items.length > 0,
     );
-    const card = withItems[0] || cards[0] || null;
+    // ⭐ INCIDENT 2026-12-21 (retour parents CSP Mon Avenir Plus : « bulletin
+    //    reçu SANS notes — moyenne 0.00/20, aucune matière ») — les envois du
+    //    20/12 17:55-17:57 ont rendu des PDF VIDES depuis des fiches-coquilles
+    //    SANS items (créées vides par un flux de masse) : la fiche retenue
+    //    (cards[0]) existait mais sans aucune note → subjects=[] → PDF 0.00
+    //    transmis au parent. Désormais : AUCUNE fiche avec des notes ⇒ return
+    //    false → le repli « notes VALIDÉES » (hydrateWhatsAppBodyFromValidated
+    //    Grades) produit les vraies notes, ou l'envoi échoue HONNÊTEMENT —
+    //    jamais de bulletin erroné transmis.
+    const card = withItems[0] || null;
     if (!card) return false;
 
     const [student, enrollment, quarter, academicYear, classmates] = await Promise.all([

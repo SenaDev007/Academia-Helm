@@ -18894,3 +18894,31 @@ mobile) ③ auto-réponse « plus envoyée » au parent qui répond.
   parent → auto-réponse « Merci pour votre message. Pour joindre l'école,
   appelez ou écrivez au numéro de l'école. » une fois, puis visible dans le
   fil (badge AUTO) + journal « [réponse automatique] ».
+
+## 2026-12-22 (validation finale, api 1.0.162 en prod) — CHAÎNE COMPLÈTE VALIDÉE : inbox + auto-réponse + réponse école
+- Diagnostic post-1.0.162 (boot 18:46 UTC) : 752 events/24 h, 27 incoming.
+- HELM CONNECT (web + mobile, même API) :
+  * Conversation 1 — +22995722234 · Mr ABOU LASSISSI · élève Saïdath :
+    [PARENT] « Merci » → [ÉCOLE] « nous vous en prions. » (SENT — réponse
+    manuelle du secrétariat via la fenêtre 24 h) → [PARENT] « Merci ». Le fil
+    IN/OUT complet fonctionne.
+  * Conversation 2 — +22945983598 · Rihana BOUSSOU · élève Mourchid GOUNOU :
+    [PARENT] « Merci beaucoup pour tout » → [AUTO] « Merci pour votre message.
+    Pour joindre l'école, appelez ou écrivez au numéro de l'école. » SENT —
+    L'AUTO-RÉPONSE EN BON FRANÇAIS EST PARTIE (wamid réel, visible dans le fil
+    avec le badge AUTO + journal [réponse automatique] à venir au delivered).
+- STATS : totalConversations=2, unreadTotal=2, incomingLast24h=3,
+  repliesLast24h=1.
+- BILAN DES 3 DEMANDES PROMOTEUR :
+  ① signature bulletin à FOND TRANSPARENT → fait (1.0.160, Sharp blanc→alpha,
+     cache, dégradation propre) — s'applique à tous les PDF (web/mobile/WhatsApp) ;
+  ② réponses parents invisibles dans Helm Connect (web+mobile) → CORRIGÉ ET
+     VALIDÉ EN PROD (1.0.161 : routing par suffixe des 8 chiffres — Meta
+     livre le numéro sans le « 01 » local) ; les 2 conversations réelles
+     s'affichent avec parent RH résolu + élèves liés ;
+  ③ auto-réponse parent → CORRIGÉ ET VALIDÉ EN PROD (1.0.161 texte français
+     correct déjà déployé + 1.0.162 throttle non bloquant) — envoyée
+     réellement à Rihana BOUSSOU (SENT).
+- RAPPEL : le texte auto-réponse en bon français (« ...au numéro de l'école. »)
+  avait été corrigé au commit 19c1cba54 (hier) ; c'est la CHAÎNE ENTRANTE qui
+  était cassée (format numéro Meta), pas le texte.

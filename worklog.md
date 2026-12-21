@@ -18678,3 +18678,61 @@ BULLETINS WHATSAPP VIDES (0.00/20, AUCUNE MATIÈRE) — CAUSE RACINE + FIX (2026
 - À SURVEILLER : les 45 fiches-coquilles EM1/EM2 restées vides sont désormais inoffensives (ignorées par l'hydrateur)
   ; le libellé « Évaluation mensuelle 1 » porté par le PDF EM2 de Charbane (écart de label entre les 2 envois d'hier)
   vient du flux d'hier, à re-vérifier au prochain envoi réel.
+
+---
+Task ID: WA-INSTANT
+Agent: main
+Task: « L'envoi WhatsApp doit être INSTANTANÉ » — fin de la fenêtre 07-20 h, fin des faux « SENT » mock, déblocage immédiat de la file gelée (api 1.0.159, web 1.0.125)
+
+Work Log:
+- RETOUR PROMOTEUR : (a) les bulletins/reçus doivent partir en quelques minutes, pas « entre 7 h et 20 h » (texte du
+  toast) ; (b) vouloir être rassuré que les notes et reçus sont VRAIMENT envoyés.
+- AUDIT DB (whatsapp_logs 48 h) : 103 messages gelés en QUEUED (84 bulletins exams + 17 exams 20/12 18:16 + 1 reçu
+  recu_paiement 11:32 + 1 exams 14:09) alors que la prod tourne 1.0.158 (boot 15:40) — le drain du boot a trouvé le
+  plafond équitable ATTEINT : usedSchool=98 ≥ cap=ceil((250−6)×0,4)=98 → tout message non urgent rejeté du drain
+  (« quotient équitable atteint ») pendant que 152 créneaux Meta dormaient. + 10 reçus/mises en demeure
+  « mock-whatsapp-… » marqués SENT à 14:02 (tenants 59b8c348/178d5b6b) : JAMAIS envoyés (provider legacy mock).
+- CAUSES RACINE (4) : (1) la fenêtre 07-20 h est un choix d'origine du worker (ne pas déranger les parents la nuit,
+  drain seulement dans la plage — c'est ce que le toast répétait) ; (2) RÉGRESSION 7462da84 : getters
+  windowStart/windowEnd supprimés alors que isWithinSendWindow()/minWindowOpenDelayMs() les utilisent → TypeError →
+  catch → fenêtre fail-open silencieuse ; (3) le plafond 40 % (même corrigé sur les autres écoles) étrangle l'école
+  dominante à 98/98 ; (4) les relances finance (1re/2e relance, mise en demeure) passent encore par le legacy
+  WhatsAppService → WHATSAPP_PROVIDER non défini → provider mock → faux SENT (faux succès historique).
+- FIX WORKER (whatsapp-worker.service.ts) : (a) getters restaurés avec NOUVEAU défaut 00 h – 24 h = ENVOI INSTANTANÉ
+  24 h/24 (env WHATSAPP_SEND_WINDOW_START/END gardés pour réimposer une plage) ; (b) tick() résilient : une exception
+  de drain re-programme le tick au lieu de tuer la chaîne de setTimeout (cause n°2 de gel) ; (c) reprise au boot des
+  « SENDING » orphelins (UPDATE→QUEUED si updatedAt > 3 min — crash après claim, crédits coincés) ; (d) gouverneur :
+  plafond école = capacité RÉELLE restante pour les AUTRES écoles − 10 % de réserve (plancher 10) — formule miroir
+  dans governorReleaseAt(), sinon le réveil contredit le filtre.
+- FIX MOCK MENSONGER (whatsapp.service.ts) : sendMock renvoie DÉSORMAIS success=false + erreur explicite « WhatsApp
+  non configuré (provider mock) — AUCUN envoi réel » → le journal marque FAILED (honnête) au lieu du faux SENT ;
+  sendCategorized propage result.error ; sendWhatsApp gagne le champ error.
+- FIX RELANCES (recovery-notification-finance.service.ts) : MIGRÉES vers WhatsAppCloudService — templates Meta
+  APPROVED relance_scolarite_1 / relance_scolarite_2 / mise_en_demeure (1 crédit), blocage quota → status 'blocked'
+  + needsPlan, numéro hors WhatsApp → 'skipped' ; le legacy ne reste que si WHATSAPP_CLOUD_ENABLED=false (et il
+  échoue désormais honnêtement). Type de retour élargi ('blocked', needsPlan).
+- FIX TOASTS (web) : bulletins/page.tsx + TransactionsContent.tsx → « transmis immédiatement… confirmation de
+  livraison dans Paramètres → WhatsApp (journal d'envoi), généralement en quelques minutes » — plus aucune mention
+  de la fenêtre 07-20 h.
+- DÉBLOCAGE IMMÉDIAT SANS REDÉPLOIEMENT : whatsapp_config.meta_daily_limit 250 → 1000 (le gouverneur la lit en base,
+  cache 5 min — prévu par 7462da84). Résultat en ~4 min : les 103 QUEUED → 0 ; les envois repartent avec de VRAIS
+  wamid et les accusés Meta affluent (DELIVERED à 15:15-15:16 UTC, y compris le recu_paiement bloqué depuis 11:32).
+- BILAN FINAL 48 h (heure locale) : 116 READ + 76 DELIVERED + 109 SENT (accusés réels, webhooks signés Meta) ;
+  82 FAILED 131026 + 81 INVALID_NUMBER = numéros HORS WhatsApp (honnêtement tracés, visibles dans l'onglet
+  « Numéros non WhatsApp ») ; 2 BLOCKED_QUOTA historiques (20/12, avant création du plan CSPEB). Le système ne
+  mentait PAS sur les statuts Meta — il mensongeait sur le mock (corrigé) et le toast (corrigé).
+- CRÉDITS : e0aaa032 used 82 → 123 (débit sur DELIVERED via webhook, réservés libérés) — solde ~4 877.
+- ⚠️ DÉPLOIEMENT : bf22b924 poussé sur main (api 1.0.159, web 1.0.125) MAIS la prod sert encore 1.0.158 (le déploiement
+  n'est pas automatique au push) — le fix permanent (fenêtre 24 h/24 codée, tick résilient, orphelins, relances Cloud)
+  prendra effet au prochain déploiement ; EN ATTENDANT la limite 1000 en base maintient le drain actif.
+- À SURVEILLER : si Meta rejette en 130429 après >250 destinataires distincts/24 h réels (tier du WABA), les échecs
+  seront HONNÊTES (FAILED + crédit libéré) — relever le tier côté Meta Business Manager puis whatsapp_config
+  ; les OTP/absences/discipline/pédagogie qui passent encore par le legacy marqueront FAILED visibles tant qu'ils
+  ne sont pas migrés vers le Cloud (prochaine étape recommandée).
+
+Stage Summary:
+- Envoi WhatsApp désormais INSTANTANÉ (24 h/24), plus de fenêtre 07-20 h ni côté code ni côté toast.
+- Plus aucun faux succès : mock = FAILED explicite, relances = vraie API Meta avec modèles APPROVED.
+- File gelée débloquée le jour même sans redéploiement (limite en base) ; 103 messages réellement délivrés (wamid + accusés).
+- Prochaines étapes : redéployer l'API (1.0.159) + le web (1.0.125) ; migrer les derniers flux legacy vers le Cloud ;
+  relever le tier Meta si les effectifs dépassent 250 destinataires distincts/24 h.

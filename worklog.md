@@ -18597,3 +18597,28 @@ MOBILE FLUTTER — BOÎTE DE RÉCEPTION WHATSAPP (1.0.114+122, commit 38356ba09)
   signée du compte connecté).
 - flutter analyze 3.50.3 → 0 erreur, aucun nouveau warning (baseline infos
   2165, avant 2177). Version pubspec 1.0.114+122.
+
+RÉPONSES WHATSAPP — ENTRÉE VISIBLE DANS HELM CONNECT (web rail + mobile module Connect, 2026-12-21 ~08:00, 803ed2633) :
+- Demande promoteur : (1) « on ne voit pas Réponses WhatsApp dans Helm Connect côté web » — l'entrée était enfouie
+  (carte dashboard communication + lien du panneau Analytics du chat) ; (2) côté mobile Flutter, l'entrée doit être
+  DANS le module Helm Connect et NON dans Paramètres → WhatsApp.
+- INCIDENT RÉSOLU AU PASSAGE : le sandbox avait été recyclé entre deux messages → /home/z/my-project restauré à un
+  instantané du 12/12 (pubspec 1.0.46, fichiers inbox absents, commits 38356ba09/ee684852e introuvables, /tmp purgé
+  dont Flutter + jetons). GitHub INTACT : fetch → origin/main = ee684852e ; git reset --hard origin/main → arbre
+  restauré intégralement. Flutter 3.50.3 retéléchargé (tarball officiel, 1,52 Go) ; typescript 5.6.3 réinstallé.
+- WEB : WhatsAppInboxPanel.tsx (ex-page, prop embedded) ; page whatsapp-inbox = wrapper ModuleContentArea ;
+  WhatsAppChat.tsx : section rail « Réponses WhatsApp » (id whatsapp-inbox) en 2e position après Discussions sur les
+  2 rails (desktop + mobile), badge émeraude non-lus sur l'icône (useWhatsAppInboxStats poll 30 s, clamp 99+),
+  titre/sous-titre de section, clic → setActiveHelmSection + setActiveConvId(null) ; panneau principal = boîte
+  complète (hidden md:flex) ; zone liste = rappel compact md+ / boîte complète < md ; pattern = onglet Facturation.
+- MOBILE (1.0.115+123) : WhatsappInboxView extraite (sans Scaffold, bandeau navy optionnel, badge non-lus) ;
+  connect_screen.dart : _ConnectSection.reponsesWhatsApp en 2e position → _buildBody renvoie WhatsappInboxView() ;
+  settings_tabs_business.dart : carte + compteur + import retirés de Paramètres → WhatsApp ; WhatsappInboxScreen
+  plein conservé (compat).
+- VÉRIF : flutter analyze 0 erreur / 0 nouveau warning (188 préexistants) ; tsc check 0 erreur réelle (3 web + 6 API).
+- PRODUCTION : stats inbox 0 conversation — AUCUNE réponse parent arrivée depuis la mise en ligne (~04:5x) ; les
+  réponses envoyées AVANT le déploiement de l'ingestion (inbox + webhook messages) ne sont PAS récupérables (Meta ne
+  rejoue pas les webhooks). Test E2E promoteur : envoyer N'IMPORTE QUEL message depuis le téléphone du parent test
+  vers le numéro de l'école → la conversation doit apparaître dans le rail « Réponses WhatsApp » (< 1 min).
+- ⚠️ Jeton Meta expiré (« Bad signature ») : si aucune conversation n'apparaît après le test, vérifier l'abonnement
+  webhook champ « messages » dans la console Meta (les statuts seuls ne prouvent pas le champ messages).

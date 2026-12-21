@@ -188,8 +188,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     setState(() => _biomPrompting = true);
     try {
       final BiometricAuthService bio = ref.read(biometricServiceProvider);
-      final bool ok = await bio.authenticate(_biomReason);
-      if (!ok || !mounted) return; // annulé / échec → formulaire classique
+      // ⭐ 2026-12-21 — message d'erreur TRADUIT par code local_auth (famille
+      //    « erreur de PIN » : verrouillage biométrique, PIN absent, enrôlement
+      //    disparu…). L'annulation reste silencieuse (error = null).
+      final ({bool ok, String? error}) res =
+          await bio.authenticateWithMessage(_biomReason);
+      if (!res.ok || !mounted) {
+        if (res.error != null && mounted) {
+          setState(() => _error = res.error!);
+        }
+        return; // annulé / échec → formulaire classique
+      }
       final SessionStore store = ref.read(sessionStoreProvider);
       final ({String identifier, String password, String tenantId, String portalType})? creds =
           await store.readBiometricCredentials();
@@ -409,9 +418,19 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }) async {
     final SessionStore store = ref.read(sessionStoreProvider);
     final BiometricAuthService bio = ref.read(biometricServiceProvider);
-    final bool ok = await bio.authenticate(
+    // ⭐ 2026-12-21 — erreur local_auth traduite en français clair.
+    final ({bool ok, String? error}) res = await bio.authenticateWithMessage(
         'Confirmez votre ${biometricLabel(_biomKind)} pour activer la connexion biométrique.');
-    if (!ok) return; // annulé → rien n'est stocké, on ne représentera pas
+    if (!res.ok) {
+      if (!mounted) return;
+      if (res.error != null) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(res.error!),
+          backgroundColor: const Color(0xFFB91C1C),
+        ));
+      }
+      return; // annulé → rien n'est stocké, on ne représentera pas
+    }
     await store.saveBiometricCredentials(
       identifier: identifier,
       password: password,

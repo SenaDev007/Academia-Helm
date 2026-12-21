@@ -216,10 +216,15 @@ class _ProfileSheetState extends ConsumerState<_ProfileSheet> {
     final SessionStore store = ref.read(sessionStoreProvider);
     final BiometricAuthService bio = ref.read(biometricServiceProvider);
     setState(() => _biomBusy = true);
-    final bool verified = await bio.authenticate(
+    // ⭐ 2026-12-21 — erreur local_auth traduite (famille « erreur de PIN ») ;
+    //    l'annulation (error = null) reste silencieuse.
+    final ({bool ok, String? error}) res = await bio.authenticateWithMessage(
         'Confirmez votre ${biometricLabel(_biomKind)} pour activer la connexion biométrique.');
-    if (!verified || !mounted) {
+    if (!res.ok || !mounted) {
       setState(() => _biomBusy = false);
+      if (mounted && res.error != null) {
+        _toast(res.error!);
+      }
       return;
     }
     final String? lastId = await store.readLastEmail();

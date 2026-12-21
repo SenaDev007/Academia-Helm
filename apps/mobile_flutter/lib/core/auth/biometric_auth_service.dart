@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:local_auth/local_auth.dart';
 
@@ -112,9 +113,22 @@ class BiometricAuthService {
   ///   l'app passe en arrière-plan pendant le prompt ;
   /// • `useErrorDialogs: true` — le système guide l'utilisateur (« déplacez
   ///   votre doigt », « repositionnez le visage ») sans code spécial.
-  Future<bool> authenticate(String localizedReason) async {
+  Future<bool> authenticate(String localizedReason) async =>
+      (await authenticateWithMessage(localizedReason)).ok;
+
+  /// ⭐ 2026-12-21 (retour promoteur « erreur de PIN ») — même prompt, mais
+  /// chaque code d'erreur local_auth est TRADUIT en un message français clair.
+  /// Avant : toute exception était avalée en `false` silencieux — sur un
+  /// téléphone où l'enrôlement a disparu (empreinte effacée, verrouillage
+  /// biométrique après trop d'essais de PIN…) l'app semblait « ne rien faire »
+  /// ou affichait une erreur système anglaise inintelligible.
+  ///
+  /// Retour : (ok, error) — error = null pour une simple ANNULATION
+  /// utilisateur (aucun message à afficher), message clair sinon.
+  Future<({bool ok, String? error})> authenticateWithMessage(
+      String localizedReason) async {
     try {
-      return await _la.authenticate(
+      final bool ok = await _la.authenticate(
         localizedReason: localizedReason,
         options: const AuthenticationOptions(
           biometricOnly: true,
@@ -122,11 +136,64 @@ class BiometricAuthService {
           useErrorDialogs: true,
         ),
       );
+      return (ok: ok, error: null);
+    } on PlatformException catch (e) {
+      final String? mapped = _kErrorMessages['${e.code}'];
+      return (
+        ok: false,
+        error: mapped ??
+            'Vérification biométrique indisponible (${e.code}) — '
+                'connectez-vous avec vos identifiants.',
+      );
     } catch (_) {
-      return false;
+      return (
+        ok: false,
+        error: 'Vérification biométrique indisponible — '
+            'connectez-vous avec vos identifiants.',
+      );
     }
   }
 }
+
+/// Messages français par code d'erreur local_auth (Android BiometricPrompt /
+/// iOS LocalAuthentication) — la famille « PIN » couvre les verrous liés au
+/// code d'écran et au verrouillage biométrique après trop d'essais.
+const Map<String, String> _kErrorMessages = <String, String>{
+  // Enrôlement disparu ou jamais fait — le feature flag devient obsolète.
+  'no_biometrics_enrolled':
+      'Aucune empreinte ou visage enregistré sur ce téléphone — '
+          'connectez-vous avec vos identifiants.',
+  'no_biometric_enrolled':
+      'Aucune empreinte ou visage enregistré sur ce téléphone — '
+          'connectez-vous avec vos identifiants.',
+  'not_enrolled':
+      'Aucune empreinte ou visage enregistré sur ce téléphone — '
+          'connectez-vous avec vos identifiants.',
+  // Verrou d'écran / PIN du téléphone absent ou impliqué.
+  'passcode_not_set':
+      'Aucun verrou d\u2019écran (code PIN) n\u2019est configuré sur ce '
+          'téléphone — configurez-le dans les réglages.',
+  'pin_not_set':
+      'Aucun code PIN n\u2019est configuré sur ce téléphone — configurez-le '
+          'dans les réglages.',
+  'no_device_credential':
+      'Le code PIN de ce téléphone est requis mais indisponible — '
+          'déverrouillez le téléphone puis réessayez.',
+  // Verrouillage biométrique (trop d'échecs — souvent après des essais PIN).
+  'locked_out':
+      'Biométrie temporairement verrouillée (trop de tentatives) — '
+          'déverrouillez le téléphone puis réessayez.',
+  'permanently_locked_out':
+      'Biométrie verrouillée après trop de tentatives — déverrouillez le '
+          'téléphone avec son code PIN puis réessayez dans quelques minutes.',
+  // Configuration Android manquante (MainActivity doit étendre FragmentActivity).
+  'no_fragment_activity':
+      'Configuration Android incomplète (FragmentActivity requise) — '
+          'contactez le support Academia Helm.',
+  'no_activity':
+      'Configuration Android incomplète (activité indisponible) — '
+          'contactez le support Academia Helm.',
+};
 
 /// Libellé utilisateur du type de biométrie (« l'empreinte digitale »,
 /// « la reconnaissance faciale »…) — accord de l'article géré côté appelant.

@@ -511,6 +511,22 @@ class SettingsRepository {
       () => _dio.post<dynamic>('/settings/whatsapp/blocked/$id/resend',
           data: <String, dynamic>{}));
 
+  // ⭐ 2026-12-21 — parité web §6-bis « Numéros non WhatsApp » (avis Meta AI,
+  //    registre 131026) : liste + déblocage MANUEL, jamais de retry auto.
+  //    web getWhatsappInvalidNumbers → GET /api/settings/whatsapp/invalid-numbers
+  //    web unlockWhatsappInvalidNumber → POST /api/settings/whatsapp/invalid-numbers/:id/unlock
+  //    (settings.service.ts :928 / :938 — mêmes endpoints, mêmes labels).
+
+  /// GET /settings/whatsapp/invalid-numbers — { total, last30d, items[] }.
+  Future<Map<String, dynamic>?> whatsappInvalidNumbers() async =>
+      _asMap(await _getRaw('/settings/whatsapp/invalid-numbers'));
+
+  /// POST /settings/whatsapp/invalid-numbers/:id/unlock — retirer le numéro du
+  /// registre : le prochain envoi repasse par la vérification WhatsApp.
+  Future<bool> unlockWhatsappInvalidNumber(String id) => _action(
+      () => _dio.post<dynamic>('/settings/whatsapp/invalid-numbers/$id/unlock',
+          data: <String, dynamic>{}));
+
   // ⭐ 2026-12-18 — parité web complète de l'onglet WhatsApp : catalogue de
   //    plans + recharge, abonnement en ligne (FedaPay), OTP manuel, historique
   //    de consommation, paiements/reçus, sync Meta, repli email, préférences.

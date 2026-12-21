@@ -1285,6 +1285,16 @@ class _SettingsWhatsappTabState extends ConsumerState<SettingsWhatsappTab> {
   List<Map<String, dynamic>> _history = const <Map<String, dynamic>>[];
   List<Map<String, dynamic>> _payments = const <Map<String, dynamic>>[];
   List<Map<String, dynamic>> _blockedItems = const <Map<String, dynamic>>[];
+  // ⭐ 2026-12-21 — parité web §6-bis « Numéros non WhatsApp » (registre 131026).
+  List<Map<String, dynamic>> _invalidNumbers = const <Map<String, dynamic>>[];
+  int _invalidTotal = 0;
+  int _invalidLast30d = 0;
+  String? _unlockingId;
+  // ⭐ 2026-12-21 — parité web « Modèles Meta » : catalogue des modèles
+  //    WhatsApp Cloud (templateKey, metaName, category, creditCost,
+  //    metaStatus) — tout NOUVEAU modèle créé côté Meta/web apparaît ici
+  //    après « Sync Meta » (le mobile hérite automatiquement des envois).
+  List<Map<String, dynamic>> _templates = const <Map<String, dynamic>>[];
   String _planCycle = 'MONTHLY';
   bool _busySync = false;
   bool _busyPay = false;
@@ -1309,6 +1319,8 @@ class _SettingsWhatsappTabState extends ConsumerState<SettingsWhatsappTab> {
       final List<Map<String, dynamic>> history = await _repo!.whatsappHistory();
       final List<Map<String, dynamic>> payments = await _repo!.whatsappPayments();
       final List<Map<String, dynamic>> blocked = await _repo!.whatsappBlocked();
+      // ⭐ 2026-12-21 — registre « Numéros non WhatsApp » (miroir web §6-bis).
+      final Map<String, dynamic>? invalid = await _repo!.whatsappInvalidNumbers();
       final Map<String, dynamic>? prefsRemote = await _repo!.whatsappPreferences();
       if (!mounted) return;
       setState(() {
@@ -1323,6 +1335,11 @@ class _SettingsWhatsappTabState extends ConsumerState<SettingsWhatsappTab> {
         _history = history;
         _payments = payments;
         _blockedItems = blocked;
+        _invalidNumbers = ((invalid?['items'] ?? const <dynamic>[]) as List<dynamic>)
+            .whereType<Map<String, dynamic>>()
+            .toList();
+        _invalidTotal = _asInt(invalid?['total']);
+        _invalidLast30d = _asInt(invalid?['last30d']);
         _emailFallback = _prefs['emailFallback'] == true ||
             (o?['emailFallback'] == true);
         _loading = false;
@@ -1337,16 +1354,22 @@ class _SettingsWhatsappTabState extends ConsumerState<SettingsWhatsappTab> {
     }
   }
 
-  /// ⭐ Synchronise les statuts Meta des templates (miroir web).
+  /// ⭐ Synchronise les statuts Meta des templates (miroir web) — le résultat
+  ///    { templates[] } alimente la section « Modèles Meta » de l'onglet.
   Future<void> _syncTemplates() async {
     if (_busySync) return;
     setState(() => _busySync = true);
     final Map<String, dynamic>? res = await _repo!.syncWhatsappTemplates();
     if (!mounted) return;
-    setState(() => _busySync = false);
+    setState(() {
+      _busySync = false;
+      _templates = ((res?['templates'] ?? const <dynamic>[]) as List<dynamic>)
+          .whereType<Map<String, dynamic>>()
+          .toList();
+    });
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(res != null
-          ? 'Synchronisation Meta terminée'
+          ? 'Synchronisation Meta terminée — ${_templates.length} modèle(s)'
           : 'Erreur lors de la synchronisation des statuts Meta'),
       backgroundColor: res != null ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
     ));
@@ -1493,6 +1516,246 @@ class _SettingsWhatsappTabState extends ConsumerState<SettingsWhatsappTab> {
         backgroundColor: HelmPalette.crimson500,
       ));
     }
+  }
+
+  static int _asInt(dynamic v) =>
+      v is int ? v : int.tryParse('${v ?? ''}') ?? 0;
+
+  /// Date ISO → JJ/MM/AAAA HH:MM (miroir fmtDateTime web).
+  static String _fmtDateTime(dynamic v) {
+    final DateTime? d = DateTime.tryParse('${v ?? ''}');
+    if (d == null) return '${v ?? '—'}';
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(d.day)}/${two(d.month)}/${d.year} ${two(d.hour)}:${two(d.minute)}';
+  }
+
+  /// ⭐ Déblocage MANUEL d'un numéro consigné (miroir web handleUnlockNumber) :
+  ///    le parent a installé WhatsApp / numéro corrigé dans la fiche → retiré du
+  ///    registre, le prochain envoi repasse par la vérification. JAMAIS de
+  ///    retry automatique.
+  Future<void> _unlockNumber(String id) async {
+    if (_unlockingId != null) return;
+    setState(() => _unlockingId = id);
+    final bool ok = await _repo!.unlockWhatsappInvalidNumber(id);
+    if (!mounted) return;
+    setState(() => _unlockingId = null);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? 'Numéro débloqué — le prochain envoi repassera par la vérification WhatsApp'
+          : 'Erreur lors du déblocage du numéro'),
+      backgroundColor: ok ? HelmPalette.emeraldDeep : HelmPalette.crimson500,
+    ));
+    await _load();
+  }
+
+  /// Ligne d'un numéro hors WhatsApp (miroir des lignes du tableau web) :
+  /// numéro + tentatives bloquées, destinataire · classe · modèle, dates,
+  /// bouton « Débloquer ».
+  Widget _buildInvalidRow(Map<String, dynamic> n) {
+    final String id = '${n['id'] ?? ''}';
+    final bool busy = _unlockingId == id;
+    final String phone = '${n['phone'] ?? ''}';
+    final String who = '${n['studentName'] ?? ''}';
+    final String cls = '${n['className'] ?? ''}';
+    final String tpl = '${n['templateKey'] ?? n['metaName'] ?? ''}';
+    final int attempts = _asInt(n['attempts']);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF1F2),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFFECDD3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              const Icon(Icons.phone_disabled_outlined,
+                  size: 14, color: Color(0xFFBE123C)),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  phone.startsWith('+') ? phone : '+$phone',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFF9F1239)),
+                ),
+              ),
+              Text(
+                '$attempts tentative${attempts > 1 ? 's' : ''} bloquée${attempts > 1 ? 's' : ''}',
+                style: const TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFFBE123C)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 3),
+          Text(
+            '${who.isEmpty ? '—' : who}'
+            '${cls.isEmpty ? '' : ' · $cls'}'
+            '${tpl.isEmpty ? '' : ' · $tpl'}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+                fontSize: 10.5, color: HelmPalette.graphite700),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  'Détecté le ${_fmtDateTime(n['detectedAt'])} · '
+                  'dernière tentative ${_fmtDateTime(n['lastAttemptAt'])}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 9.5, color: HelmPalette.graphite500),
+                ),
+              ),
+              const SizedBox(width: 8),
+              InkWell(
+                onTap: busy ? null : () => _unlockNumber(id),
+                borderRadius: BorderRadius.circular(8),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF0FDF4),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFBBF7D0)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      if (busy)
+                        const SizedBox(
+                            width: 11,
+                            height: 11,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Color(0xFF047857)))
+                      else
+                        const Icon(Icons.undo_outlined,
+                            size: 12, color: Color(0xFF047857)),
+                      const SizedBox(width: 4),
+                      const Text('Débloquer',
+                          style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF047857))),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Ligne « Modèles Meta » (miroir web `templateKey (metaStatus)`) :
+  /// clé du modèle + statut d'approbation en badge coloré, nom Meta réel,
+  /// catégorie et coût en crédits.
+  Widget _buildTemplateRow(Map<String, dynamic> t) {
+    final String key = '${t['templateKey'] ?? '—'}';
+    final String metaName = '${t['metaName'] ?? ''}';
+    final String category = '${t['category'] ?? ''}';
+    final String status = '${t['metaStatus'] ?? ''}'.toUpperCase();
+    final int cost = _asInt(t['creditCost']);
+    final bool metaNameDiffers =
+        metaName.isNotEmpty && metaName != key;
+    final Color fg;
+    final Color bg;
+    switch (status) {
+      case 'APPROVED':
+        fg = const Color(0xFF047857);
+        bg = const Color(0xFFECFDF5);
+        break;
+      case 'PENDING':
+        fg = const Color(0xFFB45309);
+        bg = const Color(0xFFFFFBEB);
+        break;
+      case 'REJECTED':
+      case 'FAILED':
+        fg = const Color(0xFFB91C1C);
+        bg = const Color(0xFFFFF1F2);
+        break;
+      default:
+        fg = HelmPalette.graphite500;
+        bg = HelmPalette.cloud;
+    }
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: HelmPalette.cloud,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: HelmPalette.borderLight),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  key,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: HelmPalette.graphite900),
+                ),
+              ),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: bg,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  status.isEmpty ? 'INCONNU' : status,
+                  style: TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.w900,
+                      color: fg),
+                ),
+              ),
+            ],
+          ),
+          if (metaNameDiffers)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                'Meta : $metaName',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    fontSize: 10, color: HelmPalette.graphite700),
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              'Catégorie : ${category.isEmpty ? '—' : category}'
+              ' · coût : $cost crédit${cost > 1 ? 's' : ''}',
+              style: const TextStyle(
+                  fontSize: 10, color: HelmPalette.graphite500),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -1792,7 +2055,55 @@ class _SettingsWhatsappTabState extends ConsumerState<SettingsWhatsappTab> {
               ],
             ),
           ),
-        // ⭐ HISTORIQUE DE CONSOMMATION + PAIEMENTS/REÇUS (miroir web).
+        // ⭐ NUMÉROS NON WHATSAPP (2026-12-21, miroir web §6-bis — avis Meta
+        //    AI, registre 131026) : liste + déblocage MANUEL. Chaque envoi vers
+        //    un numéro consigné est bloqué AVANT Meta → aucun crédit dépensé.
+        HelmCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              SectionHeader(
+                  title: _invalidTotal > 0
+                      ? 'Numéros non WhatsApp ($_invalidTotal)'
+                      : 'Numéros non WhatsApp'),
+              Text(
+                _invalidTotal > 0
+                    ? '$_invalidTotal numéro${_invalidTotal > 1 ? 's' : ''} · '
+                        '$_invalidLast30d actif${_invalidLast30d > 1 ? 's' : ''} sur 30 jours'
+                    : 'Registre vide',
+                style: const TextStyle(
+                    fontSize: 10, color: HelmPalette.graphite500),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Numéros détectés hors WhatsApp : chaque envoi vers eux est '
+                'bloqué avant Meta et aucun crédit n\u2019est dépensé (erreur '
+                'Meta 131026 sinon facturée). Aucune nouvelle tentative '
+                'automatique — corrigez le numéro dans la fiche du parent/élève '
+                'ou demandez-lui d\u2019installer WhatsApp, puis débloquez-le ici.',
+                style: TextStyle(
+                    fontSize: 10, height: 1.45,
+                    color: HelmPalette.graphite700),
+              ),
+              const SizedBox(height: 8),
+              if (_invalidNumbers.isEmpty)
+                const Text(
+                  'Aucun numéro hors WhatsApp détecté — tous les numéros visés '
+                  'par l\u2019école sont joignables.',
+                  style: TextStyle(
+                      fontSize: 10.5, color: HelmPalette.graphite500),
+                )
+              else
+                ..._invalidNumbers.take(20).map(_buildInvalidRow),
+            ],
+          ),
+        ),
+        // ⭐ MODÈLES META (2026-12-21, miroir web) — catalogue des modèles
+        //    WhatsApp Cloud de l'école : tout NOUVEAU modèle créé apparaît
+        //    ici après « Synchroniser » (statut d'approbation Meta, catégorie,
+        //    coût en crédits). Les envois mobiles l'utilisent automatiquement
+        //    (le template est résolu côté API).
         HelmCard(
           padding: const EdgeInsets.all(14),
           child: Column(
@@ -1800,17 +2111,17 @@ class _SettingsWhatsappTabState extends ConsumerState<SettingsWhatsappTab> {
             children: <Widget>[
               Row(
                 children: <Widget>[
-                  const Expanded(child: SectionHeader(title: 'Journal d\'envoi WhatsApp')),
-                  // ⭐ SYNC STATUTS META (miroir web syncWhatsappTemplates).
+                  const Expanded(child: SectionHeader(title: 'Modèles Meta')),
                   InkWell(
                     onTap: _busySync ? null : _syncTemplates,
                     borderRadius: BorderRadius.circular(8),
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 6),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFEFF6FF),
+                        color: const Color(0xFFF8FAFC),
                         borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: const Color(0xFFBFDBFE)),
+                        border: Border.all(color: HelmPalette.borderLight),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -1821,19 +2132,41 @@ class _SettingsWhatsappTabState extends ConsumerState<SettingsWhatsappTab> {
                                 height: 12,
                                 child: CircularProgressIndicator(strokeWidth: 2))
                           else
-                            const Icon(Icons.sync, size: 13, color: Color(0xFF1D4ED8)),
+                            const Icon(Icons.refresh, size: 13, color: HelmPalette.navy700),
                           const SizedBox(width: 5),
-                          const Text('Sync Meta',
+                          const Text('Synchroniser',
                               style: TextStyle(
                                   fontSize: 10.5,
                                   fontWeight: FontWeight.w800,
-                                  color: Color(0xFF1D4ED8))),
+                                  color: HelmPalette.navy700)),
                         ],
                       ),
                     ),
                   ),
                 ],
               ),
+              const SizedBox(height: 6),
+              if (_templates.isEmpty)
+                const Text(
+                  'Cliquez sur Synchroniser pour charger les statuts '
+                  'd\u2019approbation des modèles WhatsApp.',
+                  style: TextStyle(
+                      fontSize: 10.5, color: HelmPalette.graphite500),
+                )
+              else
+                ..._templates.map(_buildTemplateRow),
+            ],
+          ),
+        ),
+        // ⭐ HISTORIQUE DE CONSOMMATION + PAIEMENTS/REÇUS (miroir web).
+        HelmCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              // ⭐ 2026-12-21 — le bouton Sync quitte l'entête du journal :
+              //    il vit désormais dans la carte « Modèles Meta » (miroir web).
+              const SectionHeader(title: 'Journal d\'envoi WhatsApp'),
               if (_history.isEmpty)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 8),

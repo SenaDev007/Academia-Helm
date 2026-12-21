@@ -343,8 +343,14 @@ export class WhatsappCloudWebhookController {
     if (lastAuto) return;
 
     const branding = await this.cloud.resolveBranding(tenantId);
-    const schoolPhone = branding.schoolPhoneDisplay || 'le numéro de l\u2019école';
-    const reply = `Merci pour votre message. Pour joindre l'école, appelez ou écrivez au ${schoolPhone}.`;
+    // ⭐ 2026-12-21 — bon français : « appelez ou écrivez au le numéro de
+    //    l'école » (doublon d'article quand schoolPhoneDisplay est vide) est
+    //    remplacé par la formulation validée par le promoteur. Le numéro réel
+    //    reste utilisé quand l'école l'a renseigné dans son profil d'identité.
+    const schoolPhone = (branding.schoolPhoneDisplay || '').trim();
+    const reply = schoolPhone
+      ? `Merci pour votre message. Pour joindre l'école, appelez ou écrivez au ${schoolPhone}.`
+      : `Merci pour votre message. Pour joindre l'école, appelez ou écrivez au numéro de l'école.`;
     // ⭐ Boîte de réception : la réponse auto apparaît aussi dans le fil de la
     // conversation (isAutoReply=true) pour que le secrétariat voie l'accusé.
     await this.inbox.sendAutoReply(tenantId, e164, reply);

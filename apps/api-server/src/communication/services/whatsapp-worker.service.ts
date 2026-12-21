@@ -9,8 +9,10 @@
  *   - espacement par destinataire : WHATSAPP_PAIR_DELAY_SECONDS (défaut 6 s,
  *     erreur Meta 131056 sinon — §2.6.3, §15.8.5) sur le numéro partagé
  *     (toutes écoles confondues, un seul numéro émetteur) ;
- *   - fenêtre d'envoi des messages non urgents : 07 h – 20 h heure locale de
- *     l'école (WHATSAPP_SEND_WINDOW_START/END, fuseau du pays — §15.1, §17.3) ;
+ *   - fenêtre d'envoi des messages non urgents : ⭐ SUPPRIMÉE PAR DÉFAUT
+ *     (directive promoteur 2026-12-21 : « l'envoi doit être instantané »).
+ *     Défaut = 00 h – 24 h (24 h/24). WHATSAPP_SEND_WINDOW_START/END restent
+ *     disponibles pour réimposer une plage si Meta l'exige un jour ;
  *   - gouverneur de limite de messagerie Meta : compte les destinataires
  *     distincts sur une fenêtre glissante de 24 h pour le numéro (§5) ;
  *     à 90 % de la limite, les envois non urgents sont reportés au lendemain ;
@@ -69,6 +71,20 @@
  *         fenêtre 07-20 h — jamais de balayage périodique.
  *    + la limite Meta est lue dans whatsapp_config (réglable sans
  *      redéploiement, comme prévu par le schéma), cache 5 min.
+ * ============================================================================
+ * ⭐ INCIDENT 2026-12-21 (BIS) — RÉGRESSION DU FIX 7462da84 :
+ *    les getters windowStart/windowEnd avaient été SUPPRIMÉS par erreur alors
+ *    que isWithinSendWindow() et minWindowOpenDelayMs() les utilisent toujours
+ *    (this.windowStart.split → TypeError → catch → « true » : la fenêtre
+ *    échouait silencieusement en « ouvert »). Getters restaurés avec le NOUVEAU
+ *    défaut 00 h – 24 h (envoi instantané 24 h/24, directive promoteur) ;
+ *      + résilience : une exception dans tick() ne tue plus la chaîne de
+ *        setTimeout (re-programmation bornée) ;
+ *      + reprise au boot des « SENDING » orphelins (crash après claim) ;
+ *      + gouverneur équitable : le plafond école n'est plus un abattement
+ *        aveugle de 40 % (étranglement observé : 98/98 bloqués pendant que
+ *        152 créneaux Meta dormaient) mais la capacité réelle restante pour
+ *        les AUTRES écoles − 10 % de réserve.
  * ============================================================================
  */
 
@@ -142,6 +158,11 @@ export class WhatsAppWorkerService implements OnModuleInit, OnModuleDestroy {
     this.activeUntil = Date.now() + this.activeWindowMs;
     this.queueSignal.register(() => this.notifyEnqueued());
     this.scheduleNext(20_000);
+    // ⭐ INCIDENT 2026-12-21 — reprise des « SENDING » orphelins : un message
+    //    claimé (UPDATE→SENDING) puis interrompu par un crash/redéploiement
+    //    restait SENDING pour toujours (ni envoyé, ni réessayé, crédits
+    //    réservés coincés). Remis en QUEUED au boot → re-claim par le drain.
+    void this.recoverOrphanSending();
     this.logger.log(
       `WhatsApp worker démarré (mode ${this.cloud.mode}) — boucle strictement événementielle ` +
       `(active ${this.activeIntervalMs} ms, arrêt total quand la file est vide), audit sommeil strict §8`,
@@ -150,6 +171,31 @@ export class WhatsAppWorkerService implements OnModuleInit, OnModuleDestroy {
 
   onModuleDestroy(): void {
     if (this.timer) clearTimeout(this.timer);
+  }
+
+  /**
+   * ⭐ Incident 2026-12-21 — remet en file les « SENDING » orphelins : un
+   *    claim jamais résolu (crash du process entre l'UPDATE et l'appel Meta).
+   *    Garde-fou 3 min : un claim EN COURS dans une autre instance n'est pas
+   *    touché. Fire-and-forget — ne bloque jamais le boot.
+   */
+  private async recoverOrphanSending(): Promise<void> {
+    try {
+      const cutoff = new Date(Date.now() - 3 * 60 * 1000);
+      const requeued = await this.prisma.$executeRawUnsafe(
+        `UPDATE whatsapp_logs SET "status" = 'QUEUED', "updatedAt" = NOW()
+         WHERE "status" = 'SENDING' AND "provider" = 'meta-cloud' AND "updatedAt" < $1`,
+        cutoff,
+      );
+      if (requeued > 0) {
+        this.logger.log(
+          `WhatsApp worker : ${requeued} message(s) SENDING orphelin(s) remis en file au boot`,
+        );
+        this.notifyEnqueued();
+      }
+    } catch (e: any) {
+      this.logger.warn(`reprise SENDING orphelins : ${e?.message}`);
+    }
   }
 
   /** Signal produit par WhatsAppCloudService à chaque enfilage QUEUED. */
@@ -201,7 +247,25 @@ export class WhatsAppWorkerService implements OnModuleInit, OnModuleDestroy {
 
   /** Un tick : drain puis programmation du tick suivant selon l'issue. */
   private async tick(): Promise<void> {
-    const outcome = await this.drain();
+    let outcome: DrainOutcome;
+    try {
+      outcome = await this.drain();
+    } catch (e: any) {
+      // ⭐ INCIDENT 2026-12-21 — RÉSILIENCE : une erreur passagère (réseau,
+      //    Prisma) arrivait ici via le .catch de scheduleNext qui SEULEMENT
+      //    loguait → la chaîne de timers MOURAIT → file gelée jusqu'au
+      //    prochain enfilage. Désormais : re-tic immédiat pendant la fenêtre
+      //    active, sinon essais dégradés bornés puis arrêt (mode strict).
+      this.logger.warn(`tick : ${e?.message}`);
+      if (Date.now() < this.activeUntil) {
+        this.scheduleNext(this.activeIntervalMs);
+      } else if (++this.stalledChecks < STALLED_MAX_CHECKS) {
+        this.scheduleNext(this.stalledIntervalMs);
+      } else {
+        this.stop();
+      }
+      return;
+    }
 
     // ── 1. File vide (ou devenue vide) → ⭐ ARRÊT COMPLET (mode strict §8) ──
     //    Aucun balayage de rattrapage : tant que personne n'utilise WhatsApp,
@@ -344,7 +408,10 @@ export class WhatsAppWorkerService implements OnModuleInit, OnModuleDestroy {
       });
       const usedSchool = schoolRows.length;
       const usedOthers = Math.max(0, usedGlobal - usedSchool);
-      const perSchoolCap = Math.ceil(Math.max(1, limit - usedOthers) * 0.4);
+      // ⭐ Même formule que shouldSendNow (plafond = capacité réelle des
+      //    autres − réserve 10 %) — sinon le réveil calculé contredit le filtre.
+      const reserveForOthers = Math.ceil(limit * 0.1);
+      const perSchoolCap = Math.max(10, limit - usedOthers - reserveForOthers);
       if (usedSchool >= perSchoolCap) {
         const idx = Math.min(usedSchool - perSchoolCap, usedSchool - 1);
         wakeCandidates.push(schoolRows[idx].sentAt.getTime() + 24 * 3600 * 1000);
@@ -480,15 +547,40 @@ export class WhatsAppWorkerService implements OnModuleInit, OnModuleDestroy {
     );
     const usedSchool = Number(distinctSchool?.[0]?.n ?? 0);
     const usedOthers = Math.max(0, usedGlobal - usedSchool);
-    const perSchoolCap = Math.ceil(Math.max(1, limit - usedOthers) * 0.4);
+    // ⭐ BIS (même jour, directive « envoi instantané ») : le fix 7462da84
+    //    gardait un abattement aveugle de 40 % → 98/98 destinataires bloqués
+    //    pendant que 152 créneaux Meta dormaient (84 bulletins gelés en
+    //    QUEUED). Le plafond devient la capacité RÉELLE restante pour les
+    //    AUTRES écoles, moins une réserve de 10 % pour que les petites
+    //    écoles gardent toujours de la place :
+    //    limite − usage des autres − 10 % de la limite (plancher 10).
+    //    L'usage de l'école ne se compte pas contre elle-même ; la limite
+    //    globale 24 h reste l'arbitre final.
+    const reserveForOthers = Math.ceil(limit * 0.1);
+    const perSchoolCap = Math.max(10, limit - usedOthers - reserveForOthers);
     if (usedSchool >= perSchoolCap && !urgent) {
       return {
         ok: false,
-        reason: 'quotient équitable de l\u2019école atteint (40 % de la capacité restante pour les autres écoles)',
+        reason: 'quotient équitable de l\'école atteint (capacité restante réservée aux autres écoles)',
       };
     }
 
     return { ok: true };
+  }
+
+  /**
+   * ⭐ INCIDENT 2026-12-21 (BIS) — getters restaurés (supprimés par erreur
+   *    dans 7462da84 alors que le code les utilise toujours). Défaut NOUVEAU :
+   *    00 h – 24 h = envoi INSTANTANÉ 24 h/24 (directive promoteur). Les env
+   *    WHATSAPP_SEND_WINDOW_START/END restent disponibles pour réimposer une
+   *    plage horaire si nécessaire (ex. 07:00/20:00).
+   */
+  private get windowStart(): string {
+    return this.config.get<string>('WHATSAPP_SEND_WINDOW_START', '00:00');
+  }
+
+  private get windowEnd(): string {
+    return this.config.get<string>('WHATSAPP_SEND_WINDOW_END', '24:00');
   }
 
   /** Fuseau de l'école : countries.timezone → défaut ISO (CDC §17.3). */

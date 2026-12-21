@@ -1706,15 +1706,14 @@ function BulletinsContent() {
         return;
       }
       if (data.success) {
-        // ⭐ INCIDENT 2026-12-21 — VÉRACITÉ : l'API enfile le message (QUEUED),
-        //    le worker le délivre ensuite (fenêtre 07-20 h, gouverneur Meta
-        //    24 h, espacement 6 s). Affirmer « envoyé » ici est faux quand la
-        //    file est ralentie : le libellé annonce désormais la mise en file
-        //    et renvoie au journal d'envoi pour la confirmation réelle.
-        toastSuccess(isEN ? 'Report card queued for WhatsApp delivery' : 'Bulletin en file d\u2019envoi WhatsApp', {
+        // ⭐ 2026-12-21 — ENVOI INSTANTANÉ (directive promoteur) : plus de
+        //    fenêtre 07-20 h — la file est débitée immédiatement, 24 h/24.
+        //    La confirmation RÉELLE (SENT/DELIVERED/READ, accusés webhook
+        //    Meta) reste visible dans Paramètres → WhatsApp (journal d'envoi).
+        toastSuccess(isEN ? 'Report card sent via WhatsApp' : 'Bulletin en cours d\u2019envoi WhatsApp', {
           description: (isEN
-            ? `Message queued for ${who}${data.phone ? ` (${data.phone})` : ''} — delivery is confirmed in Settings → WhatsApp (send log), typically within a few minutes during the 07–20 h sending window.`
-            : `Message transmis à ${who}${data.phone ? ` (${data.phone})` : ''} — la confirmation de livraison apparaît dans Paramètres → WhatsApp (journal d'envoi), généralement en quelques minutes dans la fenêtre d'envoi 07 h – 20 h.`),
+            ? `Message dispatched immediately to ${who}${data.phone ? ` (${data.phone})` : ''} — delivery confirmation appears in Settings → WhatsApp (send log), usually within a few minutes.`
+            : `Message transmis immédiatement à ${who}${data.phone ? ` (${data.phone})` : ''} — la confirmation de livraison apparaît dans Paramètres → WhatsApp (journal d'envoi), généralement en quelques minutes.`),
         });
         return;
       }

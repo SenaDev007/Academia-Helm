@@ -136,7 +136,7 @@ export class WhatsAppService {
    */
   async sendWhatsApp(
     request: WhatsAppRequest,
-  ): Promise<{ success: boolean; messageId?: string }> {
+  ): Promise<{ success: boolean; messageId?: string; error?: string }> {
     try {
       // Normalisation du numéro destinataire
       const normalizedTo = normalizePhoneE164(request.to);
@@ -247,8 +247,8 @@ export class WhatsAppService {
           providerId: result.messageId,
         };
       } else {
-        const errorMsg = 'Provider returned success=false';
-        this.logger.error(`❌ WhatsApp sendCategorized: provider returned success=false`);
+        const errorMsg = result.error || 'Provider returned success=false';
+        this.logger.error(`❌ WhatsApp sendCategorized: provider returned success=false (${errorMsg})`);
         if (logId && this._whatsappLogService) {
           await this._whatsappLogService.markAsFailed(logId, errorMsg);
         }
@@ -1166,11 +1166,16 @@ export class WhatsAppService {
   // ========================================================================
 
   /**
-   * Mode mock (développement)
+   * Mode mock (développement).
+   * ⭐ 2026-12-21 — FIN DU « SENT » FICTIF : le mock renvoyait success=true
+   *    avec un messageId « mock-whatsapp-… » → le journal marquait SENT alors
+   *    que RIEN n'était envoyé (parents ne recevaient rien, aucun indice côté
+   *    école). Désormais le mock échoue HONNÊTEMENT : statut FAILED + erreur
+   *    explicite dans le journal d'envoi — seule différence : on SAIT.
    */
   private async sendMock(
     request: WhatsAppRequest,
-  ): Promise<{ success: boolean; messageId?: string }> {
+  ): Promise<{ success: boolean; messageId?: string; error?: string }> {
     this.logger.log(`[MOCK WHATSAPP] To: ${request.to}`);
     this.logger.log(`[MOCK WHATSAPP] Template: ${request.template || 'none'}`);
     if (request.template && request.variables) {
@@ -1189,14 +1194,16 @@ export class WhatsAppService {
       this.logger.log(`[MOCK WHATSAPP] Message: ${request.message}`);
     }
     this.logger.warn(
-      '⚠️  WhatsApp service is in MOCK mode. No messages will be sent. Configure WHATSAPP_PROVIDER=gupshup for production.',
+      '⚠️  WhatsApp service is in MOCK mode. No messages will be sent. Configure WHATSAPP_PROVIDER / WHATSAPP_CLOUD_* for production.',
     );
 
     await new Promise((resolve) => setTimeout(resolve, 100));
 
     return {
-      success: true,
-      messageId: `mock-whatsapp-${Date.now()}`,
+      success: false,
+      error:
+        'WhatsApp non configuré (provider mock) — AUCUN envoi réel n\'a été effectué. ' +
+        'Activez la chaîne Cloud Meta (WHATSAPP_CLOUD_ENABLED=true) ou un provider réel (WHATSAPP_PROVIDER).',
     };
   }
 

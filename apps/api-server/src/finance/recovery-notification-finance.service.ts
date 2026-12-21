@@ -26,6 +26,12 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
 import { EmailService } from '../communication/services/email.service';
 import { WhatsAppService } from '../communication/services/whatsapp.service';
+// ⭐ 2026-12-21 — FIN DES RELANCES MOCK : bascule sur l'API directe Meta
+//    (modèles APPROVED relance_scolarite_1/2 + mise_en_demeure, crédits,
+//    réservation atomique, file + worker). L'ancien WhatsAppService legacy
+//    partait en provider « mock » (WHATSAPP_PROVIDER non défini) → statut
+//    « SENT » FICTIF, le parent ne recevait JAMAIS la relance.
+import { WhatsAppCloudService } from '../communication/services/whatsapp-cloud.service';
 import { SmsService } from '../communication/services/sms.service';
 import { ReceiptFinanceService } from './receipt-finance.service';
 import { HelmConnectFinanceNotificationService } from './helm-connect-finance-notification.service';
@@ -45,6 +51,7 @@ export class RecoveryNotificationFinanceService {
     private readonly receiptFinanceService: ReceiptFinanceService,
     private readonly emailService: EmailService,
     private readonly whatsappService: WhatsAppService,
+    private readonly whatsappCloudService: WhatsAppCloudService,
     private readonly smsService: SmsService,
     // ⭐ Helm Connect finance notification service — replaces WhatsApp+SMS
     //    for recovery reminders. The parent receives the reminder directly
@@ -66,7 +73,7 @@ export class RecoveryNotificationFinanceService {
     tenantId: string,
     channels: RecoveryChannel[],
     level: RecoveryLevel = 'PREMIERE_RELANCE',
-  ): Promise<Record<string, { status: 'sent' | 'failed' | 'skipped'; to?: string; error?: string }>> {
+  ): Promise<Record<string, { status: 'sent' | 'failed' | 'skipped' | 'blocked'; to?: string; error?: string; needsPlan?: boolean }>> {
     const results: Record<string, any> = {};
 
     // 1. Charger l'arriéré + élève + frais
@@ -430,7 +437,14 @@ export class RecoveryNotificationFinanceService {
   }
 
   /**
-   * Envoie la relance par WhatsApp (message texte libre).
+   * Envoie la relance par WhatsApp.
+   * ⭐ 2026-12-21 — CHAÎNE CLOUD PRIORITAIRE (API directe Meta) : modèles
+   *    APPROVED par niveau — PREMIERE_RELANCE → relance_scolarite_1,
+   *    DEUXIEME_RELANCE → relance_scolarite_2, MISE_EN_DEMEURE →
+   *    mise_en_demeure (les 3 sont APPROVED côté Meta, 1 crédit).
+   *    Blocage sans plan/quota : statut 'blocked' + invitation à activer.
+   *    Le flux hérité (Gupshup/mock) reste uniquement si
+   *    WHATSAPP_CLOUD_ENABLED=false — et il échoue désormais HONNÊTEMENT.
    */
   private async sendByWhatsApp(params: {
     to?: string;
@@ -445,9 +459,56 @@ export class RecoveryNotificationFinanceService {
     arrearId: string;
     academicYearName?: string;
     isPreviousYearArrear?: boolean;
-  }): Promise<{ status: 'sent' | 'failed' | 'skipped'; to?: string; error?: string }> {
+  }): Promise<{ status: 'sent' | 'failed' | 'skipped' | 'blocked'; to?: string; error?: string; needsPlan?: boolean }> {
     if (!params.to) {
       return { status: 'skipped', error: 'Aucun téléphone parent disponible' };
+    }
+
+    // ── ⭐ Chaîne API directe Meta (service central Cloud, CDC §5) ──
+    if (this.whatsappCloudService.enabled) {
+      const templateKey = params.level === 'MISE_EN_DEMEURE'
+        ? 'mise_en_demeure'
+        : params.level === 'DEUXIEME_RELANCE'
+          ? 'relance_scolarite_2'
+          : 'relance_scolarite_1';
+      const cloud = await this.whatsappCloudService.send({
+        tenantId: params.tenantId,
+        module: 'finance',
+        templateKey,
+        to: params.to,
+        variables: {
+          parent_name: params.parentName || 'Cher parent',
+          school_name: params.branding?.schoolName || 'l\'établissement',
+          student_name: params.studentName,
+          class_name: params.className,
+          fee_label: params.feeLabel,
+          balance_due: `${params.balanceDue.toLocaleString('fr-FR')} FCFA`,
+          academic_year_name: params.academicYearName || '—',
+          // ⭐ arriéré reporté : signalé dans la variable année (FIFO —
+          //    même information que l'ancien message texte libre).
+          ...(params.isPreviousYearArrear
+            ? { academic_year_name: `${params.academicYearName || '—'} (arriéré reporté)` }
+            : {}),
+          // school_whatsapp_link + school_phone_number : injectés par le
+          // service central (branding).
+        },
+        recipientName: params.parentName,
+        recipientType: 'PARENT',
+        relatedEntityId: params.arrearId,
+        relatedEntityType: 'FeeArrear',
+        triggeredBy: 'SYSTEM',
+      });
+      if (cloud.success) {
+        this.logger.log(`[Relance] WhatsApp Cloud accepté (${cloud.status}) — template ${templateKey} → ${params.to}`);
+        return { status: 'sent', to: params.to };
+      }
+      if (cloud.status === 'BLOCKED_QUOTA') {
+        return { status: 'blocked', to: params.to, error: cloud.error, needsPlan: cloud.needsPlan };
+      }
+      if (cloud.status === 'INVALID_NUMBER' || cloud.status === 'BLOCKED_OPTOUT') {
+        return { status: 'skipped', to: params.to, error: cloud.error };
+      }
+      return { status: 'failed', to: params.to, error: cloud.error };
     }
 
     const levelConfig = this.getLevelConfig(params.level);

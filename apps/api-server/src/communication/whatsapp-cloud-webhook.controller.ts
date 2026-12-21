@@ -32,6 +32,7 @@ import { Request, Response } from 'express';
 import { PrismaService } from '../database/prisma.service';
 import { WhatsAppCloudService, WA_STATUS, mapMetaError } from './services/whatsapp-cloud.service';
 import { WhatsappQuotaService } from './services/whatsapp-quota.service';
+import { WhatsappInboxService } from './whatsapp-inbox.service';
 import { Public } from '../auth/decorators/public.decorator';
 import { createHmac, timingSafeEqual } from 'crypto';
 
@@ -52,6 +53,7 @@ export class WhatsappCloudWebhookController {
     private readonly config: ConfigService,
     private readonly cloud: WhatsAppCloudService,
     private readonly quota: WhatsappQuotaService,
+    private readonly inbox: WhatsappInboxService,
   ) {}
 
   /* ═════════════════ VÉRIFICATION (hub.challenge) ═════════════════ */
@@ -121,12 +123,12 @@ export class WhatsappCloudWebhookController {
         if (!isNew) continue; // doublon / ordre inversé : déjà traité (CDC §2.5.3)
         await this.handleStatus(st);
       }
-      // ── 2. Messages entrants du parent (STOP, réponse auto) ──
+      // ── 2. Messages entrants du parent (boîte de réception, STOP, réponse auto) ──
       for (const msg of value.messages ?? []) {
         const eventKey = `${eventKeyPrefix}incoming:${msg.id}`;
         const isNew = await this.registerEvent(eventKey, body);
         if (!isNew) continue;
-        await this.handleIncoming(msg).catch((e) =>
+        await this.handleIncoming(msg, value?.contacts?.[0]?.profile?.name).catch((e) =>
           this.logger.warn(`handleIncoming : ${e?.message}`),
         );
       }
@@ -276,17 +278,29 @@ export class WhatsappCloudWebhookController {
     }
   }
 
-  /* ═════════════════ Messages entrants : STOP + réponse auto ═════════════════ */
+  /* ═════════════════ Messages entrants : inbox + STOP + réponse auto ═════════════════ */
 
-  private async handleIncoming(msg: any): Promise<void> {
+  private async handleIncoming(msg: any, profileName?: string): Promise<void> {
     const from: string = msg.from; // sans « + »
-    const text: string = msg?.text?.body ?? '';
+    const text: string = msg?.text?.body
+      ?? msg?.button?.text
+      ?? msg?.interactive?.button_reply?.title
+      ?? msg?.interactive?.list_reply?.title
+      ?? '';
     const e164 = `+${from}`;
+    const tenantId = await this.resolveTenantForPhone(from);
+
+    // ⭐ 2026-12-21 — Boîte de réception WhatsApp (Helm Connect) : chaque réponse
+    // du parent alimente la conversation de son numéro (parent résolu depuis le
+    // module RH, élèves liés, notification temps réel du staff connecté).
+    await this.inbox
+      .ingestIncoming({ tenantId, fromDigits: from, profileName, msg })
+      .catch((e) => this.logger.warn(`inbox.ingestIncoming : ${e?.message}`));
 
     // Journal brut du message entrant (consultable, hors crédits).
     await this.prisma.whatsappLog.create({
       data: {
-        tenantId: await this.resolveTenantForPhone(from),
+        tenantId,
         category: 'COMMUNICATION',
         module: 'communication',
         recipient: 'incoming',
@@ -311,7 +325,6 @@ export class WhatsappCloudWebhookController {
       } else {
         // Parent non connu des optins : créer une ligne de désinscription globale
         // sur le tenant résolu pour bloquer tout envoi futur (CDC §12.7).
-        const tenantId = await this.resolveTenantForPhone(from);
         await this.prisma.whatsappOptin.upsert({
           where: { tenantId_phone: { tenantId, phone: e164 } },
           create: { tenantId, phone: e164, source: 'stop', optedInAt: new Date(), optedOutAt: new Date() },
@@ -329,11 +342,12 @@ export class WhatsappCloudWebhookController {
     });
     if (lastAuto) return;
 
-    const tenantId = await this.resolveTenantForPhone(from);
     const branding = await this.cloud.resolveBranding(tenantId);
     const schoolPhone = branding.schoolPhoneDisplay || 'le numéro de l\u2019école';
     const reply = `Merci pour votre message. Pour joindre l'école, appelez ou écrivez au ${schoolPhone}.`;
-    await this.sendFreeText(e164, reply, tenantId, branding.schoolPhoneDisplay);
+    // ⭐ Boîte de réception : la réponse auto apparaît aussi dans le fil de la
+    // conversation (isAutoReply=true) pour que le secrétariat voie l'accusé.
+    await this.inbox.sendAutoReply(tenantId, e164, reply);
     await this.prisma.whatsappLog.create({
       data: {
         tenantId,
@@ -368,34 +382,5 @@ export class WhatsappCloudWebhookController {
     // Dernier repli : première école (jamais utilisé en pratique).
     const t = await this.prisma.tenant.findFirst({ select: { id: true } });
     return t?.id ?? '';
-  }
-
-  /** Message libre — autorisé uniquement dans la fenêtre 24 h après un message du parent (CDC §2.3). */
-  private async sendFreeText(to: string, text: string, tenantId: string, schoolPhoneDisplay: string): Promise<void> {
-    const sender = await this.cloud.resolveSender(tenantId);
-    if (this.cloud.mode === 'simulation') {
-      this.logger.log(`[WHATSAPP][SIMULATION] message libre → ${to} : ${text}`);
-      return;
-    }
-    const token = this.config.get<string>('WHATSAPP_ACCESS_TOKEN', '');
-    if (!token || !sender.phoneNumberId) return;
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 15000);
-      await fetch(`https://graph.facebook.com/${this.cloud.apiVersion}/${sender.phoneNumberId}/messages`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          messaging_product: 'whatsapp',
-          to: to.replace(/\+/g, ''),
-          type: 'text',
-          text: { preview_url: false, body: text },
-        }),
-        signal: controller.signal,
-      });
-      clearTimeout(timeout);
-    } catch (e: any) {
-      this.logger.warn(`sendFreeText : ${e?.message}`);
-    }
   }
 }

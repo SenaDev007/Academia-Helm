@@ -35,6 +35,7 @@ import {
   Menu, ShieldAlert, Gauge, ScrollText, XCircle, Shield, VolumeX, UserMinus,
   Link2, ExternalLink, CalendarClock, ChevronRight, ShieldCheck, ShieldX, KeyRound, LogOut,
   GraduationCap, BookOpen, Heart, UserCheck, Building2, CalendarDays,
+  Smartphone,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -12281,12 +12282,17 @@ function AnalyticsSection({ currentUserId }: { conversations?: ChatConversation[
           {/* ⭐ V4 Phase 4 — Point d'entrée « Administration e-mail » : les
               pages réelles (journaux d'emails, envois programmés, templates)
               n'avaient AUCUN accès UI. */}
+          {/* ⭐ 2026-12-21 — « Administration » renommée en « Administration & WhatsApp »
+              avec le point d'entrée de la Boîte de réception WhatsApp (réponses parents). */}
           <div className="p-3 rounded-lg bg-white border border-slate-200">
             <div className="flex items-center gap-2 mb-2">
               <Megaphone className="w-4 h-4 text-[var(--hc-primary)]" />
-              <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Administration e-mail</span>
+              <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Administration &amp; WhatsApp</span>
             </div>
             <div className="grid grid-cols-2 gap-1.5">
+              <a href="/app/communication/whatsapp-inbox" className="px-2 py-1.5 text-[11px] font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg flex items-center gap-1.5">
+                <Smartphone className="w-3 h-3" /> Réponses WhatsApp
+              </a>
               <a href="/app/communication/dashboard" className="px-2 py-1.5 text-[11px] font-medium text-[var(--hc-primary)] hover:bg-[var(--hc-primary-a10)] rounded-lg flex items-center gap-1.5">
                 <BarChart3 className="w-3 h-3" /> Tableau de bord
               </a>

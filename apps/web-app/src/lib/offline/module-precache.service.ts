@@ -107,6 +107,7 @@ const MODULE_ROUTES: string[] = [
   '/app/communication/messages',
   '/app/communication/scheduled-emails',
   '/app/communication/templates',
+  '/app/communication/whatsapp-inbox',
   // ─── Examens ───
   '/app/exams',
   '/app/exams/analytics',

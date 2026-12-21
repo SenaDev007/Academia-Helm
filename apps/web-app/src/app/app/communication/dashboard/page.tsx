@@ -254,8 +254,27 @@ export default function CommunicationDashboardPage() {
           </div>
         </div>
 
-        {/* Lien rapide vers Historique + Inbox */}
+        {/* Lien rapide vers Historique + Inbox + WhatsApp + Programmés */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <a
+            href="/app/communication/whatsapp-inbox"
+            className="bg-white rounded-3xl p-8 border border-slate-100 shadow-sm hover:shadow-xl transition-all group flex items-center justify-between ring-1 ring-emerald-100"
+          >
+            <div className="flex items-center gap-4">
+              <div className="w-14 h-14 rounded-2xl bg-emerald-50 flex items-center justify-center group-hover:bg-emerald-500 transition-colors relative">
+                <Smartphone className="w-7 h-7 text-emerald-500 group-hover:text-white transition-colors" />
+              </div>
+              <div>
+                <h3 className="font-black text-slate-900 text-lg flex items-center gap-2">
+                  Réponses WhatsApp
+                  <span className="text-[10px] font-bold bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full">Nouveau</span>
+                </h3>
+                <p className="text-sm text-slate-500">Boîte de réception — réponses des parents aux messages de l&apos;école</p>
+              </div>
+            </div>
+            <ChevronRight className="w-6 h-6 text-slate-300 group-hover:text-slate-700 group-hover:translate-x-1 transition-all" />
+          </a>
+
           <a
             href="/app/communication/history"
             className="bg-white rounded-3xl p-8 border border-slate-100 shadow-sm hover:shadow-xl transition-all group flex items-center justify-between"

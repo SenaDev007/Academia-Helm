@@ -470,6 +470,8 @@ model Tenant {
   weeklySemainierIncidents         WeeklySemainierIncident[]
   weeklySemainiers                 WeeklySemainier[]
   whatsappLogs                     WhatsappLog[]
+  whatsappConversations            WhatsappConversation[]
+  whatsappInboxMessages            WhatsappInboxMessage[]
   whatsappSubscription             SchoolWhatsappSubscription?
   whatsappCreditLedger             WhatsappCreditLedger[]
   whatsappOptins                   WhatsappOptin[]
@@ -18784,6 +18786,80 @@ model WhatsappPlanPayment {
   @@index([tenantId])
   @@index([status])
   @@map("whatsapp_plan_payments")
+}
+
+/// Boîte de réception WhatsApp de l'école (réponses parents, CDC §2.5/§12.10).
+/// Une conversation par numéro de parent — identifiée par E.164, unique par école.
+/// ⭐ 2026-12-21 — Réception des réponses parents dans Helm Connect : le webhook
+/// Meta alimente ces tables, le module « Boîte de réception WhatsApp » les affiche.
+model WhatsappConversation {
+  id                 String   @id @default(uuid())
+  tenantId           String   @map("tenant_id")
+  /// Numéro du parent en E.164 (+229…)
+  phone              String
+  /// Profil WhatsApp déclaré par Meta (optionnel) — WA_NAME du payload webhook
+  contactName        String?  @map("contact_name")
+  /// Parent résolu depuis le module RH (guardians.phone normalisé) — null si inconnu
+  guardianId         String?  @map("guardian_id")
+  guardianName       String?  @map("guardian_name")
+  /// Élèves liés au parent — « Kossi ADJOVI, Aya ADJOVI » (affichage inbox)
+  studentsLabel      String?  @map("students_label")
+  lastMessageAt      DateTime @default(now()) @map("last_message_at")
+  lastMessagePreview String?  @map("last_message_preview")
+  /// IN (parent) | OUT (école) — pour la bulle de l'aperçu
+  lastMessageDirection String @default("IN") @map("last_message_direction")
+  unreadCount        Int      @default(0) @map("unread_count")
+  /// OPEN | ARCHIVED
+  status             String   @default("OPEN")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  tenant   Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  messages WhatsappInboxMessage[]
+
+  @@unique([tenantId, phone])
+  @@index([tenantId, lastMessageAt])
+  @@index([tenantId, status])
+  @@map("whatsapp_conversations")
+}
+
+/// Message d'une conversation de la boîte de réception WhatsApp.
+/// IN = réponse du parent (wamid Meta, idempotent) ; OUT = message de l'école
+/// (réponse libre dans la fenêtre 24 h ou réponse automatique).
+model WhatsappInboxMessage {
+  id             String   @id @default(uuid())
+  tenantId       String   @map("tenant_id")
+  conversationId String   @map("conversation_id")
+  /// IN | OUT
+  direction      String
+  /// text | button | interactive | template | image | audio | document | sticker | location | contacts | reaction | unknown
+  type           String   @default("text")
+  /// Texte affiché (corps du message, titre du bouton cliqué, légende média…)
+  body           String
+  /// wamid Meta — unique pour idempotence des messages IN (retry webhook)
+  providerId     String?  @map("provider_id")
+  /// Nom du template reçu (écho d'un envoi sortant du worker)
+  templateName   String?  @map("template_name")
+  /// Libellé du bouton rapide cliqué par le parent (type button)
+  buttonTitle    String?  @map("button_title")
+  /// OUT : QUEUED | SENT | DELIVERED | READ | FAILED | EXPIRED_WINDOW
+  status         String?
+  errorMessage   String?  @map("error_message")
+  /// Lien vers whatsapp_logs pour les OUT (traçabilité crédits)
+  logId          String?  @map("log_id")
+  /// Réponse automatique du numéro de l'école (1×/24 h, CDC §12.10)
+  isAutoReply    Boolean  @default(false) @map("is_auto_reply")
+  /// Nom du membre du staff qui a répondu (OUT manuel)
+  sentByName     String?  @map("sent_by_name")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  conversation WhatsappConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  tenant       Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId])
+  @@index([tenantId, conversationId, createdAt])
+  @@index([tenantId, createdAt])
+  @@map("whatsapp_inbox_messages")
 }
 
 /// Configuration globale du service WhatsApp Cloud (coût réel par crédit en base,

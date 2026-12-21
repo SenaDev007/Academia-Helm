@@ -128,6 +128,7 @@ export const PAGE_NAMES: Record<string, string> = {
   '/app/communication/messages': 'Messagerie',
   '/app/communication/templates': 'Templates',
   '/app/communication/history': 'Historique',
+  '/app/communication/whatsapp-inbox': 'Boîte de réception WhatsApp',
 
   // ─── App — Pédagogie ───
   '/app/pedagogy': 'Pédagogie',

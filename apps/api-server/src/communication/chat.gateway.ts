@@ -481,6 +481,25 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   /**
+   * ⭐ 2026-12-21 — Boîte de réception WhatsApp (réponses parents dans Helm Connect).
+   * Diffuse à TOUT le staff connecté de l'école (room tenant:{tenantId}) :
+   *   - 'whatsapp:inbox:new'     → un parent vient de répondre (badge + preview,
+   *                                rafraîchissement de la liste de conversations) ;
+   *   - 'whatsapp:inbox:message' → un nouveau message dans un fil ouvert
+   *                                (message IN du parent ou réponse de l'école
+   *                                envoyée depuis un autre onglet/station).
+   */
+  broadcastWhatsAppInbox(tenantId: string, event: 'new' | 'message', payload: any) {
+    if (!this.server) return;
+    const room = `tenant:${tenantId}`;
+    if (event === 'new') {
+      this.server.to(room).emit('whatsapp:inbox:new', payload);
+    } else {
+      this.server.to(room).emit('whatsapp:inbox:message', payload);
+    }
+  }
+
+  /**
    * ⭐ V6.1 — Diffusion temps réel d'un message de CANAL aux abonnés :
    *   - 'message:new' sur la room conv:<channelId> (clients ayant rejoint
    *     la room du canal — même mécanisme que les conversations)

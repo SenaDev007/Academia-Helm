@@ -42,6 +42,9 @@ import { WhatsappQuotaService } from './services/whatsapp-quota.service';
 import { WhatsappPhoneService } from './services/whatsapp-phone.service';
 import { WhatsAppWorkerService } from './services/whatsapp-worker.service';
 import { WhatsappCloudWebhookController } from './whatsapp-cloud-webhook.controller';
+// ⭐ 2026-12-21 — Boîte de réception WhatsApp : réponses des parents dans Helm Connect
+import { WhatsappInboxService } from './whatsapp-inbox.service';
+import { WhatsappInboxController } from './whatsapp-inbox.controller';
 // ⭐ 2026-11-27 — Audiences de création manuelle (parents d'une classe, tous
 //    les parents, enseignants d'un niveau…) pour groupes et canaux manuels
 import { AudienceService } from './services/audience.service';
@@ -134,6 +137,8 @@ import { ChatAtlasService } from './services/chat-atlas.service';
     WhatsAppLogController,
     WhatsAppWebhookController,
     WhatsappCloudWebhookController, // ⭐ Webhook Meta Cloud signé (CDC §9 : /api/whatsapp/webhook)
+    // ⭐ 2026-12-21 — Boîte de réception WhatsApp (réponses parents, fenêtre 24 h)
+    WhatsappInboxController,
     ScheduledEmailController,
     // ⭐ Chat (messagerie interne type WhatsApp)
     ChatController,
@@ -228,6 +233,8 @@ import { ChatAtlasService } from './services/chat-atlas.service';
     // ⭐ Audit sommeil Neon (2026-12-20) — signal événementiel enfilage→worker
     WhatsAppQueueSignalService,
     WhatsAppWorkerService,
+    // ⭐ 2026-12-21 — Boîte de réception WhatsApp (ingestion webhook + réponse 24 h)
+    WhatsappInboxService,
   ],
   exports: [
     EmailService,

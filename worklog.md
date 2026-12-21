@@ -18836,3 +18836,29 @@ mobile) ③ auto-réponse « plus envoyée » au parent qui répond.
 - À SURVEILLER : si le diagnostic montre incoming: présents et inbox vide,
   les nouveaux logs [WHATSAPP IN] + warnings tracés donneront la ligne exacte
   du blocage (tenant résolu, erreur d'ingestion, erreur d'envoi auto).
+
+## 2026-12-22 (suite) — CAUSE RACINE TROUVÉE : Meta livre le numéro SANS le « 01 » local → fix par SUFFIXE (api 1.0.161)
+- LE DIAGNOSTIC PARLE : GET /api/whatsapp/webhook/diagnostic (déployé 1.0.160,
+  boot 18:03 UTC) → 742 événements 24 h dont **24 incoming:** — les messages
+  des parents ARRIVENT bien au webhook Meta (wamids entrants 17:31, 17:48,
+  17:49, 17:54, 18:12) mais RIEN ne persiste dans CSP Mon Avenir Plus.
+- DÉCODAGE DES WAMIDS ENTRANTS (base64) : le numéro émetteur est 22995722234
+  (SANS « 01 » mobile local) alors que TOUTE la base (whatsapp_logs recipient,
+  whatsapp_optins phone) est au NOUVEAU format 2290195722234. La recherche
+  EXACTE échouait pour 100 % des réponses parents → repli « première école »
+  → entrant journalisé au mauvais tenant / auto-réponse jamais envoyée pour
+  CSP → inbox Helm Connect vide (web ET mobile : UI correctes).
+- FIX v2 (whatsapp-cloud-webhook.controller.ts, api 1.0.161) :
+  * resolveTenantForPhone : correspondance par SUFFIXE des 8 derniers
+    chiffres (endsWith) sur les 3 recherches (sortant ≤72 h, optin, repli) —
+    22995722234 et +2290195722234 partagent 95722234 ;
+  * throttle auto-réponse 24 h par SUFFIXE (le même parent sous 2 formats ne
+    reçoit qu'une auto-réponse) ;
+  * STOP désinscrit aussi par SUFFIXE (updateMany phone endsWith).
+- NOTE : les 24 entrants reçus AVANT le fix ne seront PAS rétro-ingérés
+  (idempotence wamid dans whatsapp_webhook_events) — le promoteur doit
+  renvoyer un NOUVEAU message parent après le déploiement 1.0.161 pour tester.
+- DEPLOIEMENT : push → Railway (api 1.0.161 attendu) ; vérifier ensuite :
+  (1) diagnostic → nouveaux incoming: ; (2) whatsapp_logs CSP → INCOMING ;
+  (3) Helm Connect web rail + mobile Connect → conversation visible ;
+  (4) auto-réponse reçue par le parent une fois par 24 h.

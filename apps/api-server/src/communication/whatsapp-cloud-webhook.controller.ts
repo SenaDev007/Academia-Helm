@@ -394,10 +394,14 @@ export class WhatsappCloudWebhookController {
     );
 
     // ── STOP (sans tenir compte des majuscules ni des espaces, CDC §15.7.2) ──
+    // ⭐ 2026-12-22 — correspondance par SUFFIXE (8 derniers chiffres) : Meta
+    //    livre parfois le numéro sans le « 01 » mobile local alors que les
+    //    optins sont enregistrés au nouveau format (cf. resolveTenantForPhone).
     const normalizedText = text.replace(/\s+/g, '').toUpperCase();
     if (normalizedText.includes('STOP')) {
+      const stopSuffix = from.replace(/\D+/g, '').slice(-8);
       const updated = await this.prisma.whatsappOptin.updateMany({
-        where: { phone: e164, optedOutAt: null },
+        where: { phone: { endsWith: stopSuffix }, optedOutAt: null },
         data: { optedOutAt: new Date() },
       });
       if (updated.count > 0) {
@@ -415,9 +419,17 @@ export class WhatsappCloudWebhookController {
     }
 
     // ── Réponse automatique : numéro de l'école, une fois par 24 h (CDC §5, §12.10) ──
+    // ⭐ 2026-12-22 — throttle par SUFFIXE : un même parent peut être vu sous
+    //    deux formats (22995722234 chez Meta vs 2290195722234 en base) — une
+    //    seule auto-réponse par 24 h dans tous les cas.
     const since = new Date(Date.now() - 24 * 3600 * 1000);
+    const autoSuffix = from.replace(/\D+/g, '').slice(-8);
     const lastAuto = await this.prisma.whatsappLog.findFirst({
-      where: { recipient: e164, message: { startsWith: '[réponse automatique]' }, createdAt: { gte: since } },
+      where: {
+        recipient: { endsWith: autoSuffix },
+        message: { startsWith: '[réponse automatique]' },
+        createdAt: { gte: since },
+      },
       select: { id: true },
     });
     if (lastAuto) return;
@@ -470,10 +482,23 @@ export class WhatsappCloudWebhookController {
    */
   private async resolveTenantForPhone(digits: string): Promise<string> {
     const e164 = `+${digits.replace(/\+/g, '')}`;
+    // ⭐ 2026-12-22 (v2 — CAUSE RACINE TROUVÉE) — MÊME NUMÉRO, DEUX FORMATS :
+    //    Meta livre le numéro SANS le « 01 » mobile local (ex. 22995722234,
+    //    visible dans les wamids entrants) alors que l'école a saisi le
+    //    nouveau format (2290195722234). La recherche EXACTE échouait pour
+    //    TOUTES les réponses parents → repli « première école » → l'entrant
+    //    partait au mauvais tenant : inbox Helm Connect vide + pas d'auto-
+    //    réponse. La correspondance se fait désormais par SUFFIXE des 8
+    //    derniers chiffres (identifiant unique d'un mobile après indicatif) :
+    //    22995722234 et +2290195722234 partagent le suffixe 95722234.
+    const digitsOnly = digits.replace(/\D+/g, '');
+    const suffix = digitsOnly.slice(-8);
+    const suffixRecipient: any = suffix.length === 8 ? { endsWith: suffix } : e164;
+    const suffixPhone: any = suffix.length === 8 ? { endsWith: suffix } : e164;
     // 1. Conversation active : dernier envoi Cloud récent vers ce parent.
     const active = await this.prisma.whatsappLog.findFirst({
       where: {
-        recipient: e164,
+        recipient: suffixRecipient,
         provider: 'meta-cloud',
         status: { in: ['SENT', 'DELIVERED', 'READ', 'ACCEPTED'] },
         createdAt: { gte: new Date(Date.now() - 72 * 3600 * 1000) },
@@ -484,14 +509,14 @@ export class WhatsappCloudWebhookController {
     if (active?.tenantId) return active.tenantId;
     // 2. Optin le plus récent.
     const optin = await this.prisma.whatsappOptin.findFirst({
-      where: { phone: e164 },
+      where: { phone: suffixPhone },
       orderBy: { optedInAt: 'desc' },
       select: { tenantId: true },
     });
     if (optin) return optin.tenantId;
     // 3. Repli élargi : dernier message Cloud reçu par ce parent.
     const log = await this.prisma.whatsappLog.findFirst({
-      where: { recipient: e164, provider: 'meta-cloud' },
+      where: { recipient: suffixRecipient, provider: 'meta-cloud' },
       orderBy: { createdAt: 'desc' },
       select: { tenantId: true },
     });

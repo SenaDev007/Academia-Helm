@@ -12,13 +12,18 @@ import 'connect_chat_view.dart';
 import 'connect_dialogs.dart';
 import 'connect_repository.dart';
 import 'connect_sections.dart';
+// ⭐ 2026-12-21 — Réponses WhatsApp : vue intégrable de la boîte de réception
+//    (demande du promoteur : l'entrée doit être DANS le module Helm Connect,
+//    pas seulement dans Paramètres → WhatsApp).
+import '../settings/whatsapp_inbox_screen.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // MODULE HELM CONNECT — réplique complète du panneau `WhatsAppChat.tsx` (web).
 //
-// Rail de 13 sections (web : rail vertical desktop / barre horizontale mobile) :
-//   Discussions · Communautés · Annonces · Canaux · Fichiers · Vocaux ·
-//   Appels · Facturation · Notifs · Recherche · Modération · Analytics · Profil
+// Rail de 14 sections (web : rail vertical desktop / barre horizontale mobile) :
+//   Discussions · Réponses WhatsApp · Communautés · Annonces · Canaux ·
+//   Fichiers · Vocaux · Appels · Facturation · Notifs · Recherche ·
+//   Modération · Analytics · Profil
 //
 // Liste Discussions : filtres Tout/Privées/Groupes/Scolaires/Enseignants/
 //   Parents/Administration, invitations en attente, sélection multiple,
@@ -28,6 +33,7 @@ import 'connect_sections.dart';
 
 enum _ConnectSection {
   discussions('Discussions', Icons.chat_bubble_outline),
+  reponsesWhatsApp('Réponses WhatsApp', Icons.forum_outlined),
   communautes('Communautés', Icons.groups_outlined),
   annonces('Annonces', Icons.campaign_outlined),
   canaux('Canaux', Icons.campaign),
@@ -376,6 +382,11 @@ class _ConnectModuleScreenState extends ConsumerState<ConnectModuleScreen> {
     switch (_section) {
       case _ConnectSection.discussions:
         return _buildDiscussions();
+      case _ConnectSection.reponsesWhatsApp:
+        // ⭐ 2026-12-21 — Boîte de réception WhatsApp (réponses des parents)
+        //   affichée DANS le module Helm Connect — même intégration que le web
+        //   (rail « Réponses WhatsApp » de WhatsAppChat.tsx).
+        return const WhatsappInboxView();
       case _ConnectSection.communautes:
         return ConnectCommunautesSection(onOpenConversation: _openConversation);
       case _ConnectSection.annonces:

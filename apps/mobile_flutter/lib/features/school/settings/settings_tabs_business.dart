@@ -14,7 +14,8 @@ import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'settings_repository.dart';
 import 'settings_shared.dart';
-import 'whatsapp_inbox_screen.dart';
+// ⭐ 2026-12-21 — import whatsapp_inbox_screen retiré : la boîte de réception
+//    vit dans le module Helm Connect (connect_screen.dart), plus ici.
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Onglets métier du module PARAMÈTRES :
@@ -1291,10 +1292,9 @@ class _SettingsWhatsappTabState extends ConsumerState<SettingsWhatsappTab> {
   int _invalidTotal = 0;
   int _invalidLast30d = 0;
   String? _unlockingId;
-  // ⭐ 2026-12-21 — BOÎTE DE RÉCEPTION WHATSAPP (réponses des parents) :
-  //    compteur d'en-tête + ouverture de l'écran dédié (liste + fil + réponse).
-  int _inboxUnread = 0;
-  int _inboxConversations = 0;
+  // ⭐ 2026-12-21 — Boîte de réception WhatsApp DÉPLACÉE dans le module
+  //    Helm Connect (rail « Réponses WhatsApp ») — demande du promoteur :
+  //    l'entrée doit être DANS Helm Connect, pas dans Paramètres → WhatsApp.
   // ⭐ 2026-12-21 — parité web « Modèles Meta » : catalogue des modèles
   //    WhatsApp Cloud (templateKey, metaName, category, creditCost,
   //    metaStatus) — tout NOUVEAU modèle créé côté Meta/web apparaît ici
@@ -1327,8 +1327,6 @@ class _SettingsWhatsappTabState extends ConsumerState<SettingsWhatsappTab> {
       // ⭐ 2026-12-21 — registre « Numéros non WhatsApp » (miroir web §6-bis).
       final Map<String, dynamic>? invalid = await _repo!.whatsappInvalidNumbers();
       final Map<String, dynamic>? prefsRemote = await _repo!.whatsappPreferences();
-      // ⭐ Boîte de réception WhatsApp : compteur d'en-tête (échec silencieux).
-      final Map<String, dynamic>? inboxStats = await _repo!.whatsappInboxStats();
       if (!mounted) return;
       setState(() {
         _overview = o;
@@ -1347,8 +1345,6 @@ class _SettingsWhatsappTabState extends ConsumerState<SettingsWhatsappTab> {
             .toList();
         _invalidTotal = _asInt(invalid?['total']);
         _invalidLast30d = _asInt(invalid?['last30d']);
-        _inboxUnread = _asInt(inboxStats?['unreadTotal']);
-        _inboxConversations = _asInt(inboxStats?['totalConversations']);
         _emailFallback = _prefs['emailFallback'] == true ||
             (o?['emailFallback'] == true);
         _loading = false;
@@ -2064,77 +2060,10 @@ class _SettingsWhatsappTabState extends ConsumerState<SettingsWhatsappTab> {
               ],
             ),
           ),
-        // ⭐ RÉPONSES WHATSAPP — BOÎTE DE RÉCEPTION (2026-12-21, miroir web
-        //    Helm Connect) : les parents répondent aux messages de l'école ;
-        //    chaque réponse est reçue dans l'application. Compteur de non-lus
-        //    + ouverture de l'écran dédié (liste + fil + réponse 24 h).
-        HelmCard(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  const Expanded(child: SectionHeader(title: 'Réponses WhatsApp')),
-                  if (_inboxUnread > 0)
-                    Container(
-                      padding:
-                          const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: HelmPalette.emeraldDeep,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        '$_inboxUnread non lu${_inboxUnread > 1 ? 's' : ''}',
-                        style: const TextStyle(
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 5),
-              Text(
-                _inboxConversations > 0
-                    ? '$_inboxConversations conversation${_inboxConversations > 1 ? 's' : ''} '
-                        '— les réponses des parents aux messages de l\u2019école '
-                        '(reçus, bulletins, notifications) arrivent ici.'
-                    : 'Les réponses des parents aux messages envoyés par '
-                        'l\u2019école (reçus, bulletins, notifications) '
-                        'arriveront ici.',
-                style: const TextStyle(
-                    fontSize: 10, height: 1.45, color: HelmPalette.graphite700),
-              ),
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                child: TextButton.icon(
-                  onPressed: () async {
-                    // L'écran dédié recharge son propre état ; au retour on
-                    // rafraîchit le compteur de l'onglet (miroir web).
-                    await Navigator.of(context).push(MaterialPageRoute<void>(
-                      builder: (_) => const WhatsappInboxScreen(),
-                    ));
-                    _load();
-                  },
-                  icon: const Icon(Icons.forum_outlined, size: 15),
-                  label: const Text(
-                    'Ouvrir la boîte de réception',
-                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
-                  ),
-                  style: TextButton.styleFrom(
-                    foregroundColor: Colors.white,
-                    backgroundColor: HelmPalette.emeraldDeep,
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
+        // ⭐ RÉPONSES WHATSAPP — carte RETIRÉE de cet onglet (2026-12-21,
+        //    demande du promoteur) : la boîte de réception est désormais une
+        //    section à part entière du module HELM CONNECT (rail
+        //    « Réponses WhatsApp » de connect_screen.dart, parité web).
         // ⭐ NUMÉROS NON WHATSAPP (2026-12-21, miroir web §6-bis — avis Meta
         //    AI, registre 131026) : liste + déblocage MANUEL. Chaque envoi vers
         //    un numéro consigné est bloqué AVANT Meta → aucun crédit dépensé.

@@ -16,9 +16,13 @@ import 'settings_repository.dart';
 // notifications…) ; ces réponses sont ingérées par le webhook Meta dans les
 // tables whatsapp_conversations / whatsapp_inbox_messages et consultées ICI :
 //
-//   • WhatsappInboxScreen      — liste des conversations (parent résolu RH,
-//                                élèves liés, badge non-lus, aperçu, polling
-//                                15 s + pull-to-refresh) ;
+//   • WhatsappInboxView        — vue intégrable SANS Scaffold (liste des
+//                                conversations : parent résolu RH, élèves
+//                                liés, badge non-lus, aperçu, polling 15 s +
+//                                pull-to-refresh) — rendue DANS le rail du
+//                                module Helm Connect (connect_screen.dart) ;
+//   • WhatsappInboxScreen      — écran plein (Scaffold + AppBar) ouvert
+//                                depuis Paramètres → WhatsApp, conservé ;
 //   • WhatsappInboxThreadScreen— fil chronologique IN/OUT, bandeau fenêtre de
 //                                réponse 24 h (règle Meta), réponse écrite
 //                                signée du staff, polling 10 s, marquage lu.
@@ -128,17 +132,28 @@ int _asWaInt(dynamic v) {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   ÉCRAN 1 — LISTE DES CONVERSATIONS
+   VUE INTÉGRABLE — liste des conversations (sans Scaffold)
+
+   ⭐ 2026-12-21 — rendue à DEUX endroits :
+     • l'écran plein WhatsappInboxScreen (ouvert depuis Paramètres → WhatsApp,
+       conservé ; son AppBar affiche le titre) ;
+     • la section « Réponses WhatsApp » du rail HELM CONNECT
+       (connect_screen.dart — demande du promoteur : l'entrée doit être DANS
+       le module Helm Connect, pas seulement dans Paramètres).
    ═══════════════════════════════════════════════════════════════════════════ */
 
-class WhatsappInboxScreen extends ConsumerStatefulWidget {
-  const WhatsappInboxScreen({super.key});
+class WhatsappInboxView extends ConsumerStatefulWidget {
+  const WhatsappInboxView({super.key, this.showHeader = true});
+
+  /// Bandeau titre navy (utile quand la vue est intégrée dans Helm Connect ;
+  /// l'écran plein le désactive — son AppBar affiche déjà le titre).
+  final bool showHeader;
 
   @override
-  ConsumerState<WhatsappInboxScreen> createState() => _WhatsappInboxScreenState();
+  ConsumerState<WhatsappInboxView> createState() => _WhatsappInboxViewState();
 }
 
-class _WhatsappInboxScreenState extends ConsumerState<WhatsappInboxScreen> {
+class _WhatsappInboxViewState extends ConsumerState<WhatsappInboxView> {
   SettingsRepository? _repo;
   Timer? _poll;
   bool _loading = true;
@@ -191,45 +206,53 @@ class _WhatsappInboxScreenState extends ConsumerState<WhatsappInboxScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: HelmPalette.cloud,
-      appBar: AppBar(
-        backgroundColor: HelmPalette.navy900,
-        foregroundColor: Colors.white,
-        elevation: 0,
-        title: Row(
-          children: <Widget>[
-            const Icon(Icons.chat_bubble_outline, size: 18, color: Color(0xFF6EE7B7)),
-            const SizedBox(width: 8),
-            const Expanded(
-              child: Text('Réponses WhatsApp',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-            ),
-            if (_unreadTotal > 0)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: HelmPalette.emeraldDeep,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  '$_unreadTotal non lu${_unreadTotal > 1 ? 's' : ''}',
-                  style: const TextStyle(
-                      fontSize: 10, fontWeight: FontWeight.w800, color: Colors.white),
-                ),
-              ),
-          ],
-        ),
-      ),
-      body: RefreshIndicator(
+    return Container(
+      color: HelmPalette.cloud,
+      child: RefreshIndicator(
         color: HelmPalette.emeraldDeep,
         onRefresh: () => _load(),
         child: Column(
           children: <Widget>[
+            // ── Bandeau titre (vue intégrée dans Helm Connect) ──
+            if (widget.showHeader)
+              Container(
+                color: HelmPalette.navy900,
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+                child: Row(
+                  children: <Widget>[
+                    const Icon(Icons.chat_bubble_outline,
+                        size: 17, color: Color(0xFF6EE7B7)),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text('Réponses WhatsApp',
+                          style: TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white)),
+                    ),
+                    if (_unreadTotal > 0)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: HelmPalette.emeraldDeep,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '$_unreadTotal non lu${_unreadTotal > 1 ? 's' : ''}',
+                          style: const TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             // ── Barre de recherche + filtres ──
             Container(
               color: HelmPalette.navy900,
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+              padding: EdgeInsets.fromLTRB(12, widget.showHeader ? 4 : 0, 12, 10),
               child: Column(
                 children: <Widget>[
                   TextField(
@@ -269,7 +292,7 @@ class _WhatsappInboxScreenState extends ConsumerState<WhatsappInboxScreen> {
                 ],
               ),
             ),
-            // ── Compteur d'aperçu ──
+            // ── Compteur d'aperçu + badge non-lus ──
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
               child: Row(
@@ -279,6 +302,24 @@ class _WhatsappInboxScreenState extends ConsumerState<WhatsappInboxScreen> {
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
                           color: HelmPalette.graphite500)),
+                  if (_unreadTotal > 0) ...<Widget>[
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: HelmPalette.emeraldDeep,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '$_unreadTotal non lu${_unreadTotal > 1 ? 's' : ''}',
+                        style: const TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white),
+                      ),
+                    ),
+                  ],
                   const Spacer(),
                   InkWell(
                     onTap: () => _load(),
@@ -393,6 +434,43 @@ class _WhatsappInboxScreenState extends ConsumerState<WhatsappInboxScreen> {
           },
         );
       },
+    );
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   ÉCRAN PLEIN — liste des conversations (ouvert depuis Paramètres → WhatsApp,
+   conservé ; l'entrée principale vit désormais dans le module HELM CONNECT).
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+class WhatsappInboxScreen extends ConsumerStatefulWidget {
+  const WhatsappInboxScreen({super.key});
+
+  @override
+  ConsumerState<WhatsappInboxScreen> createState() => _WhatsappInboxScreenState();
+}
+
+class _WhatsappInboxScreenState extends ConsumerState<WhatsappInboxScreen> {
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: HelmPalette.cloud,
+      appBar: AppBar(
+        backgroundColor: HelmPalette.navy900,
+        foregroundColor: Colors.white,
+        elevation: 0,
+        title: Row(
+          children: <Widget>[
+            const Icon(Icons.chat_bubble_outline, size: 18, color: Color(0xFF6EE7B7)),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text('Réponses WhatsApp',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+            ),
+          ],
+        ),
+      ),
+      body: const WhatsappInboxView(showHeader: false),
     );
   }
 }

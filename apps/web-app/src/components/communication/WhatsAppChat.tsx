@@ -98,6 +98,11 @@ import { useHelmConnectPalette } from './helm-connect-palette';
 //   tarification officielle (Essentiel / Croissance / Performance / Institution),
 //   dynamique selon le type de souscription.
 import HelmConnectBilling from './HelmConnectBilling';
+// ⭐ 2026-12-21 — Boîte de réception WhatsApp (réponses des parents) :
+//    section à part entière du rail Helm Connect (demande du promoteur :
+//    l'entrée doit être visible DANS le module, pas seulement via la page).
+import WhatsAppInboxPanel from './WhatsAppInboxPanel';
+import { useWhatsAppInboxStats } from '@/hooks/useWhatsAppInbox';
 
 // ─────────────────────────────────────────────────────────────────────
 // Types
@@ -933,7 +938,7 @@ export default function WhatsAppChat({ currentUserId, readOnly = false, heightCl
   type HelmSection =
     | 'discussions' | 'communautes' | 'annonces' | 'canaux' | 'fichiers'
     | 'vocaux' | 'appels' | 'notifications' | 'recherche' | 'moderation'
-    | 'analytics' | 'parametres' | 'facturation';
+    | 'analytics' | 'parametres' | 'facturation' | 'whatsapp-inbox';
   const [activeHelmSection, setActiveHelmSection] = useState<HelmSection>('discussions');
 
   // ⭐ V3-11: Multi-select conversations for bulk deletion.
@@ -1660,6 +1665,11 @@ export default function WhatsAppChat({ currentUserId, readOnly = false, heightCl
   // ⭐ Batch 205 — Palette dynamique de l'école tenante (thème tenant → --hc-*)
   const hcPalette = useHelmConnectPalette();
   const tenantIdForBilling = sessionTenant?.id || null;
+
+  // ⭐ 2026-12-21 — Réponses WhatsApp : compteur de non-lus global pour le
+  //    badge du rail (poll 30 s — échec silencieux).
+  const { stats: whatsappInboxStats } = useWhatsAppInboxStats();
+  const whatsappInboxUnread = whatsappInboxStats?.unreadTotal ?? 0;
 
   // ⭐ SOCKET.IO real-time hook (replaces polling for instant delivery)
   const socket = useChatSocket({
@@ -5847,6 +5857,7 @@ export default function WhatsAppChat({ currentUserId, readOnly = false, heightCl
         {/* 13 section icons — ⭐ Batch 205 : + onglet Facturation */}
         {([
           { id: 'discussions', icon: <MessageSquare className="w-5 h-5" />, label: 'Discussions' },
+          { id: 'whatsapp-inbox', icon: <Smartphone className="w-5 h-5" />, label: 'Réponses WhatsApp' },
           { id: 'communautes', icon: <Users className="w-5 h-5" />, label: 'Communautés' },
           { id: 'annonces', icon: <Bell className="w-5 h-5" />, label: 'Annonces' },
           { id: 'canaux', icon: <Rss className="w-5 h-5" />, label: 'Canaux' },
@@ -5870,7 +5881,12 @@ export default function WhatsAppChat({ currentUserId, readOnly = false, heightCl
                 if (section.id === 'recherche') setShowGlobalSearch(true);
                 else if (section.id === 'notifications') setShowNotifPrefs(true);
                 else if (section.id === 'parametres') setShowProfile(true);
-                else setActiveHelmSection(section.id as HelmSection);
+                else {
+                  setActiveHelmSection(section.id as HelmSection);
+                  // ⭐ Réponses WhatsApp : fermer toute conversation ouverte
+                  //   pour afficher la boîte dans le panneau principal.
+                  if (section.id === 'whatsapp-inbox') setActiveConvId(null);
+                }
               }}
               title={section.label}
               className={cn(
@@ -5887,6 +5903,12 @@ export default function WhatsAppChat({ currentUserId, readOnly = false, heightCl
                 <span className="absolute -left-[12px] top-1/2 -translate-y-1/2 w-1 h-6 rounded-r-full bg-[var(--hc-accent-soft)]" />
               )}
               {section.icon}
+              {/* ⭐ Badge non-lus — Réponses WhatsApp */}
+              {section.id === 'whatsapp-inbox' && whatsappInboxUnread > 0 && (
+                <span className="absolute top-0.5 right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-emerald-500 text-white text-[9px] font-bold flex items-center justify-center">
+                  {whatsappInboxUnread > 99 ? '99+' : whatsappInboxUnread}
+                </span>
+              )}
               {/* Tooltip on hover */}
               <span className="absolute left-full ml-3 px-2 py-1 bg-slate-900 text-white text-[11px] rounded opacity-0 group-hover:opacity-100 pointer-events-none whitespace-nowrap z-50 transition-opacity">
                 {section.label}
@@ -5977,6 +5999,7 @@ export default function WhatsAppChat({ currentUserId, readOnly = false, heightCl
         <div className="md:hidden flex items-center gap-1 px-2 py-2 overflow-x-auto border-b border-slate-100 bg-gradient-to-r from-[var(--hc-rail)] to-[var(--hc-rail-2)] no-scrollbar">
           {([
             { id: 'discussions', icon: <MessageSquare className="w-4 h-4" />, label: 'Discussions' },
+            { id: 'whatsapp-inbox', icon: <Smartphone className="w-4 h-4" />, label: 'Réponses WhatsApp' },
             { id: 'communautes', icon: <Users className="w-4 h-4" />, label: 'Communautés' },
             { id: 'annonces', icon: <Bell className="w-4 h-4" />, label: 'Annonces' },
             { id: 'canaux', icon: <Rss className="w-4 h-4" />, label: 'Canaux' },
@@ -5999,10 +6022,15 @@ export default function WhatsAppChat({ currentUserId, readOnly = false, heightCl
                   if (section.id === 'recherche') setShowGlobalSearch(true);
                   else if (section.id === 'notifications') setShowNotifPrefs(true);
                   else if (section.id === 'parametres') setShowProfile(true);
-                  else setActiveHelmSection(section.id as HelmSection);
+                  else {
+                    setActiveHelmSection(section.id as HelmSection);
+                    // ⭐ Réponses WhatsApp : fermer toute conversation ouverte
+                    //   pour afficher la boîte dans le panneau principal.
+                    if (section.id === 'whatsapp-inbox') setActiveConvId(null);
+                  }
                 }}
                 className={cn(
-                  'flex-shrink-0 flex flex-col items-center justify-center gap-0.5 w-14 h-14 rounded-xl transition-all touch-manipulation',
+                  'relative flex-shrink-0 flex flex-col items-center justify-center gap-0.5 w-14 h-14 rounded-xl transition-all touch-manipulation',
                   isActive
                     ? 'bg-[var(--hc-accent-soft)] text-[var(--hc-rail)]'
                     : 'text-white/70 hover:bg-white/10 hover:text-white'
@@ -6010,6 +6038,11 @@ export default function WhatsAppChat({ currentUserId, readOnly = false, heightCl
                 aria-label={section.label}
               >
                 {section.icon}
+                {section.id === 'whatsapp-inbox' && whatsappInboxUnread > 0 && (
+                  <span className="absolute top-0.5 right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-emerald-500 text-white text-[9px] font-bold flex items-center justify-center">
+                    {whatsappInboxUnread > 99 ? '99+' : whatsappInboxUnread}
+                  </span>
+                )}
                 <span className="text-[8px] font-medium leading-none truncate max-w-[3rem]">{section.label}</span>
               </button>
             );
@@ -6031,6 +6064,7 @@ export default function WhatsAppChat({ currentUserId, readOnly = false, heightCl
                   : activeHelmSection === 'moderation' ? 'Modération'
                   : activeHelmSection === 'analytics' ? 'Analytics'
                   : activeHelmSection === 'facturation' ? 'Facturation'
+                  : activeHelmSection === 'whatsapp-inbox' ? 'Réponses WhatsApp'
                   : 'Helm Connect'}
               </span>
               {/* ⭐ Socket.io connection indicator */}
@@ -6140,6 +6174,7 @@ export default function WhatsAppChat({ currentUserId, readOnly = false, heightCl
               : activeHelmSection === 'moderation' ? 'Messages épinglés, importants et signalés.'
               : activeHelmSection === 'analytics' ? 'Tableau de bord de la communication.'
               : activeHelmSection === 'facturation' ? 'Votre abonnement Academia Helm — plan, statut et renouvellement.'
+              : activeHelmSection === 'whatsapp-inbox' ? 'Les réponses des parents aux messages de l\'école arrivent ici.'
               : 'Communiquez. Collaborez. Restez connectés.'}
           </p>
           {/* Search — only shown on sections that have a list to filter (Discussions, Communautés, Canaux) */}
@@ -6206,6 +6241,33 @@ export default function WhatsAppChat({ currentUserId, readOnly = false, heightCl
           {loadingConvs ? (
             <div className="flex items-center justify-center py-12">
               <Loader2 className="w-5 h-5 animate-spin text-slate-400" />
+            </div>
+          ) : activeHelmSection === 'whatsapp-inbox' ? (
+            // ⭐ 2026-12-21 — Réponses WhatsApp :
+            //   mobile (< md) → la boîte COMPLÈTE dans la liste (le panneau
+            //   principal y est masqué) ; desktop → rappel compact, la boîte
+            //   complète s'affiche dans le panneau principal.
+            <div className="h-full">
+              <div className="md:hidden h-full">
+                <WhatsAppInboxPanel embedded />
+              </div>
+              <div className="hidden md:block p-3">
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                  <p className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider flex items-center gap-1.5">
+                    <Smartphone className="w-3 h-3" /> Réponses WhatsApp
+                  </p>
+                  <p className="text-[11px] text-emerald-700 mt-1.5 leading-relaxed">
+                    Les réponses des parents aux messages de l&apos;école (reçus,
+                    bulletins, notifications…) s&apos;affichent dans le panneau
+                    principal — réponse possible pendant 24 h après chaque message.
+                  </p>
+                  {whatsappInboxUnread > 0 && (
+                    <p className="text-[10px] font-bold text-emerald-800 mt-2">
+                      {whatsappInboxUnread} non lu{whatsappInboxUnread > 1 ? 's' : ''}
+                    </p>
+                  )}
+                </div>
+              </div>
             </div>
           ) : activeHelmSection === 'fichiers' ? (
             <FichiersSection conversations={conversations} currentUserId={currentUserId} onOpenConversation={(convId) => { setActiveConvId(convId); }} />
@@ -8768,6 +8830,14 @@ export default function WhatsAppChat({ currentUserId, readOnly = false, heightCl
               {channelSending ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />}
             </button>
           </div>
+        </div>
+      ) : activeHelmSection === 'whatsapp-inbox' ? (
+        // ⭐ 2026-12-21 — RÉPONSES WHATSAPP : la boîte de réception complète
+        //   (liste des parents + fil + réponse 24 h) affichée directement dans
+        //   le panneau principal de Helm Connect. Mobile : version liste via
+        //   la barre latérale (le panneau principal est masqué < md).
+        <div className="hidden md:flex flex-1 flex-col overflow-hidden bg-slate-50">
+          <WhatsAppInboxPanel embedded />
         </div>
       ) : activeHelmSection === 'facturation' ? (
         // ⭐ Batch 205 — ONGLET FACTURATION : abonnement de l'école tenante,

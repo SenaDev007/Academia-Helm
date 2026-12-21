@@ -101,7 +101,12 @@ import HelmConnectBilling from './HelmConnectBilling';
 // ⭐ 2026-12-21 — Boîte de réception WhatsApp (réponses des parents) :
 //    section à part entière du rail Helm Connect (demande du promoteur :
 //    l'entrée doit être visible DANS le module, pas seulement via la page).
-import WhatsAppInboxPanel from './WhatsAppInboxPanel';
+import WhatsAppInboxPanel, {
+  useWhatsAppInboxController,
+  WhatsAppInboxSidebarList,
+  WhatsAppInboxThreadPane,
+  type WhatsAppInboxController,
+} from './WhatsAppInboxPanel';
 import { useWhatsAppInboxStats } from '@/hooks/useWhatsAppInbox';
 
 // ─────────────────────────────────────────────────────────────────────
@@ -1668,8 +1673,17 @@ export default function WhatsAppChat({ currentUserId, readOnly = false, heightCl
 
   // ⭐ 2026-12-21 — Réponses WhatsApp : compteur de non-lus global pour le
   //    badge du rail (poll 30 s — échec silencieux).
-  const { stats: whatsappInboxStats } = useWhatsAppInboxStats();
+  const whatsappInboxStats = useWhatsAppInboxStats().data;
   const whatsappInboxUnread = whatsappInboxStats?.unreadTotal ?? 0;
+
+  // ⭐ 2026-12-22 — Espace harmonisé (retour promoteur) : la sidebar de gauche
+  //    affiche la LISTE des conversations WhatsApp et le panneau principal le
+  //    FIL DE DISCUSSION — un seul contrôleur partagé par tous les blocs
+  //    (liste sidebar, fil, boîte mobile < md). Requêtes actives seulement
+  //    quand la section est ouverte.
+  const whatsappInboxActive = activeHelmSection === 'whatsapp-inbox';
+  const waSenderName = [user?.firstName, user?.lastName].filter(Boolean).join(' ').trim() || undefined;
+  const waCtl = useWhatsAppInboxController({ senderName: waSenderName, enabled: whatsappInboxActive }) as WhatsAppInboxController;
 
   // ⭐ SOCKET.IO real-time hook (replaces polling for instant delivery)
   const socket = useChatSocket({
@@ -6177,8 +6191,8 @@ export default function WhatsAppChat({ currentUserId, readOnly = false, heightCl
               : activeHelmSection === 'whatsapp-inbox' ? 'Les réponses des parents aux messages de l\'école arrivent ici.'
               : 'Communiquez. Collaborez. Restez connectés.'}
           </p>
-          {/* Search — only shown on sections that have a list to filter (Discussions, Communautés, Canaux) */}
-          {['discussions', 'communautes', 'canaux'].includes(activeHelmSection) && (
+          {/* Search — only shown on sections that have a list to filter (Discussions, Communautés, Canaux, Réponses WhatsApp) */}
+          {['discussions', 'communautes', 'canaux', 'whatsapp-inbox'].includes(activeHelmSection) && (
             <div className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
               <input
@@ -6186,15 +6200,16 @@ export default function WhatsAppChat({ currentUserId, readOnly = false, heightCl
                 placeholder={
                   activeHelmSection === 'discussions' ? 'Rechercher une conversation...'
                   : activeHelmSection === 'communautes' ? 'Rechercher une communauté...'
+                  : activeHelmSection === 'whatsapp-inbox' ? 'Rechercher un parent, un élève, un numéro…'
                   : 'Rechercher un canal...'
                 }
                 className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs outline-none focus:ring-2 focus:ring-[var(--hc-primary-a30)]"
-                value={sidebarSearch}
-                onChange={(e) => setSidebarSearch(e.target.value)}
+                value={activeHelmSection === 'whatsapp-inbox' ? waCtl.search : sidebarSearch}
+                onChange={(e) => activeHelmSection === 'whatsapp-inbox' ? waCtl.setSearch(e.target.value) : setSidebarSearch(e.target.value)}
               />
-              {sidebarSearch && (
+              {(activeHelmSection === 'whatsapp-inbox' ? waCtl.search : sidebarSearch) && (
                 <button
-                  onClick={() => setSidebarSearch('')}
+                  onClick={() => activeHelmSection === 'whatsapp-inbox' ? waCtl.setSearch('') : setSidebarSearch('')}
                   className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded hover:bg-slate-100 text-slate-400"
                   title="Effacer"
                 >
@@ -6243,30 +6258,19 @@ export default function WhatsAppChat({ currentUserId, readOnly = false, heightCl
               <Loader2 className="w-5 h-5 animate-spin text-slate-400" />
             </div>
           ) : activeHelmSection === 'whatsapp-inbox' ? (
-            // ⭐ 2026-12-21 — Réponses WhatsApp :
+            // ⭐ 2026-12-22 — Espace harmonisé (retour promoteur) :
             //   mobile (< md) → la boîte COMPLÈTE dans la liste (le panneau
-            //   principal y est masqué) ; desktop → rappel compact, la boîte
-            //   complète s'affiche dans le panneau principal.
+            //   principal y est masqué) ; desktop (md+) → la LISTE des
+            //   conversations WhatsApp directement dans la barre latérale
+            //   (la carte « Réponses WhatsApp » + son vide sont SUPPRIMÉES —
+            //   parité totale avec la section Discussions), le fil de
+            //   discussion s'affiche dans le panneau principal.
             <div className="h-full">
               <div className="md:hidden h-full">
-                <WhatsAppInboxPanel embedded />
+                <WhatsAppInboxPanel embedded ctl={waCtl} />
               </div>
-              <div className="hidden md:block p-3">
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
-                  <p className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider flex items-center gap-1.5">
-                    <Smartphone className="w-3 h-3" /> Réponses WhatsApp
-                  </p>
-                  <p className="text-[11px] text-emerald-700 mt-1.5 leading-relaxed">
-                    Les réponses des parents aux messages de l&apos;école (reçus,
-                    bulletins, notifications…) s&apos;affichent dans le panneau
-                    principal — réponse possible pendant 24 h après chaque message.
-                  </p>
-                  {whatsappInboxUnread > 0 && (
-                    <p className="text-[10px] font-bold text-emerald-800 mt-2">
-                      {whatsappInboxUnread} non lu{whatsappInboxUnread > 1 ? 's' : ''}
-                    </p>
-                  )}
-                </div>
+              <div className="hidden md:block h-full">
+                <WhatsAppInboxSidebarList ctl={waCtl} />
               </div>
             </div>
           ) : activeHelmSection === 'fichiers' ? (
@@ -8832,12 +8836,13 @@ export default function WhatsAppChat({ currentUserId, readOnly = false, heightCl
           </div>
         </div>
       ) : activeHelmSection === 'whatsapp-inbox' ? (
-        // ⭐ 2026-12-21 — RÉPONSES WHATSAPP : la boîte de réception complète
-        //   (liste des parents + fil + réponse 24 h) affichée directement dans
-        //   le panneau principal de Helm Connect. Mobile : version liste via
-        //   la barre latérale (le panneau principal est masqué < md).
-        <div className="hidden md:flex flex-1 flex-col overflow-hidden bg-slate-50">
-          <WhatsAppInboxPanel embedded />
+        // ⭐ 2026-12-22 — RÉPONSES WHATSAPP (espace harmonisé) : le FIL DE
+        //   DISCUSSION plein panneau principal (la liste des conversations vit
+        //   désormais dans la barre latérale de gauche, comme Discussions).
+        //   Mobile : version liste/fil via la barre latérale (le panneau
+        //   principal est masqué < md).
+        <div className="hidden md:flex flex-1 flex-col overflow-hidden bg-white">
+          <WhatsAppInboxThreadPane ctl={waCtl} senderName={waSenderName} />
         </div>
       ) : activeHelmSection === 'facturation' ? (
         // ⭐ Batch 205 — ONGLET FACTURATION : abonnement de l'école tenante,

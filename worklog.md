@@ -18922,3 +18922,43 @@ mobile) ③ auto-réponse « plus envoyée » au parent qui répond.
 - RAPPEL : le texte auto-réponse en bon français (« ...au numéro de l'école. »)
   avait été corrigé au commit 19c1cba54 (hier) ; c'est la CHAÎNE ENTRANTE qui
   était cassée (format numéro Meta), pas le texte.
+
+## 2026-12-22 (suite) — HELM CONNECT « Réponses WhatsApp » : ESPACE HARMONISÉ (retour promoteur : le gros panneau de gauche quasi vide n'est pas professionnel)
+- RETOUR DU PROMOTEUR : dans Helm Connect, la vue Réponses WhatsApp affichait un
+  GROS panneau à gauche avec la seule carte « Réponses WhatsApp » + du vide
+  ensuite → pas professionnel. Demande : supprimer cette carte, harmoniser
+  l'espace — la messagerie d'un côté, le fil de discussion de l'autre, SANS
+  zone morte. À corriger web ET mobile.
+- WEB (WhatsAppChat.tsx + WhatsAppInboxPanel.tsx, déploiement Vercel) :
+  * REFACTORISATION : toute la logique de la boîte extraite dans le hook
+    EXPORTÉ useWhatsAppInboxController (recherche debouncée, filtres,
+    sélection, fil, fenêtre 24 h, réponse) ; deux briques réutilisables :
+    - WhatsAppInboxSidebarList → la LISTE des conversations (chips
+      Toutes/Ouvertes/Archivées + compteur + rows compacts) rendue DANS la
+      barre latérale de gauche, À LA PLACE de la carte supprimée — parité
+      totale avec la section Discussions ;
+    - WhatsAppInboxThreadPane → le FIL DE DISCUSSION plein panneau principal
+      (en-tête parent + fenêtre 24 h + messages + composer) ;
+    - WhatsAppInboxPanel (boîte complète en-tête sombre + grille) conservée
+      pour la PAGE DÉDIÉE /app/communication/whatsapp-inbox et pour le mobile
+      < md (aucune régression visuelle).
+  * UN SEUL contrôleur partagé dans WhatsAppChat (waCtl) : requêtes activées
+    seulement quand la section est ouverte (enabled) ; recherche branchée dans
+    l'EN-TÊTE de la sidebar (« Rechercher un parent, un élève, un numéro… »)
+    comme Discussions ; mobile < md → boîte complète (liste↔fil), desktop →
+    liste sidebar + fil panneau principal.
+  * fix au passage : useWhatsAppInboxStats().data (le hook renvoie le résultat
+    useQuery brut — destructuring { stats } fautif corrigé) ; tsc 5.9 → les
+    fichiers WhatsApp passent à 0 erreur (baseline projet 495 → 493, -2).
+- MOBILE FLUTTER (1.0.117+125) :
+  * whatsapp_inbox_screen.dart : bandeau navy « Réponses WhatsApp » SUPPRIMÉ
+    (le titre vit déjà dans le rail du module Connect / l'AppBar de l'écran
+    plein) + recherche/filtres passent au style CONNECT (fond blanc +
+    ChoiceChips — parité Discussions) ; _buildFilterChip navy retiré ; la prop
+    showHeader disparue (plus utilisée) ; plus d'espace pour la liste.
+  * flutter analyze 3.50.3 → 0 erreur ; total issues 2167 = baseline exacte
+    (0 régression).
+- RESTE À FAIRE (side quest en cours) : déplacer la carte Réponses WhatsApp de
+  Paramètres → WhatsApp vers Helm Connect (fait côté mobile) ; resoumettre les
+  3 templates WhatsApp rejetés.
+- DÉPLOIEMENT : push main → Vercel (web) ; APK mobile à builder (1.0.117+125).

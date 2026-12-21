@@ -27,6 +27,13 @@ import 'settings_repository.dart';
 //                                réponse 24 h (règle Meta), réponse écrite
 //                                signée du staff, polling 10 s, marquage lu.
 //
+// ⭐ 2026-12-22 — ESPACE HARMONISÉ (retour promoteur : « le gros bandeau
+//    titre + la zone navy laissaient trop de chrome avant la liste ») :
+//    le bandeau navy « Réponses WhatsApp » est SUPPRIMÉ (le titre vit déjà
+//    dans le rail du module Connect / dans l'AppBar de l'écran plein) et la
+//    recherche + filtres passent au style CONNECT (fond blanc + ChoiceChips,
+//    parité avec la section Discussions) — plus d'espace pour la liste.
+//
 // Règle Meta (CDC §2.3) : la réponse libre n'est possible que pendant 24 h
 // après le dernier message du parent — hors fenêtre, consigne explicite de
 // renvoyer un modèle approuvé depuis le flux d'envoi normal.
@@ -134,20 +141,20 @@ int _asWaInt(dynamic v) {
 /* ═══════════════════════════════════════════════════════════════════════════
    VUE INTÉGRABLE — liste des conversations (sans Scaffold)
 
-   ⭐ 2026-12-21 — rendue à DEUX endroits :
-     • l'écran plein WhatsappInboxScreen (ouvert depuis Paramètres → WhatsApp,
-       conservé ; son AppBar affiche le titre) ;
+   Rendue à DEUX endroits :
      • la section « Réponses WhatsApp » du rail HELM CONNECT
        (connect_screen.dart — demande du promoteur : l'entrée doit être DANS
-       le module Helm Connect, pas seulement dans Paramètres).
+       le module Helm Connect) ;
+     • l'écran plein WhatsappInboxScreen (ouvert depuis Paramètres → WhatsApp,
+       son AppBar affiche le titre).
+
+   ⭐ 2026-12-22 — espace harmonisé : plus de bandeau navy (le contexte
+      « Réponses WhatsApp » est donné par le rail / l'AppBar) ; recherche +
+      filtres au style Connect (fond blanc, ChoiceChips — parité Discussions).
    ═══════════════════════════════════════════════════════════════════════════ */
 
 class WhatsappInboxView extends ConsumerStatefulWidget {
-  const WhatsappInboxView({super.key, this.showHeader = true});
-
-  /// Bandeau titre navy (utile quand la vue est intégrée dans Helm Connect ;
-  /// l'écran plein le désactive — son AppBar affiche déjà le titre).
-  final bool showHeader;
+  const WhatsappInboxView({super.key});
 
   @override
   ConsumerState<WhatsappInboxView> createState() => _WhatsappInboxViewState();
@@ -213,46 +220,11 @@ class _WhatsappInboxViewState extends ConsumerState<WhatsappInboxView> {
         onRefresh: () => _load(),
         child: Column(
           children: <Widget>[
-            // ── Bandeau titre (vue intégrée dans Helm Connect) ──
-            if (widget.showHeader)
-              Container(
-                color: HelmPalette.navy900,
-                padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
-                child: Row(
-                  children: <Widget>[
-                    const Icon(Icons.chat_bubble_outline,
-                        size: 17, color: Color(0xFF6EE7B7)),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text('Réponses WhatsApp',
-                          style: TextStyle(
-                              fontSize: 14.5,
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white)),
-                    ),
-                    if (_unreadTotal > 0)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: HelmPalette.emeraldDeep,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          '$_unreadTotal non lu${_unreadTotal > 1 ? 's' : ''}',
-                          style: const TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            // ── Barre de recherche + filtres ──
+            // ── Recherche + filtres (style CONNECT : fond blanc + ChoiceChips,
+            //    parité avec la section Discussions du module) ──
             Container(
-              color: HelmPalette.navy900,
-              padding: EdgeInsets.fromLTRB(12, widget.showHeader ? 4 : 0, 12, 10),
+              color: Colors.white,
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
               child: Column(
                 children: <Widget>[
                   TextField(
@@ -260,34 +232,60 @@ class _WhatsappInboxViewState extends ConsumerState<WhatsappInboxView> {
                       _search = v.trim();
                       _load(silent: true);
                     },
-                    style: const TextStyle(color: Colors.white, fontSize: 13),
-                    cursorColor: Colors.white,
-                    decoration: InputDecoration(
+                    decoration: const InputDecoration(
                       hintText:
                           'Rechercher un parent, un élève, un numéro…',
-                      hintStyle:
-                          const TextStyle(color: Colors.white54, fontSize: 12),
-                      prefixIcon: const Icon(Icons.search,
-                          size: 18, color: Colors.white54),
+                      prefixIcon: Icon(Icons.search, size: 19),
                       isDense: true,
-                      filled: true,
-                      fillColor: Colors.white.withValues(alpha: 0.12),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide.none,
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                      border: OutlineInputBorder(),
+                      contentPadding: EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 8),
                     ),
                   ),
                   const SizedBox(height: 8),
-                  Row(
-                    children: <Widget>[
-                      _buildFilterChip('Toutes', ''),
-                      const SizedBox(width: 6),
-                      _buildFilterChip('Ouvertes', 'OPEN'),
-                      const SizedBox(width: 6),
-                      _buildFilterChip('Archivées', 'ARCHIVED'),
-                    ],
+                  SizedBox(
+                    height: 32,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      children: <Widget>[
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            label: const Text('Toutes',
+                                style: TextStyle(fontSize: 11.5)),
+                            selected: _statusFilter == '',
+                            onSelected: (bool v) {
+                              setState(() => _statusFilter = '');
+                              _load(silent: true);
+                            },
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            label: const Text('Ouvertes',
+                                style: TextStyle(fontSize: 11.5)),
+                            selected: _statusFilter == 'OPEN',
+                            onSelected: (bool v) {
+                              setState(() => _statusFilter = 'OPEN');
+                              _load(silent: true);
+                            },
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            label: const Text('Archivées',
+                                style: TextStyle(fontSize: 11.5)),
+                            selected: _statusFilter == 'ARCHIVED',
+                            onSelected: (bool v) {
+                              setState(() => _statusFilter = 'ARCHIVED');
+                              _load(silent: true);
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -336,31 +334,6 @@ class _WhatsappInboxViewState extends ConsumerState<WhatsappInboxView> {
             // ── Liste ──
             Expanded(child: _buildList()),
           ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildFilterChip(String label, String value) {
-    final bool active = _statusFilter == value;
-    return GestureDetector(
-      onTap: () {
-        setState(() => _statusFilter = value);
-        _load(silent: true);
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-        decoration: BoxDecoration(
-          color: active ? Colors.white : Colors.white.withValues(alpha: 0.14),
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 10.5,
-            fontWeight: FontWeight.w800,
-            color: active ? HelmPalette.navy900 : Colors.white70,
-          ),
         ),
       ),
     );
@@ -470,7 +443,7 @@ class _WhatsappInboxScreenState extends ConsumerState<WhatsappInboxScreen> {
           ],
         ),
       ),
-      body: const WhatsappInboxView(showHeader: false),
+      body: const WhatsappInboxView(),
     );
   }
 }

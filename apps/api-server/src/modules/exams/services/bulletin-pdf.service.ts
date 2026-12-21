@@ -563,17 +563,24 @@ export class BulletinPdfService {
 
   /**
    * ⭐ 2026-09-16 (v2 — exigence promoteur) — Zone de signature + CACHETS
-   * officiels du directeur, en PILE VERTICALE STRICTE :
+   * officiels du directeur.
    *
-   *   1. Signature manuscrite (remplace l'ancien affichage du nom) ;
-   *   2. Cachet circulaire nominatif (mention DIRECTEUR au centre) ;
-   *   3. Cachet nominatif rectangulaire (nom + poste) RIGOUREUSEMENT en
-   *      dessous du cachet circulaire — pour TOUS les documents.
+   * ⭐ 2026-12-21 (v3 — demande promoteur) — LA SIGNATURE CHEVAUCHE LE CACHET
+   * CIRCULAIRE (plus professionnel, comme les documents officiels réels) :
+   *
+   *   1. Cachet circulaire nominatif (mention DIRECTEUR au centre) ;
+   *   2. Signature manuscrite SUPERPOSÉE par-dessus, centrée, traversant le
+   *      cachet (z-index 2) ;
+   *   3. Cachet nominatif rectangulaire (nom + poste) toujours en dessous
+   *      du cachet circulaire — pour TOUS les documents.
    *
    * Le nom du directeur n'est plus affiché en texte : il figure déjà dans le
    * cachet nominatif rectangulaire (cf. renderDirectorNameLine pour le
    * fallback lorsque le cachet est absent). Toutes optionnelles : la zone se
    * dégrade proprement si un élément manque.
+   * NOTE hauteur : avec chevauchement la zone consomme circular×(1+0.42)+marges
+   * ≈ 1.42× (au lieu de 1.92× en v2) — la contrainte « A4 une page » est
+   * donc toujours respectée, avec de la marge supplémentaire.
    */
   private renderDirectorSealsZone(
     data: BulletinPdfData,
@@ -599,6 +606,28 @@ export class BulletinPdfService {
       : Math.max(62, Math.min(94, Math.round(baseHeight * 1.8)));
     const rectH = Math.round(circularSize * 0.42); // ratio du cachet rectangulaire 840×300
     const sigH = Math.round(circularSize * 0.5);
+
+    // ── Cas 1 : signature + cachet circulaire → CHEVAUCHEMENT (v3) ──
+    if (signature && circular) {
+      // La signature traverse le cachet : son bas est posé à 30 % de la
+      // hauteur du cachet au-dessus de son bord inférieur (elle déborde
+      // légèrement au-dessus du cercle, comme un vrai paraphe tamponné).
+      const sigBottom = Math.round(circularSize * 0.3);
+      const zoneH = circularSize + 4;
+      const overlap: string[] = [
+        `<div style="position:relative;width:${circularSize}px;height:${zoneH}px;margin:0 auto;line-height:0;">`,
+        `<img src="${circular}" style="position:absolute;left:0;bottom:0;height:${circularSize}px;width:${circularSize}px;object-fit:contain;opacity:0.92;z-index:1;" />`,
+        `<img src="${signature}" style="position:absolute;left:50%;transform:translateX(-50%);bottom:${sigBottom}px;max-height:${sigH}px;max-width:${Math.round(circularSize * 1.6)}px;object-fit:contain;z-index:2;" />`,
+        `</div>`,
+      ];
+      if (rectangular) {
+        overlap.push(`<img src="${rectangular}" style="display:block;margin:2px auto 0;max-height:${rectH}px;max-width:${Math.round(circularSize * 1.25)}px;object-fit:contain;opacity:0.95;" />`);
+      }
+      return `<div style="width:100%;text-align:center;line-height:0;">${overlap.join('')}</div>`;
+    }
+
+    // ── Cas 2/3 : pile verticale historique (sans signature OU sans cachet
+    //    circulaire — dégradation propre inchangée) ──
     const parts: string[] = [];
     if (signature) {
       parts.push(`<img src="${signature}" style="display:block;margin:0 auto 1px;max-height:${sigH}px;max-width:92%;object-fit:contain;z-index:2;" />`);

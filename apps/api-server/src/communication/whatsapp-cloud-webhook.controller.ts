@@ -76,6 +76,75 @@ export class WhatsappCloudWebhookController {
     res.sendStatus(403);
   }
 
+  /* ═════════════════ DIAGNOSTIC (lecture seule, sans secrets) ═════════════════ */
+
+  /**
+   * ⭐ 2026-12-22 — Diagnostic du webhook WhatsApp (réponses parents invisibles).
+   *
+   *   GET /api/whatsapp/webhook/diagnostic
+   *
+   * Retourne SANS aucun secret :
+   *   - la configuration côté API (mode live/simulation, verify token et app
+   *     secret configurés — booléens uniquement) ;
+   *   - les DERNIERS événements Meta reçus (table whatsapp_webhook_events) :
+   *     type (status:<wamid>:<statut> / incoming:<wamid>), préfixe (meta. =
+   *     signé live, sim. = test), date de réception — 24 dernières entrées ;
+   *   - des comptes par type sur 24 h et 7 jours.
+   *
+   * Usage : si le parent répond mais qu'AUCUN événement `incoming:` n'apparaît,
+   * Meta n'ENVOIE pas le message entrant → vérifier côté Meta Business Manager
+   * que le champ « messages » est bien ABONNÉ au webhook (et l'URL callback).
+   * Si l'événement `incoming:` est présent mais que l'inbox reste vide, le
+   * problème est dans le traitement (logs Railway : [WHATSAPP IN] ...).
+   */
+  @Public()
+  @Get('webhook/diagnostic')
+  async diagnostic() {
+    const verifyTokenSet = !!this.config.get<string>('WHATSAPP_VERIFY_TOKEN', '');
+    const appSecretSet = !!this.config.get<string>('WHATSAPP_APP_SECRET', '');
+    const [last24, last7d, recent] = await Promise.all([
+      this.prisma.whatsappWebhookEvent.count({
+        where: { createdAt: { gte: new Date(Date.now() - 24 * 3600 * 1000) } },
+      }),
+      this.prisma.whatsappWebhookEvent.count({
+        where: { createdAt: { gte: new Date(Date.now() - 7 * 24 * 3600 * 1000) } },
+      }),
+      this.prisma.whatsappWebhookEvent.findMany({
+        orderBy: { createdAt: 'desc' },
+        take: 24,
+        select: { eventKey: true, createdAt: true },
+      }),
+    ]);
+    const incoming24 = await this.prisma.whatsappWebhookEvent.count({
+      where: {
+        eventKey: { contains: 'incoming:' },
+        createdAt: { gte: new Date(Date.now() - 24 * 3600 * 1000) },
+      },
+    });
+    const status24 = await this.prisma.whatsappWebhookEvent.count({
+      where: {
+        eventKey: { contains: 'status:' },
+        createdAt: { gte: new Date(Date.now() - 24 * 3600 * 1000) },
+      },
+    });
+    return {
+      config: {
+        mode: this.cloud.mode,
+        verifyTokenSet,
+        appSecretSet,
+        note: 'Si appSecretSet=false en mode live, Meta reçoit 401 pour CHAQUE webhook → aucun message entrant traité.',
+      },
+      events: {
+        last24h: last24,
+        last7d: last7d,
+        incomingLast24h: incoming24,
+        statusLast24h: status24,
+        recent: recent.map((e) => ({ eventKey: e.eventKey, receivedAt: e.createdAt })),
+      },
+      serverTime: new Date().toISOString(),
+    };
+  }
+
   /* ═════════════════ ÉVÉNEMENTS (statuts + entrants) ═════════════════ */
 
   @Public()
@@ -288,14 +357,21 @@ export class WhatsappCloudWebhookController {
       ?? msg?.interactive?.list_reply?.title
       ?? '';
     const e164 = `+${from}`;
+    // ⭐ 2026-12-22 — observabilité : chaque message entrant reçu de Meta est
+    //    tracé AVANT tout traitement (diagnostic « rien n'arrive dans Helm
+    //    Connect » : sans ce log, un entrant non traité était invisible).
+    this.logger.log(`[WHATSAPP IN] message entrant reçu de ${e164} (type=${msg?.type ?? '?'}, wamid=${msg?.id ?? '?'})`);
     const tenantId = await this.resolveTenantForPhone(from);
+    this.logger.log(`[WHATSAPP IN] ${e164} → tenant ${tenantId || '(aucun résolu)'}`);
 
     // ⭐ 2026-12-21 — Boîte de réception WhatsApp (Helm Connect) : chaque réponse
     // du parent alimente la conversation de son numéro (parent résolu depuis le
     // module RH, élèves liés, notification temps réel du staff connecté).
+    // ⭐ 2026-12-22 — plus d'échec SILENCIEUX : toute erreur est tracée (le
+    // promoteur ne voyait RIEN arriver — il fallait savoir pourquoi).
     await this.inbox
       .ingestIncoming({ tenantId, fromDigits: from, profileName, msg })
-      .catch((e) => this.logger.warn(`inbox.ingestIncoming : ${e?.message}`));
+      .catch((e) => this.logger.warn(`inbox.ingestIncoming(${tenantId || '?'}, ${e164}) : ${e?.message}`));
 
     // Journal brut du message entrant (consultable, hors crédits).
     await this.prisma.whatsappLog.create({
@@ -311,7 +387,11 @@ export class WhatsappCloudWebhookController {
         provider: 'meta-cloud',
         providerId: msg.id,
       },
-    }).catch(() => undefined);
+    }).catch((e) =>
+      // ⭐ 2026-12-22 — trace explicite : un journal INCOMING manquant dans
+      //    whatsapp_logs (tenant vide ?) était totalement invisible.
+      this.logger.warn(`journal INCOMING ${e164} (tenant ${tenantId || '?'}) : ${e?.message}`),
+    );
 
     // ── STOP (sans tenir compte des majuscules ni des espaces, CDC §15.7.2) ──
     const normalizedText = text.replace(/\s+/g, '').toUpperCase();
@@ -353,7 +433,9 @@ export class WhatsappCloudWebhookController {
       : `Merci pour votre message. Pour joindre l'école, appelez ou écrivez au numéro de l'école.`;
     // ⭐ Boîte de réception : la réponse auto apparaît aussi dans le fil de la
     // conversation (isAutoReply=true) pour que le secrétariat voie l'accusé.
-    await this.inbox.sendAutoReply(tenantId, e164, reply);
+    await this.inbox.sendAutoReply(tenantId, e164, reply).catch((e) =>
+      this.logger.warn(`sendAutoReply(${tenantId || '?'}, ${e164}) : ${e?.message}`),
+    );
     await this.prisma.whatsappLog.create({
       data: {
         tenantId,
@@ -366,26 +448,55 @@ export class WhatsappCloudWebhookController {
         provider: 'meta-cloud',
         sentAt: new Date(),
       },
-    }).catch(() => undefined);
+    }).catch((e) =>
+      this.logger.warn(`journal auto-réponse ${e164} (tenant ${tenantId || '?'}) : ${e?.message}`),
+    );
   }
 
-  /** Tenant le plus probable pour un numéro : optin le plus récent (réponse auto). */
+  /**
+   * Tenant le plus probable pour un numéro.
+   *
+   * ⭐ 2026-12-22 (retour promoteur « rien n'arrive dans Helm Connect ») —
+   *    L'ordre historique (optin d'abord) pouvait envoyer la réponse au
+   *    MAUVAIS tenant : un optin vieux de semaines sur une autre école
+   *    l'emportait sur la conversation ACTIVE de l'école qui vient d'envoyer
+   *    un bulletin. Nouvel ordre :
+   *
+   *    1. école qui a envoyé le dernier message Cloud (72 h) à ce numéro —
+   *       c'est LA conversation en cours (le parent répond à CE message) ;
+   *    2. optin le plus récent (comportement historique) ;
+   *    3. dernier message Cloud quelconque (repli élargi) ;
+   *    4. première école (jamais utilisé en pratique).
+   */
   private async resolveTenantForPhone(digits: string): Promise<string> {
     const e164 = `+${digits.replace(/\+/g, '')}`;
+    // 1. Conversation active : dernier envoi Cloud récent vers ce parent.
+    const active = await this.prisma.whatsappLog.findFirst({
+      where: {
+        recipient: e164,
+        provider: 'meta-cloud',
+        status: { in: ['SENT', 'DELIVERED', 'READ', 'ACCEPTED'] },
+        createdAt: { gte: new Date(Date.now() - 72 * 3600 * 1000) },
+      },
+      orderBy: { createdAt: 'desc' },
+      select: { tenantId: true },
+    });
+    if (active?.tenantId) return active.tenantId;
+    // 2. Optin le plus récent.
     const optin = await this.prisma.whatsappOptin.findFirst({
       where: { phone: e164 },
       orderBy: { optedInAt: 'desc' },
       select: { tenantId: true },
     });
     if (optin) return optin.tenantId;
-    // Repli : dernier message Cloud reçu par ce parent.
+    // 3. Repli élargi : dernier message Cloud reçu par ce parent.
     const log = await this.prisma.whatsappLog.findFirst({
       where: { recipient: e164, provider: 'meta-cloud' },
       orderBy: { createdAt: 'desc' },
       select: { tenantId: true },
     });
     if (log) return log.tenantId;
-    // Dernier repli : première école (jamais utilisé en pratique).
+    // 4. Dernier repli : première école (jamais utilisé en pratique).
     const t = await this.prisma.tenant.findFirst({ select: { id: true } });
     return t?.id ?? '';
   }

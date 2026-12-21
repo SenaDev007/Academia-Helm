@@ -35,6 +35,9 @@ import {
 //    ressource externe (le moteur rend en domcontentloaded + 150 ms).
 import { MANUSCRIPT_FONT_BASE64 } from '../../../common/manuscript-font.data';
 import * as QRCode from 'qrcode';
+// ⭐ 2026-12-22 (retour promoteur) — signature du directeur sur FOND TRANSPARENT
+//    (le fond blanc de l'image récupérée masquait le cachet circulaire).
+import sharp from 'sharp';
 
 /**
  * ⭐ Batch 212 — tenantId FICTIF (jamais en base) servant uniquement à obtenir
@@ -445,11 +448,80 @@ function subjectCategoryHeaderRow(cat: SubjectCategory, colSpan: number): string
 export class BulletinPdfService {
   private readonly logger = new Logger(BulletinPdfService.name);
 
+  /**
+   * ⭐ 2026-12-22 — cache mémoire des signatures dé-blanchies (clé = data URI
+   *    source). Borné : au-delà de 300 entrées (envoi groupé de centaines de
+   *    bulletins), tout est vidé — la re-dé-blanchiment d'un lot n'est pas
+   *    coûteuse (~10-30 ms/image via Sharp).
+   */
+  private readonly transparentSigCache = new Map<string, string>();
+
   constructor(
     private readonly puppeteerPool: PuppeteerPoolService,
     private readonly configService: ConfigService,
     private readonly docHeader: DocumentHeaderService, // ⭐ Batch 212 — en-têtes par pays
   ) {}
+
+  /**
+   * ⭐ 2026-12-22 (retour promoteur) — FOND TRANSPARENT pour la signature.
+   *
+   *   « la signature est récupérée avec un fond blanc, ce qui cache le cachet
+   *   circulaire. Il faut que la signature soit en image fond transparent ».
+   *
+   * La signature du directeur provient de sources hétérogènes (upload, scan,
+   * canvas côté client) : certaines arrivent avec un FOND BLANC opaque. En
+   * chevauchement (v3), ce carré blanc masque le cachet circulaire placé en
+   * arrière-plan. Ce helper convertit les pixels QUASI-BLANCS en transparents
+   * (alpha décroissant entre 200 et 245 pour conserver l'anti-aliasing des
+   * traits), via Sharp, puis ré-encode en PNG.
+   *
+   * Garde-fous :
+   *   - n'agit QUE sur les data URIs bitmap (png/jpeg/webp) — les SVG (cachets
+   *     générés, déjà transparents) et les URLs HTTP passent inchangés ;
+   *   - un pixel DÉJÀ transparent est préservé tel quel (on ne touche que
+   *     l'alpha des pixels quasi-blancs) ;
+   *   - toute erreur Sharp rend l'image ORIGINALE (dégradation propre).
+   */
+  private async transparentizeWhiteBackground(
+    dataUri?: string | null,
+  ): Promise<string | null> {
+    const src = (dataUri || '').trim();
+    if (!src) return null;
+    if (!/^data:image\/(png|jpe?g|webp);base64,/i.test(src)) return src;
+
+    const cached = this.transparentSigCache.get(src);
+    if (cached) return cached;
+
+    try {
+      const input = Buffer.from(src.slice(src.indexOf(',') + 1), 'base64');
+      const { data, info } = await sharp(input)
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      const ch = info.channels; // 4 après ensureAlpha
+      for (let i = 0; i < data.length; i += ch) {
+        const lum = Math.max(data[i], data[i + 1], data[i + 2]);
+        if (lum >= 245) {
+          data[i + 3] = 0; // blanc pur → totalement transparent
+        } else if (lum >= 200) {
+          // Zone de transition : anti-aliasing du trait conservé (halo doux)
+          data[i + 3] = Math.round((255 * (245 - lum)) / 45);
+        }
+      }
+      const png = await sharp(data, {
+        raw: { width: info.width, height: info.height, channels: 4 },
+      })
+        .png({ compressionLevel: 9 })
+        .toBuffer();
+      const out = `data:image/png;base64,${png.toString('base64')}`;
+      if (this.transparentSigCache.size > 300) this.transparentSigCache.clear();
+      this.transparentSigCache.set(src, out);
+      return out;
+    } catch (e: any) {
+      this.logger.warn(`transparentizeWhiteBackground : image signature inchangée (${e?.message})`);
+      return src;
+    }
+  }
 
   /**
    * ⭐ Batch 212 — résout l'EN-TÊTE du pays de l'école tenante pour un
@@ -483,6 +555,14 @@ export class BulletinPdfService {
       //    palier choisi selon le cycle (SECONDARY si isSecondaryEval/
       //    isSecondary/isSecondaryLevel, sinon PRIMARY).
       const header = await this.resolveBulletinHeader(data);
+
+      // ⭐ 2026-12-22 (retour promoteur) — la signature est dé-blanchie AVANT
+      //    la construction des gabarits : le chevauchement v3 (signature
+      //    traversant le cachet circulaire) devient réellement transparent.
+      //    Échec Sharp => image originale (dégradation propre, cf. helper).
+      data.directorSignature = await this.transparentizeWhiteBackground(
+        data.directorSignature,
+      );
 
       // 2. Build HTML — ⭐ branch anglophone si scopeLang === 'EN'
       //    ⭐ SECONDAIRE FR « Bulletin d'évaluation » : tableau simple

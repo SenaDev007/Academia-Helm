@@ -18769,3 +18769,70 @@ Task: ① auto-réponse WhatsApp en bon français ② réponses parents visibles
   l'école ouvre Helm Connect → rail « Réponses WhatsApp » (web) / section
   « Réponses WhatsApp » du module Connect (mobile) ; la réponse auto correcte
   arrive une fois par 24 h ; réponse école possible pendant 24 h.
+
+## 2026-12-22 — 3 corrections promoteur : signature fond transparent + réponses parents invisibles (web+mobile) + auto-réponse
+Task: ① signature du directeur à FOND TRANSPARENT (le fond blanc cachait le
+cachet circulaire) ② réponses parents jamais reçues dans Helm Connect (web ET
+mobile) ③ auto-réponse « plus envoyée » au parent qui répond.
+- DIAGNOSTIC PROD (API, tenant CSP Mon Avenir Plus e0aaa032) :
+  * API à jour : /health → 1.0.159, commit 528eb4a (dernier main), boot 17:23 UTC 21/12.
+  * Webhook Meta VIVANT et bien configuré : GET sans token → 403, POST sans
+    signature → 401 (mode live + WHATSAPP_APP_SECRET défini), les STATUSES
+    (READ) continuent d'arriver (17:31 UTC).
+  * whatsapp_logs 60 j : ZERO message status=INCOMING, ZERO « [réponse
+    automatique] » — jamais un seul entrant journalisé dans ce tenant
+    (et inbox recette 178d5b6b : 0 conversation, 0 INCOMING aussi).
+  * /whatsapp/inbox/* (API + BFF web) → 200, total=0 : l'UI web et mobile est
+    correcte, elle affiche « rien » parce que RIEN n'est ingéré.
+  * CONCLUSION : soit Meta n'envoie pas les messages entrants au webhook
+    (champ « messages » non abonné côté Meta Business Manager ?), soit le
+    routing resolveTenantForPhone envoyait l'entrant au MAUVAIS tenant
+    (optin ancien d'une autre école > conversation active), erreurs avalées
+    en silence (.catch(() => undefined)).
+- FIX 1 — bulletin-pdf.service.ts (bump api 1.0.160) : FOND TRANSPARENT de la
+  signature. Avant l'injection dans les gabarits (generateBulletin),
+  transparentizeWhiteBackground() (Sharp, import top-level) convertit les
+  pixels quasi-blancs (lum>=200) en alpha décroissant (245→0), anti-aliasing
+  conservé ; PNG re-encodé ; cache mémoire borné (300 clés, clé=data URI) ;
+  garde-fous : data URIs bitmap uniquement (SVG/URL HTTP inchangés), pixels
+  déjà transparents préservés, échec → image originale. Le chevauchement v3
+  (signature traversant le cachet circulaire) est désormais réellement
+  transparent — s'applique à TOUS les PDF bulletin (web, mobile, WhatsApp)
+  et aux signatures déjà blanches en base (photos/scans : source du blanc
+  identifiée = JPEG canvas fill #ffffff dans client-image.ts + images
+  uploadées au fond blanc d'origine).
+- FIX 2 — whatsapp-cloud-webhook.controller.ts : observabilité + routing.
+  (a) [WHATSAPP IN] log à la réception de CHAQUE entrant (type, wamid) puis
+  tenant résolu ; (b) les 3 .catch(()=>undefined) avalent des erreurs —
+  remplacés par logger.warn avec contexte (tenant, numéro) : ingestIncoming,
+  journal INCOMING, sendAutoReply, journal auto-réponse ;
+  (c) resolveTenantForPhone RÉORDONNÉ : 1) tenant du dernier sortant
+  meta-cloud ≤72 h vers ce numéro (LA conversation active — le parent répond
+  à CE bulletin) 2) optin le plus récent (historique) 3) dernier sortant
+  quelconque 4) première école ;
+  (d) NOUVEAU GET /api/whatsapp/webhook/diagnostic (@Public, lecture seule,
+  SANS secrets) : mode live/simulation, verifyTokenSet/appSecretSet (bool),
+  comptes d'événements 24 h/7 j (incoming: vs status:) + 24 derniers
+  eventKey+dates — PERMETTRE DE TRANCHER : aucun incoming: ⇒ Meta n'envoie
+  pas (vérifier le champ « messages » ABONNÉ dans Meta Business Manager →
+  WhatsApp → Configuration → Webhook) ; incoming: présent mais inbox vide ⇒
+  bug de traitement (logs Railway [WHATSAPP IN] / [WHATSAPP INBOX]).
+- WEB + MOBILE : AUCUN changement nécessaire — rail web (WhatsAppInboxPanel,
+  BFF whatsapp-inbox catch-all) et mobile (WhatsappInboxView dans le module
+  Connect, settings_repository endpoints /whatsapp/inbox/*) sont corrects et
+  interrogent la bonne API ; ils afficheront les réponses dès que l'ingestion
+  fonctionnera.
+- DEPLOIEMENT : push sur main → Railway redéploie (api 1.0.160 attendu).
+- ACTIONS PROMOTEUR (par ordre) : (1) Meta Business Manager → WhatsApp →
+  Configuration → Webhook : vérifier que le champ « messages » est bien
+  ABONNÉ (c'est LA cause la plus probable : les statuts et les entrants
+  partagent ce champ — si Meta n'envoie rien, rien n'arrive) ; (2) après le
+  redéploiement 1.0.160 : répondre à nouveau au message WhatsApp depuis le
+  téléphone parent ; (3) ouvrir https://api.academiahelm.com/api/whatsapp/
+  webhook/diagnostic (ou me le demander) : un eventKey « meta.incoming:… »
+  doit apparaître ; la réponse auto correcte « …au numéro de l'école. » part
+  une fois par 24 h ; (4) Helm Connect (web rail + mobile Connect) → la
+  conversation du parent apparaît avec son message.
+- À SURVEILLER : si le diagnostic montre incoming: présents et inbox vide,
+  les nouveaux logs [WHATSAPP IN] + warnings tracés donneront la ligne exacte
+  du blocage (tenant résolu, erreur d'ingestion, erreur d'envoi auto).

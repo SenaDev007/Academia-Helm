@@ -18474,3 +18474,84 @@ Work Log:
 - FIX CODE 1.0.155 (whatsapp-quota.service.ts) — onApplicationBootstrap « valve de sécurité au boot » : au démarrage de l'API, UPDATE credits_reserved=0 pour TOUTES les souscriptions (aucune réservation ne peut être légitime après un restart — registre en mémoire) + redescend QUOTA_REACHED→ACTIVE si le solde redevient positif + log par tenant. Parse-check node --experimental-strip-types OK. Empêche toute récurrence du blocage « quota fini » après chaque déploiement.
 - (suite implémentations 2/3/4 en cours)
 
+
+## Boîte de réception WhatsApp — réponses des parents dans Helm Connect (API 1.0.156, web)
+
+Date : 2026-12-21. Objectif (directive promoteur) : « quand les parents répondent aux messages
+envoyés, on doit recevoir ces réponses dans l'application Academia Helm, dans le module Helm
+Connect ». Analyse + implémentation complète livrées (commit 2bec702fe, rebasé sur origin/main).
+
+ANALYSE PRÉALABLE :
+- Webhook Cloud existant (POST /api/whatsapp/webhook) opérationnel et signé : les réponses
+  parents étaient seulement JOURNALISÉES brutes (whatsapp_logs status=INCOMING) + STOP + réponse
+  automatique 1×/24 h — aucune boîte de réception visible ; l'ancien contrôleur
+  /communication/whatsapp-webhook avait un TODO explicite.
+- Frontend : module « Helm Connect » = /app/communication (chat plein écran), onglet inbox
+  existant = EMAIL entrant uniquement ; hook useWhatsAppLogs orphelin ; ChatGateway Socket.io
+  dispo (rooms tenant:{tenantId}) ; Guardian.phone non indexé, imports numéros non normalisés.
+- Décision : nouveaux modèles dédiés (pas de détournement de whatsapp_logs ni de la chat
+  interne), ingestion depuis le webhook Cloud LIVE déjà déployé, réponse école via fenêtre 24 h.
+
+BACKEND (api-server, API 1.0.156 — Railway) :
+1. Prisma : WhatsappConversation (unique tenantId+phone ; contactName Meta ; guardianId/nom
+   résolus RH ; studentsLabel élèves liés ; lastMessageAt/Preview/Direction ; unreadCount ;
+   OPEN/ARCHIVED) + WhatsappInboxMessage (direction IN/OUT ; type text/button/interactive/
+   image/… ; body ; providerId UNIQUE = idempotence des retries Meta ; buttonTitle ; status
+   OUT ; logId → traçabilité whatsapp_logs ; isAutoReply ; sentByName) + migration
+   20261221090000_add_whatsapp_inbox (FKs cascade, index liste/fil, unique wamid).
+   Schéma validé (prisma@7.8.0 validate → « schema is valid »).
+2. whatsapp-inbox.service.ts : ingestIncoming (conversation upsert, message idempotent P2002,
+   aperçu + unreadCount++ , résolution parent par numéro : exact E.164 → exact digits →
+   suffixe 8 chiffres sur cache mémoire 5 min des guardians du tenant + élèves liés, broadcast
+   socket) ; listConversations (recherche parent/élève/numéro/apercu, tri dernier message,
+   unreadTotal agrégé) ; listMessages (fil chronologique + window = fenêtre de service 24 h
+   calculée sur le dernier message IN) ; markRead ; getStats ; reply (VÉRIFIE la fenêtre 24 h —
+   hors fenêtre → EXPIRED_WINDOW avec consigne « renvoyer un modèle approuvé », envoi direct
+   API Cloud type text, log COMMUNICATION triggeredBy=STAFF, message OUT + broadcast) ;
+   sendAutoReply (réponse auto 1×/24 h tracée dans le fil, isAutoReply=true).
+3. whatsapp-inbox.controller.ts (@Controller('whatsapp/inbox'), pattern @Public+tenantId du
+   module) : GET conversations | conversations/:id | conversations/:id/messages | stats ;
+   POST conversations/:id/read | conversations/:id/reply.
+4. Webhook enrichi (whatsapp-cloud-webhook.controller) : handleIncoming ingère TOUT message
+   entrant dans l'inbox (text/bouton/interactif/médias — WA_NAME du contact transmis), la
+   réponse auto passe par inbox.sendAutoReply (elle apparaît donc dans le fil), sendFreeText
+   déplacé vers le service ; la logique STOP/crédits/statuts de la session parallèle (131026 →
+   whatsapp_invalid_numbers) fusionnée proprement (rebase 6264f3b04).
+5. ChatGateway.broadcastWhatsAppInbox : événements whatsapp:inbox:new (badge/preview) et
+   whatsapp:inbox:message (fil ouvert) émis sur la room tenant:{tenantId} du staff connecté.
+
+FRONTEND (web-app — Vercel) :
+6. BFF catch-all /api/communication/whatsapp-inbox/[[...path]] (GET/POST → NestJS,
+   tenantId injecté du cookie x-tenant-id, propagation du code métier EXPIRED_WINDOW/META_ERROR
+   pour un message clair côté UI).
+7. Hook useWhatsAppInbox.ts (react-query, pattern useWhatsAppLogs) : conversations (poll 10 s,
+   focus-aware), messages (poll 10 s), stats, useMarkConversationRead, useReplyConversation.
+8. Page /app/communication/whatsapp-inbox (+loading) : en-tête sombre parité module (compteurs
+   conversations/reçues 24 h/réponses 24 h + badge global non-lus) ; liste 2 colonnes (recherche
+   parent/élève/numéro, filtres Toutes/Ouvertes/Archivées, avatars initiales, aperçu, badge
+   non-lus) ; fil de discussion (bulles IN/OUT vertes WhatsApp, groupes par jour, puce
+   « Réponse au bouton » pour les quick replies, badge « auto » pour la réponse automatique,
+   signature du staff), bandeau fenêtre 24 h (vert : temps restant ; ambre : expirée + consigne
+   modèle), zone de réponse (Entrée pour envoyer, disabled hors fenêtre, erreurs explicites),
+   responsive mobile (liste ↔ fil) ; auto-scroll du fil.
+9. Points d'entrée : carte « Réponses WhatsApp » (Nouveau) en tête du dashboard communication ;
+   panneau du chat WhatsAppChat renommé « Administration & WhatsApp » avec le lien émeraude
+   Réponses WhatsApp ; page-names.ts + module-precache.service.ts.
+
+VÉRIFICATIONS :
+- Syntaxe : script wa_inbox_tsc_check.js (typescript 5.6.3, baseline modules sandbox) →
+  0 erreur réelle sur 6 fichiers API + 8 fichiers web (re-vérifié après rebase).
+- Production avant déploiement : hub.challenge sonde → 403 (endpoint webhook vivant, token
+  exigé) ; POST sans signature → 401 (mode LIVE, Meta signe) ; /whatsapp/inbox/stats → 404
+  (pas encore déployé au moment du commit).
+- Git : rebase sur origin/main (session parallèle : envoi groupé bulletins + filtre contacts +
+  valve quota 1.0.155) — conflit unique package.json résolu (API 1.0.156), fusion vérifiée
+  ligne par ligne sur webhook/module/schema/gateway. Push 2bec702fe → Railway + Vercel.
+- Migration Prisma : appliquée automatiquement au boot Railway (docker-entrypoint.sh →
+  npx prisma migrate deploy).
+
+RÈGLES META RESPECTÉES : réponse libre UNIQUEMENT dans la fenêtre de service 24 h après le
+dernier message du parent (messages de service gratuits, aucun crédit réservé) ; hors fenêtre,
+consigne explicite de renvoyer un modèle approuvé via le flux d'envoi normal — jamais de
+contournement (CDC §2.3, §12.10) ; idempotence wamid (retries Meta) ; STOP traité avant
+tout enregistrement de conversation ouvert ; tenants résolus par optin/whatsapp_logs.

@@ -10,11 +10,12 @@
  * ============================================================================
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
   Users, Plus, Search, Mail, Phone, Star, Heart, Loader2, User,
   Edit2, Trash2, X, Check, Shield, ChevronLeft, ChevronRight,
   KeyRound, UserCheck, Send, ExternalLink, UsersRound, Link2, Ban,
+  Baby, BookOpen, GraduationCap, LayoutGrid, School,
 } from 'lucide-react';
 import { useModuleContext } from '@/hooks/useModuleContext';
 import { studentsService } from '@/services/students.service';
@@ -29,6 +30,10 @@ import { cn } from '@/lib/utils';
 //    SMS Termii n'est plus fonctionnel → bouton GRISÉ ; l'email part de la
 //    boîte de l'école (SMTP au nom de l'école, comme le module RH).
 import { GmailIcon, SmsIcon, WhatsAppIcon } from '@/components/finance/OfficialIcons';
+// ⭐ déc. 2026 — périmètre de niveau résolu côté serveur (AccessScopeService) et
+//    persisté au login/bootstrap. Utilisé en double filtre d'affichage des
+//    cartes de niveaux (l'ENFORCEMENT réel reste serveur : AccessScopeGuard).
+import { getUserScope } from '@/lib/auth/user-scope';
 
 interface Guardian {
   id: string;
@@ -57,6 +62,35 @@ interface StudentWithGuardians {
   matricule?: string;
   photoUrl?: string | null;
   studentGuardians: StudentGuardian[];
+  // ⭐ déc. 2026 — champs retournés par le backend (include schoolLevel +
+  //    studentEnrollments.class) : utilisés pour compter par niveau / classe.
+  schoolLevel?: { id: string; name: string; code?: string } | null;
+  schoolLevelId?: string | null;
+  studentEnrollments?: Array<{
+    id: string;
+    classId?: string | null;
+    class?: { id: string; name: string; code?: string } | null;
+    status?: string;
+  }>;
+}
+
+/** ⭐ déc. 2026 — classe du périmètre (BFF /api/all-classes, scope appliqué) */
+interface ClassRow {
+  id: string;
+  name: string;
+  code?: string | null;
+  schoolLevelId?: string | null;
+  schoolLevel?: { id: string; name: string; code?: string } | null;
+  /** Effectif SQL exact (classes.repository.ts — comptage enrollments année). */
+  studentCount?: number;
+}
+
+/** ⭐ déc. 2026 — carte de niveau scolaire (groupement des classes) */
+interface LevelCard {
+  id: string;
+  name: string;
+  code?: string;
+  classes: ClassRow[];
 }
 
 interface GuardianForm {
@@ -80,7 +114,11 @@ interface AccountActionResult {
 }
 
 export default function StudentFamiliesContent() {
-  const { academicYear, schoolLevel } = useModuleContext();
+  // ⭐ déc. 2026 (navigation cartes) — `schoolLevel` du header n'est plus le
+  //    filtre source de cet onglet : la navigation par cartes Niveau → Classe
+  //    le remplace. Le périmètre de niveau est celui de l'utilisateur
+  //    (résolu par le serveur, AccessScopeService + BFF /api/all-classes).
+  const { academicYear } = useModuleContext();
   const [students, setStudents] = useState<StudentWithGuardians[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -113,6 +151,27 @@ export default function StudentFamiliesContent() {
   //    responsables sont tous dotés d'un compte — cibles de l'« Envoi
   //    multiple des identifiants » une fois les comptes créés.
   const [showCreatedAccounts, setShowCreatedAccounts] = useState(false);
+  // ═══════════════════════════════════════════════════════════════════════
+  // ⭐ déc. 2026 (demande promoteur) — NAVIGATION HIÉRARCHIQUE PAR CARTES :
+  //    Niveaux (maternel / primaire / secondaire) → Classes du niveau →
+  //    Liste (familles OU création de compte). On est ainsi CERTAIN que
+  //    chaque classe est couverte : les cartes proviennent des classes
+  //    réelles du périmètre (BFF /api/all-classes, scope serveur appliqué —
+  //    promoteur = tout ; secrétaire/secrétaire-comptable/directeur de
+  //    niveau = uniquement ses niveaux, même double casquette gérée par
+  //    AccessScopeService côté backend).
+  const [navView, setNavView] = useState<'levels' | 'classes' | 'list'>('levels');
+  const [selectedLevel, setSelectedLevel] = useState<LevelCard | null>(null);
+  const [selectedClass, setSelectedClass] = useState<{ id: string; name: string } | null>(null);
+  const [allClasses, setAllClasses] = useState<ClassRow[]>([]);
+  const [classesLoading, setClassesLoading] = useState(false);
+  const [classSearch, setClassSearch] = useState('');
+  // ⭐ Version de refresh : les compteurs par carte (élèves chargés avec
+  //    guardians) sont invalidés après toute création/renvoi/CRUD responsable.
+  const [classListTick, setClassListTick] = useState(0);
+  // ⭐ déc. 2026 — TOUS les élèves de la CLASSE sélectionnée (vue « liste » du
+  //    sous-onglet Création de compte) — chargés limit=200, classe complète.
+  const [classStudentsAll, setClassStudentsAll] = useState<StudentWithGuardians[]>([]);
   const [bulkResult, setBulkResult] = useState<{
     action: 'create' | 'resend';
     summary: { total: number; created: number; sent: number; failed: number; skipped: number };
@@ -136,23 +195,33 @@ export default function StudentFamiliesContent() {
     guardiansWithoutAccount: 0,
   });
 
-  // ⭐ Bug fix : reset currentPage à 1 quand la recherche change.
+  // ⭐ Bug fix : reset currentPage à 1 quand la recherche/classe/sous-onglet change.
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm]);
+  }, [searchTerm, selectedClass?.id, activeSubTab]);
+
+  // ⭐ Reset de la navigation cartes au changement d'année scolaire.
+  useEffect(() => {
+    setNavView('levels');
+    setSelectedLevel(null);
+    setSelectedClass(null);
+  }, [academicYear?.id]);
 
   // ⭐ Bug fix : recharger au changement de page/recherche (debounce 250ms sur search).
+  //    ⭐ déc. 2026 : la liste paginée n'existe qu'en vue « liste » (après
+  //    sélection d'une classe) — les vues cartes n'en ont pas besoin.
   useEffect(() => {
     if (!academicYear) return;
+    if (navView !== 'list') { setIsLoading(false); return; }
     const timeout = setTimeout(() => {
       loadData();
     }, searchTerm ? 250 : 0);
     return () => clearTimeout(timeout);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [academicYear, schoolLevel, currentPage, searchTerm]);
+  }, [academicYear, navView, selectedClass?.id, currentPage, searchTerm]);
 
   // ⭐ KPIs : fetch séparée (limit=200, sans pagination) pour avoir les vrais
-  // compteurs agrégés par guardian. Rechargée quand l'année/niveau/recherche change.
+  // compteurs agrégés par guardian. Rechargée quand l'année/recherche change.
   useEffect(() => {
     if (!academicYear) return;
     const timeout = setTimeout(() => {
@@ -160,7 +229,67 @@ export default function StudentFamiliesContent() {
     }, searchTerm ? 250 : 0);
     return () => clearTimeout(timeout);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [academicYear, schoolLevel, searchTerm]);
+  }, [academicYear, searchTerm]);
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // ⭐ déc. 2026 — Chargement des CLASSES du périmètre (BFF /api/all-classes).
+  //    Le BFF applique le périmètre serveur : comptes transverses (promoteur)
+  //    → toutes les classes ; comptes restreints (secrétaire, secrétaire
+  //    comptable, directeur…) → uniquement les classes de leurs niveaux.
+  //    Chaque classe porte `studentCount` (effectif SQL exact).
+  // ═══════════════════════════════════════════════════════════════════════
+  useEffect(() => {
+    if (!academicYear?.id) return;
+    let cancelled = false;
+    setClassesLoading(true);
+    fetch(`/api/all-classes?academicYearId=${encodeURIComponent(academicYear.id)}`, {
+      credentials: 'include',
+      cache: 'no-store',
+    })
+      .then(res => (res.ok ? res.json() : []))
+      .then(data => {
+        if (cancelled) return;
+        setAllClasses(Array.isArray(data) ? data : []);
+      })
+      .catch(() => { if (!cancelled) setAllClasses([]); })
+      .finally(() => { if (!cancelled) setClassesLoading(false); });
+    return () => { cancelled = true; };
+  }, [academicYear?.id]);
+
+  // ⭐ déc. 2026 — Vue « liste » du sous-onglet Création de compte : charger
+  //    TOUS les élèves de la CLASSE sélectionnée (pagination complète) pour
+  //    que les compteurs et la génération multiple portent sur la classe
+  //    entière — les VRAIS nombres de la classe.
+  useEffect(() => {
+    if (!academicYear?.id) return;
+    if (navView !== 'list' || !selectedClass?.id) { return; }
+    let cancelled = false;
+    (async () => {
+      const all: StudentWithGuardians[] = [];
+      let page = 1;
+      let totalPages = 1;
+      try {
+        do {
+          const data = await studentsService.getAll({
+            academicYearId: academicYear.id,
+            classId: selectedClass.id,
+            includeGuardians: 'true',
+            limit: '200',
+            page: String(page),
+          });
+          const list: StudentWithGuardians[] = Array.isArray(data) ? data : (data?.data || []);
+          all.push(...list);
+          totalPages = !Array.isArray(data) && data?.totalPages ? Number(data.totalPages) : 1;
+          page += 1;
+        } while (page <= totalPages && page <= 10 && all.length > 0);
+        if (!cancelled) setClassStudentsAll(all);
+      } catch {
+        if (!cancelled) setClassStudentsAll([]);
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [academicYear?.id, navView, selectedClass?.id, classListTick]);
 
   const loadData = async () => {
     if (!academicYear) return;
@@ -169,17 +298,13 @@ export default function StudentFamiliesContent() {
       // ⭐ Bug fix : passer page/limit/search au backend pour la vraie pagination.
       // L'ancien code ne passait pas page/limit (récupérait 50 par défaut) et
       // la pagination côté UI ne faisait que slice() sans re-fetch.
-      // ⭐ FIX 2026-11-15 « Famille vide pour les profils restreints » : ne
-      //    JAMAIS envoyer la sentinelle 'ALL' (option virtuelle « Mon
-      //    périmètre / Tous les niveaux ») en query schoolLevelId —
-      //    AccessScopeGuard la rejette en 403 pour les comptes restreints
-      //    (directrice Mat+Pri…) → liste + KPIs Familles vides. Sans niveau
-      //    explicite, le périmètre serveur s'applique.
-      const familyLevelId =
-        schoolLevel?.id && schoolLevel.id !== 'ALL' ? schoolLevel.id : '';
+      // ⭐ déc. 2026 (navigation cartes) : le filtre est la CLASSE sélectionnée
+      //    (cartes Niveaux → Classes → Liste) — plus le niveau du header.
+      //    Sans classe (fallback école sans classes configurées), pas de filtre
+      //    : le périmètre serveur s'applique aux comptes restreints.
       const data = await studentsService.getAll({
         academicYearId: academicYear.id,
-        schoolLevelId: familyLevelId,
+        classId: selectedClass?.id || '',
         includeGuardians: 'true',
         page: String(currentPage),
         limit: String(PAGE_SIZE),
@@ -198,29 +323,43 @@ export default function StudentFamiliesContent() {
   };
 
   /**
-   * ⭐ Charge tous les élèves (limit=200, max backend) pour calculer les KPIs
-   * agrégés par guardian. Pas de pagination ici — on veut le vrai total.
+   * ⭐ Charge les élèves du périmètre pour calculer les KPIs agrégés par
+   * guardian. ⭐ déc. 2026 : PAGINATION COMPLÈTE (boucle sur toutes les
+   * pages, limit=200 max backend) — une école peut dépasser 200 élèves
+   * (ex: 767 élèves / 27 classes) et les compteurs de cartes (familles,
+   * responsables sans compte) doivent être EXACTS. Garde-fou anti-boucle :
+   * 50 pages (10 000 élèves).
    * Cette fonction est debouncée via le useEffect ci-dessus.
    */
   const loadKpiStats = async () => {
     if (!academicYear) return;
     try {
-      // ⭐ FIX 2026-11-15 : idem loadData — jamais la sentinelle 'ALL' en query
-      //    (403 AccessScopeGuard pour les profils restreints → KPIs à zéro).
-      const familyLevelId =
-        schoolLevel?.id && schoolLevel.id !== 'ALL' ? schoolLevel.id : '';
-      const data = await studentsService.getAll({
-        academicYearId: academicYear.id,
-        schoolLevelId: familyLevelId,
-        includeGuardians: 'true',
-        limit: '200',
-        ...(searchTerm.trim() ? { search: searchTerm.trim() } : {}),
-      });
-      const allStudents: StudentWithGuardians[] = Array.isArray(data) ? data : (data?.data || []);
-      // ⭐ 15/11/2026 — liste complète (limit=200) également stockée pour le
-      //    sous-onglet « Création de compte » : la liste cible n'est PLUS
-      //    paginée par 24 — on veut TOUS les responsables sans compte d'un
-      //    coup (génération multiple).
+      // ⭐ FIX 2026-11-15 : ne JAMAIS envoyer la sentinelle 'ALL' en query
+      //    (403 AccessScopeGuard pour les profils restreints).
+      // ⭐ déc. 2026 (navigation cartes) : PLUS de filtre niveau du header —
+      //    on charge le périmètre complet de l'utilisateur (serveur-enforced)
+      //    pour alimenter les compteurs de TOUTES les cartes (niveaux +
+      //    classes). Le filtrage par niveau/classe est fait côté client.
+      const allStudents: StudentWithGuardians[] = [];
+      let page = 1;
+      let totalPages = 1;
+      do {
+        const data = await studentsService.getAll({
+          academicYearId: academicYear.id,
+          includeGuardians: 'true',
+          limit: '200',
+          page: String(page),
+          ...(searchTerm.trim() ? { search: searchTerm.trim() } : {}),
+        });
+        const list: StudentWithGuardians[] = Array.isArray(data) ? data : (data?.data || []);
+        allStudents.push(...list);
+        totalPages = !Array.isArray(data) && data?.totalPages ? Number(data.totalPages) : 1;
+        page += 1;
+      } while (page <= totalPages && page <= 50 && allStudents.length > 0);
+      // ⭐ 15/11/2026 — liste complète également stockée pour le sous-onglet
+      //    « Création de compte » : la liste cible n'est PLUS paginée par 24 —
+      //    on veut TOUS les responsables sans compte d'un coup (génération
+      //    multiple). Sans classe sélectionnée, cette liste alimente la vue.
       setKpiStudents(allStudents);
       setKpiStats({
         totalGuardians: allStudents.reduce((sum, s) => sum + (s.studentGuardians?.length || 0), 0),
@@ -263,6 +402,85 @@ export default function StudentFamiliesContent() {
   // ⭐ nov. 2026 — KPI du sous-onglet « Création de compte »
   const guardiansWithoutAccountKpi = kpiStats.guardiansWithoutAccount;
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // ⭐ déc. 2026 — HELPERS DE LA NAVIGATION CARTES (Niveaux → Classes → Liste)
+  // ═══════════════════════════════════════════════════════════════════════
+
+  /** Poids de tri canonique des niveaux : Maternelle → Primaire → Secondaire. */
+  const LEVEL_SORT_WEIGHT = (name: string, code?: string) => {
+    const s = `${code || ''} ${name}`.trim().toUpperCase();
+    if (s.startsWith('MAT') || s.includes('MATERN')) return 0;
+    if (s.startsWith('PRI') || s.includes('PRIMA')) return 1;
+    if (s.startsWith('SEC') || s.includes('SECON')) return 2;
+    return 3;
+  };
+
+  /** Visuel par niveau (même code couleur que les listes de classes). */
+  const getLevelVisual = (name: string, code?: string) => {
+    const s = `${code || ''} ${name}`.trim().toUpperCase();
+    if (s.startsWith('MAT') || s.includes('MATERN')) {
+      return { icon: <Baby className="w-5 h-5 text-pink-600" />, bg: 'bg-pink-100', ring: 'group-hover:ring-pink-200' };
+    }
+    if (s.startsWith('SEC') || s.includes('SECON')) {
+      return { icon: <GraduationCap className="w-5 h-5 text-purple-600" />, bg: 'bg-purple-100', ring: 'group-hover:ring-purple-200' };
+    }
+    return { icon: <BookOpen className="w-5 h-5 text-blue-600" />, bg: 'bg-blue-100', ring: 'group-hover:ring-blue-200' };
+  };
+
+  /** Cartes de niveaux = niveaux RÉELS du périmètre, dérivés des classes.
+   *  Périmètre appliqué par le BFF /api/all-classes (scope serveur) puis
+   *  doublé côté client avec getUserScope().levelIds (robustesse —
+   *  l'enforcement réel reste serveur via AccessScopeGuard). */
+  const levelCards = useMemo<LevelCard[]>(() => {
+    const scope = getUserScope();
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const allowedIds =
+      scope && scope.allLevels === false && Array.isArray(scope.levelIds) && scope.levelIds.length > 0
+        ? new Set(scope.levelIds.filter((id) => uuidRe.test(id)))
+        : null;
+    const map = new Map<string, LevelCard>();
+    for (const c of allClasses) {
+      const lvlId = c?.schoolLevelId || c?.schoolLevel?.id;
+      if (!lvlId || !c?.id) continue;
+      if (allowedIds && !allowedIds.has(lvlId)) continue;
+      if (!map.has(lvlId)) {
+        map.set(lvlId, {
+          id: lvlId,
+          name: c.schoolLevel?.name || 'Niveau',
+          code: c.schoolLevel?.code || undefined,
+          classes: [],
+        });
+      }
+      map.get(lvlId)!.classes.push(c);
+    }
+    const cards = [...map.values()];
+    for (const card of cards) {
+      card.classes.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'fr', { numeric: true }));
+    }
+    return cards.sort((a, b) => LEVEL_SORT_WEIGHT(a.name, a.code) - LEVEL_SORT_WEIGHT(b.name, b.code));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allClasses]);
+
+  /** Classes du niveau sélectionné (avec filtre texte local). */
+  const levelClasses = useMemo(
+    () => (selectedLevel ? levelCards.find(l => l.id === selectedLevel.id)?.classes ?? [] : []),
+    [levelCards, selectedLevel],
+  );
+  const levelClassesFiltered = useMemo(() => {
+    const q = classSearch.trim().toLowerCase();
+    if (!q) return levelClasses;
+    return levelClasses.filter(c => `${c.name || ''} ${c.code || ''}`.toLowerCase().includes(q));
+  }, [levelClasses, classSearch]);
+
+  /** L'élève est-il inscrit dans la classe donnée (enrollment officiel) ? */
+  const studentInClass = (s: StudentWithGuardians, classId: string) =>
+    (s.studentEnrollments || []).some(e => (e?.class?.id || e?.classId) === classId);
+
+  /** Source des élèves pour le sous-onglet Création de compte :
+   *  - classe sélectionnée → fetch dédié (classe complète, limit=200) ;
+   *  - sinon → fetch périmètre (kpiStudents, limit=200). */
+  const accountsSourceStudents = selectedClass?.id ? classStudentsAll : kpiStudents;
+
   // ═══════════════════════════════════════════════════════════════════
   // ⭐ 15/11/2026 (retour promoteur) — FILTRE du sous-onglet « Création de
   //    compte » : UNIQUEMENT les élèves qui ONT des responsables dont le
@@ -270,8 +488,10 @@ export default function StudentFamiliesContent() {
   //    EXCLUS de la liste (statistique « Sans parent » uniquement — ils sont
   //    retournables dans le sous-onglet « Responsables ») ; dès qu'on leur
   //    associe un responsable, ils apparaissent ici pour créer le compte.
+  //    ⭐ déc. 2026 : source filtrée par CLASSE sélectionnée (navigation
+  //    cartes) — dans une classe, on voit les VRAIS nombres de la classe.
   // ═══════════════════════════════════════════════════════════════
-  const accountsTargetStudents = kpiStudents.filter(s => {
+  const accountsTargetStudents = accountsSourceStudents.filter(s => {
     const guardians = s.studentGuardians || [];
     if (guardians.length === 0) return false; // sans responsable → statistique seule
     if (!showCreatedAccounts) {
@@ -363,6 +583,7 @@ export default function StudentFamiliesContent() {
       });
       loadData();
       loadKpiStats(); // rafraîchir userId + compteurs (badge « N sans compte »)
+      setClassListTick(t => t + 1); // ⭐ rafraîchir la classe complète (compteurs cartes)
     } catch (e: any) {
       toast({ title: 'Erreur', description: e?.message || 'Échec de la génération multiple', variant: 'error' });
     } finally {
@@ -458,6 +679,7 @@ export default function StudentFamiliesContent() {
       setEditingGuardianJunctionId(null);
       loadData();
       loadKpiStats();
+      setClassListTick(t => t + 1); // ⭐ rafraîchir les compteurs par classe
     } catch (e: any) {
       toast({ title: 'Erreur', description: e.message, variant: 'error' });
     } finally {
@@ -472,6 +694,7 @@ export default function StudentFamiliesContent() {
       toast({ title: '✅ Responsable supprimé', variant: 'success' });
       loadData();
       loadKpiStats(); // ⭐ Recharger aussi les KPIs
+      setClassListTick(t => t + 1); // ⭐ rafraîchir les compteurs par classe
     } catch (e: any) {
       toast({ title: 'Erreur', description: e.message, variant: 'error' });
     }
@@ -565,6 +788,7 @@ export default function StudentFamiliesContent() {
         });
       }
       loadData(); // rafraîchir userId des guardians
+      setClassListTick(t => t + 1); // ⭐ rafraîchir la classe complète (compteurs cartes)
     } catch (e: any) {
       toast({ title: 'Erreur', description: e?.message || 'Échec de la création du compte parent', variant: 'error' });
     } finally {
@@ -767,6 +991,45 @@ export default function StudentFamiliesContent() {
     });
   };
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // ⭐ déc. 2026 — COMPTEURS DES CARTES (niveaux / classes)
+  //    - Élèves : effectif SQL exact (studentCount, comptage enrollments
+  //      backend) — fiable même au-delà de 200 élèves.
+  //    - Familles / responsables sans compte : calculés sur les élèves
+  //      chargés avec guardians (limit=200 au périmètre) — mêmes limites que
+  //      les KPIs existants. Dans une classe (vue liste), un fetch dédié
+  //      limit=200 sur la classe seule garantit les vrais nombres.
+  // ═══════════════════════════════════════════════════════════════════════
+  const levelCardMeta = (card: LevelCard) => {
+    const studentsTotal = card.classes.reduce((sum, c) => sum + (c.studentCount || 0), 0);
+    const levelStudents = kpiStudents.filter(
+      s => ((s as any).schoolLevel?.id || (s as any).schoolLevelId) === card.id,
+    );
+    const families = levelStudents.length;
+    const withoutAccount = levelStudents.reduce(
+      (sum, s) => sum + (s.studentGuardians?.filter(sg => !sg.guardian.userId).length || 0), 0,
+    );
+    const toCreate = levelStudents.filter(
+      s => (s.studentGuardians || []).length > 0 && s.studentGuardians.some(sg => !sg.guardian.userId),
+    ).length;
+    return { studentsTotal, families, withoutAccount, toCreate };
+  };
+  const classCardMeta = (c: ClassRow) => {
+    const studentsTotal = c.studentCount || 0;
+    const classStudents = kpiStudents.filter(s => studentInClass(s, c.id));
+    // Familles = élèves de la classe ayant au moins un responsable associé
+    // (les élèves sans responsable sont comptés à part — « Sans parent »).
+    const families = classStudents.filter(s => (s.studentGuardians || []).length > 0).length;
+    const withoutParent = classStudents.filter(s => !(s.studentGuardians || []).length).length;
+    const withoutAccount = classStudents.reduce(
+      (sum, s) => sum + (s.studentGuardians?.filter(sg => !sg.guardian.userId).length || 0), 0,
+    );
+    const toCreate = classStudents.filter(
+      s => (s.studentGuardians || []).length > 0 && s.studentGuardians.some(sg => !sg.guardian.userId),
+    ).length;
+    return { studentsTotal, families, withoutParent, withoutAccount, toCreate };
+  };
+
   return (
     <div className="flex flex-col h-full space-y-4 animate-in fade-in duration-500">
       {/* ⭐ nov. 2026 — Sous-onglets de l'onglet Famille : « Responsables »
@@ -844,6 +1107,199 @@ export default function StudentFamiliesContent() {
         )}
       </div>
 
+      {/* ═══════════════════════════════════════════════════════════════════
+          ⭐ déc. 2026 (demande promoteur) — NAVIGATION HIÉRARCHIQUE PAR CARTES
+          Niveau (maternel / primaire / secondaire) → Classe → Liste.
+          - Les cartes proviennent des CLASSES RÉELLES du périmètre
+            (BFF /api/all-classes, scope serveur appliqué) : on est certain
+            que chaque classe est couverte, familles et comptes.
+          - Filtrage par rôle : promoteur (même double casquette directeur) →
+            toutes les cartes ; secrétaire / secrétaire comptable / directeur
+            d'un sous-ensemble → uniquement les cartes de ses niveaux
+            (AccessScopeService côté backend + getUserScope côté client).
+          ═══════════════════════════════════════════════════════════════════ */}
+      <div className="bg-white p-2.5 rounded-xl border border-slate-200 shadow-sm flex items-center gap-1.5 flex-wrap">
+        <button
+          onClick={() => { setNavView('levels'); setSelectedClass(null); }}
+          className={cn(
+            'flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg transition',
+            navView === 'levels' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100',
+          )}
+        >
+          <LayoutGrid className="w-3.5 h-3.5" /> Niveaux
+        </button>
+        {selectedLevel && (
+          <>
+            <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+            <button
+              onClick={() => { setNavView('classes'); setSelectedClass(null); }}
+              className={cn(
+                'flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg transition min-w-0',
+                navView === 'classes' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100',
+              )}
+            >
+              <School className="w-3.5 h-3.5 shrink-0" /> <span className="truncate max-w-[180px]">{selectedLevel.name}</span>
+            </button>
+          </>
+        )}
+        {selectedClass && navView === 'list' && (
+          <>
+            <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+            <span className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg bg-slate-800 text-white min-w-0">
+              <BookOpen className="w-3.5 h-3.5 shrink-0" /> <span className="truncate max-w-[200px]">{selectedClass.name}</span>
+            </span>
+          </>
+        )}
+        <span className="ml-auto text-[10px] text-slate-400 hidden sm:block">
+          {activeSubTab === 'guardians' ? 'Familles par classe' : 'Comptes parents par classe'}
+        </span>
+      </div>
+
+      {navView === 'levels' ? (
+        /* ─── ÉTAPE 1 : cartes des niveaux scolaires du périmètre ─── */
+        classesLoading ? (
+          <div className="flex items-center justify-center py-12"><Loader2 className="w-8 h-8 text-blue-500 animate-spin" /></div>
+        ) : levelCards.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-12 text-slate-400 bg-white rounded-xl border border-slate-200 shadow-sm">
+            <School className="w-12 h-12 mb-3 opacity-20" />
+            <p className="text-sm">Aucune classe configurée pour votre périmètre</p>
+            <p className="text-xs mt-1 mb-4">Créez les classes dans Paramètres → Structure pédagogique pour activer la navigation par classe.</p>
+            <button
+              onClick={() => setNavView('list')}
+              className="px-4 py-2 text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition"
+            >
+              Afficher toutes les familles (sans navigation par classe)
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {levelCards.map(card => {
+              const meta = levelCardMeta(card);
+              const visual = getLevelVisual(card.name, card.code);
+              return (
+                <button
+                  key={card.id}
+                  onClick={() => { setSelectedLevel(card); setNavView('classes'); setClassSearch(''); }}
+                  className="bg-white rounded-xl border border-slate-200 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all p-4 text-left group"
+                >
+                  <div className="flex items-center justify-between mb-3">
+                    <div className={cn('p-2.5 rounded-xl', visual.bg)}>{visual.icon}</div>
+                    <span className="text-[10px] font-bold uppercase text-slate-400 tracking-wide">Niveau scolaire</span>
+                  </div>
+                  <p className="text-base font-bold text-slate-900 group-hover:text-blue-700 transition truncate">{card.name}</p>
+                  <div className="grid grid-cols-3 gap-2 mt-3">
+                    <div className="rounded-lg bg-slate-50 px-2 py-1.5 text-center">
+                      <p className="text-sm font-bold text-slate-900">{card.classes.length}</p>
+                      <p className="text-[9px] uppercase text-slate-400">Classe(s)</p>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 px-2 py-1.5 text-center">
+                      <p className="text-sm font-bold text-slate-900">{meta.studentsTotal}</p>
+                      <p className="text-[9px] uppercase text-slate-400">Élève(s)</p>
+                    </div>
+                    {activeSubTab === 'accounts' ? (
+                      <div className={cn('rounded-lg px-2 py-1.5 text-center', meta.withoutAccount > 0 ? 'bg-rose-50' : 'bg-slate-50')}>
+                        <p className={cn('text-sm font-bold', meta.withoutAccount > 0 ? 'text-rose-600' : 'text-slate-900')}>{meta.withoutAccount}</p>
+                        <p className="text-[9px] uppercase text-slate-400">Sans compte</p>
+                      </div>
+                    ) : (
+                      <div className="rounded-lg bg-blue-50 px-2 py-1.5 text-center">
+                        <p className="text-sm font-bold text-slate-900">{meta.families}</p>
+                        <p className="text-[9px] uppercase text-slate-400">Famille(s)</p>
+                      </div>
+                    )}
+                  </div>
+                  <div className="mt-3 flex items-center gap-1 text-[11px] font-semibold text-blue-600">
+                    Voir les classes <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )
+      ) : navView === 'classes' ? (
+        /* ─── ÉTAPE 2 : cartes des classes du niveau sélectionné ─── */
+        classesLoading ? (
+          <div className="flex items-center justify-center py-12"><Loader2 className="w-8 h-8 text-blue-500 animate-spin" /></div>
+        ) : (
+          <>
+            <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center gap-2">
+              <p className="text-xs font-bold text-slate-700">
+                Classes — <span className="text-blue-700">{selectedLevel?.name}</span>
+              </p>
+              <span className="text-[10px] text-slate-400">
+                Sélectionnez une classe pour afficher {activeSubTab === 'guardians' ? 'les familles' : 'les comptes à créer'}
+              </span>
+              <div className="relative ml-auto w-full sm:w-56">
+                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+                <input
+                  type="text" placeholder="Rechercher une classe..."
+                  value={classSearch} onChange={(e) => setClassSearch(e.target.value)}
+                  className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-xs"
+                />
+              </div>
+            </div>
+            {levelClassesFiltered.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-12 text-slate-400 bg-white rounded-xl border border-slate-200 shadow-sm">
+                <BookOpen className="w-12 h-12 mb-3 opacity-20" />
+                <p className="text-sm">Aucune classe {classSearch.trim() ? `« ${classSearch.trim()} »` : ''} dans ce niveau</p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {levelClassesFiltered.map(c => {
+                  const meta = classCardMeta(c);
+                  return (
+                    <button
+                      key={c.id}
+                      onClick={() => { setSelectedClass({ id: c.id, name: c.name }); setNavView('list'); }}
+                      className="bg-white rounded-xl border border-slate-200 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all p-4 text-left group"
+                    >
+                      <div className="flex items-center justify-between mb-2">
+                        <div className="p-2 rounded-lg bg-blue-100"><BookOpen className="w-4 h-4 text-blue-600" /></div>
+                        {c.code && <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 uppercase">{c.code}</span>}
+                      </div>
+                      <p className="text-sm font-bold text-slate-900 group-hover:text-blue-700 transition truncate">{c.name}</p>
+                      <div className="grid grid-cols-3 gap-2 mt-3">
+                        <div className="rounded-lg bg-slate-50 px-2 py-1.5 text-center">
+                          <p className="text-sm font-bold text-slate-900">{meta.studentsTotal}</p>
+                          <p className="text-[9px] uppercase text-slate-400">Élève(s)</p>
+                        </div>
+                        {activeSubTab === 'accounts' ? (
+                          <>
+                            <div className={cn('rounded-lg px-2 py-1.5 text-center', meta.withoutAccount > 0 ? 'bg-rose-50' : 'bg-slate-50')}>
+                              <p className={cn('text-sm font-bold', meta.withoutAccount > 0 ? 'text-rose-600' : 'text-slate-900')}>{meta.withoutAccount}</p>
+                              <p className="text-[9px] uppercase text-slate-400">Sans compte</p>
+                            </div>
+                            <div className="rounded-lg bg-emerald-50 px-2 py-1.5 text-center">
+                              <p className="text-sm font-bold text-slate-900">{Math.max(0, meta.studentsTotal - meta.withoutAccount)}</p>
+                              <p className="text-[9px] uppercase text-slate-400">Avec compte</p>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="rounded-lg bg-blue-50 px-2 py-1.5 text-center">
+                              <p className="text-sm font-bold text-slate-900">{meta.families}</p>
+                              <p className="text-[9px] uppercase text-slate-400">Famille(s)</p>
+                            </div>
+                            <div className={cn('rounded-lg px-2 py-1.5 text-center', meta.withoutParent > 0 ? 'bg-rose-50' : 'bg-slate-50')}>
+                              <p className={cn('text-sm font-bold', meta.withoutParent > 0 ? 'text-rose-600' : 'text-slate-900')}>{meta.withoutParent}</p>
+                              <p className="text-[9px] uppercase text-slate-400">Sans parent</p>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                      <div className="mt-3 flex items-center gap-1 text-[11px] font-semibold text-blue-600">
+                        {activeSubTab === 'guardians' ? 'Voir les familles' : 'Voir les comptes'} <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        )
+      ) : (
+        /* ─── ÉTAPE 3 : liste détaillée de la classe sélectionnée ─── */
+      <>
       {/* Toolbar */}
       <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
         <div className="relative max-w-md">
@@ -1285,6 +1741,8 @@ export default function StudentFamiliesContent() {
         </div>
         )}
         </>
+      )}
+      </>
       )}
 
       {/* Modal Add/Edit Guardian */}

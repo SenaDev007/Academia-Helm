@@ -2,38 +2,46 @@
  * ============================================================================
  * WHATSAPP CONTACT RESOLVER — contact DYNAMIQUE par module et niveau scolaire
  * ============================================================================
- * Directive promoteur (2026-12-20) : le numéro affiché dans les modèles
- * (« WhatsApp de l'école : {{x}} » / « Appeler l'école : {{y}} ») ne doit plus
- * être le numéro générique de l'établissement mais celui du bon interlocuteur,
- * récupéré DYNAMIQUEMENT selon le module émetteur et le niveau scolaire de
- * l'élève (le module RH « connaît » qui occupe chaque poste) :
+ * Directive promoteur (2026-12-20/23) : le numéro affiché dans les modèles
+ * (« WhatsApp de l'école : {{x}} » / « Appeler l'école : {{y}} ») est celui du
+ * bon interlocuteur, récupéré DYNAMIQUEMENT selon le module émetteur et le
+ * NIVEAU SCOLAIRE DE L'ÉLÈVE — le même procédé que l'envoi des bulletins
+ * (module examen → directeur du niveau) et l'envoi des reçus (module finance
+ * → secrétaire comptable du niveau) :
  *
  *   - finance (encaissements, reçus, boutique, relances, mise en demeure)
  *       → SECRÉTAIRE COMPTABLE ou COMPTABLE du niveau scolaire de l'élève ;
- *   - students (absences, admissions, inscriptions, sanctions, identifiants,
+ *   - students (absences, admissions, inscriptions, identifiants compte parent,
  *     auto-réponse WhatsApp)
- *       → SECRÉTAIRE (ou SECRÉTAIRE COMPTABLE) du niveau scolaire de l'élève ;
- *   - exams (bulletins, examens)
- *       → DIRECTEUR / DIRECTRICE du niveau scolaire de l'élève ;
- *   - hr (candidatures, entretiens, tests, embauches, contrats…)
- *       → RECRUTEUR configuré dans l'onglet Recruteur du module RH
- *         (recruiter_profiles — promoteur ou RH dédié), sinon poste Promoteur ;
- *   - autre module ou aucun interlocuteur trouvé
- *       → null (le service central garde le numéro de l'établissement).
+ *       → SECRÉTAIRE ou SECRÉTAIRE COMPTABLE du niveau scolaire de l'élève ;
+ *   - exams (messages du service central) → DIRECTEUR du niveau ;
+ *   - hr → RECRUTEUR configuré (recruiter_profiles), sinon poste Promoteur.
  *
- * Priorité de recherche (directive promoteur 22/12 — « c'est le numéro du
- * secrétaire ou du secrétaire comptable du niveau, PAS le promoteur ») :
- *   1. poste staff AU niveau scolaire de l'élève (staff.school_level_id) ;
- *   2. ⭐ compte utilisateur du secrétariat du GROUPE de niveaux de l'élève
- *      (users.role SECRETAIRE_*_MAT_PRI / SECRETAIRE_*_SEC… — beaucoup
- *      d'écoles attribuent la fonction par RÔLE utilisateur plutôt que par
- *      poste RH ; le téléphone vient du staff homonyme) ;
- *   3. même poste staff à l'échelle de l'établissement ;
- *   4. ⭐ compte utilisateur du secrétariat sans niveau (SECRETAIRE /
- *      SECRETAIRE_COMPTABLE / SECRETARY…) ;
- *   5. ⭐ staff « Responsable Scolarité » / « Scolarité » / « Secrétariat ».
- * Aucun interlocuteur trouvé → null (le service central garde le numéro de
- * l'établissement).
+ * ⭐ 2026-12-23 (retour promoteur) — CORRECTION MAJEURE : le numéro était
+ * FIGÉ à celui du secrétaire du secondaire pour tous les niveaux. Cause : les
+ * replis « sans niveau » (postes texte établissement / rôles utilisateurs
+ * génériques) attrapaient le secrétariat SECONDaire dès que le niveau de
+ * l'élève n'avait aucun interlocuteur trouvé. La résolution est désormais
+ * STRICTEMENT SCOPÉE PAR NIVEAU, sur le modèle getAccountantSeals /
+ * school_directors (documents bulletins + reçus) :
+ *
+ *   niveau CONNU (élève MAT/PRI/SEC) :
+ *     A. affectations RH > Administration du niveau (staff_admin_assignments,
+ *        codes exact > MAT_PRI (mat/pri) > ALL) — priorité de rôle par module ;
+ *     B. poste staff AU niveau (staff.school_level_id) ;
+ *     C. compte utilisateur secrétariat du GROUPE du niveau
+ *        (SECRETAIRE_*_MAT_PRI / SECRETAIRE_*_SEC, téléphone du staff homonyme) ;
+ *     D. compte secrétariat générique NON CONTRADICT (aucune affectation RH
+ *        l'affectant à un AUTRE niveau que celui de l'élève) ;
+ *     E. identité du niveau (tenant_level_identity_profiles — secondaire ;
+ *        maternel/primaire = identité globale gérée par le service central,
+ *        comme les documents mat-pri) ;
+ *     ⇒ sinon null — le service central garde le numéro de l'école. AUCUN
+ *       repli « sans niveau » : jamais le secrétaire d'un AUTRE niveau.
+ *
+ *   niveau INCONNU (élève introuvable) : affectations ALL → génériques →
+ *     postes établissement → null.
+ *
  * Le téléphone est normalisé en E.164 via WhatsappPhoneService (multi-pays,
  * indicatif jamais codé en dur).
  * ============================================================================
@@ -41,6 +49,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
 import { WhatsappPhoneService } from './whatsapp-phone.service';
+import { resolveLevelIdentityOverlay } from '../../common/context/resolve-level-identity';
 
 export interface ContactResolution {
   /** Téléphone au format E.164 (ex. +2290195280086). */
@@ -60,7 +69,7 @@ interface PositionRule {
   none?: string[];
 }
 
-/** Règles de poste par module, dans l'ordre de priorité (directive promoteur). */
+/** Règles de poste texte par module, dans l'ordre de priorité (directive promoteur). */
 const POSITION_RULES: Record<string, PositionRule[]> = {
   // Finance & économat : secrétaire comptable d'abord, puis comptable du niveau.
   finance: [{ must: ['secretaire comptable'] }, { must: ['comptable'] }],
@@ -73,36 +82,65 @@ const POSITION_RULES: Record<string, PositionRule[]> = {
   exams: [{ must: ['directeur'] }, { must: ['directrice'] }],
 };
 
+/**
+ * ⭐ 2026-12-23 — priorité des RÔLES ADMINISTRATIFS (staff_admin_assignments.
+ * adminRole) par module — le même ordre que getAccountantSeals (reçus :
+ * SECRETAIRE_COMPTABLE avant COMPTABLE) et que la hiérarchie des bulletins
+ * (DIRECTEUR d'abord). Pour « students » le promoteur exige « le secrétaire
+ * ou le secrétaire comptable du niveau ».
+ */
+const ROLE_PRIORITY: Record<string, string[]> = {
+  finance: ['SECRETAIRE_COMPTABLE', 'COMPTABLE', 'ECONOME', 'INTENDANT'],
+  students: ['SECRETAIRE', 'SECRETAIRE_COMPTABLE', 'COMPTABLE', 'ECONOME', 'INTENDANT'],
+  exams: ['DIRECTEUR', 'DIRECTEUR_GENERAL', 'PROVISEUR', 'DIRECTEUR_DES_ETUDES', 'DIRECTEUR_ADJOINT'],
+};
+
 /** Modules qui résolvent un contact dynamique. */
 export const CONTACT_AWARE_MODULES = ['finance', 'students', 'exams', 'hr'];
 
-/**
- * ⭐ 2026-12-22 (directive promoteur) — rôles UTILISATEUR du secrétariat par
- * groupe de niveaux scolaires. Le module RH « sait » qui occupe chaque poste,
- * mais beaucoup d'écoles (dont CSP Mon Avenir Plus NDali) portent la fonction
- * sur le RÔLE du compte utilisateur (SECRETAIRE_COMPTABLE_SEC…) sans poste RH
- * équivalent. Le téléphone est retrouvé via le staff homonyme (même personne).
- */
-const SECRETARY_ROLE_LEVEL_GROUPS: Record<string, string[]> = {
-  // Maternelle + primaire (un seul secrétariat pour les deux niveaux).
-  MAT_PRI: [
-    'SECRETAIRE_MAT_PRI', 'SECRETAIRE_COMPTABLE_MAT_PRI',
-    'SECRETAIRE_MATERNELLE', 'SECRETAIRE_COMPTABLE_MATERNELLE',
-    'SECRETAIRE_PRIMAIRE', 'SECRETAIRE_COMPTABLE_PRIMAIRE',
-    'SECRETAIRE_MAT', 'SECRETAIRE_PRI',
-  ],
-  // Secondaire.
-  SEC: [
-    'SECRETAIRE_SEC', 'SECRETAIRE_COMPTABLE_SEC',
-    'SECRETAIRE_SECONDAIRE', 'SECRETAIRE_COMPTABLE_SECONDAIRE',
-  ],
-};
+/** Codes de niveaux scolaires normalisés (school_levels.code). */
+type LevelCode = 'MAT' | 'PRI' | 'SEC';
 
-/** Rôles utilisateurs du secrétariat sans niveau précis (tout niveau). */
-const SECRETARY_ROLES_GENERIC = [
-  'SECRETAIRE', 'SECRETAIRE_GENERAL', 'SECRETARY', 'SECRETARY_ACCOUNTANT',
-  'SECRETAIRE_COMPTABLE',
-];
+/** Normalise un code/name de niveau en MAT / PRI / SEC (null = inconnu). */
+function normalizeLevelCode(...values: Array<string | null | undefined>): LevelCode | null {
+  const tag = values
+    .map((v) => String(v || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''))
+    .join(' ');
+  if (!tag.trim()) return null;
+  if (tag.includes('sec')) return 'SEC';
+  if (tag.includes('mat_pri') || (tag.includes('mat') && tag.includes('pri'))) return 'PRI';
+  if (tag.includes('mat')) return 'MAT';
+  if (tag.includes('pri')) return 'PRI';
+  return null;
+}
+
+/**
+ * Groupe de codes staff_admin_assignments acceptables pour un niveau d'élève :
+ * MAT → [MAT, MAT_PRI, ALL] ; PRI → [PRI, MAT_PRI, ALL] ; SEC → [SEC, ALL]
+ * (même règle que document-seals.service getAccountantSeals/getDirectorSeals).
+ */
+function acceptableAssignmentCodes(code: LevelCode | null): string[] | null {
+  if (code === 'MAT' || code === 'PRI') return [code, 'MAT_PRI', 'ALL'];
+  if (code === 'SEC') return ['SEC', 'ALL'];
+  return null; // niveau inconnu : uniquement les affectations ALL
+}
+
+/**
+ * Groupe de niveaux porté par un RÔLE utilisateur niveau-spécifique
+ * (resolveUserRoleWithLevel : `${baseRole}_${schoolLevelCode}` avec suffixe
+ * MATERNELLE/PRIMAIRE/SECONDAIRE/MAT_PRI/MAT/PRI/SEC). Retourne le groupe
+ * ('MAT_PRI' | 'SEC' | null pour un rôle générique) — le matching se fait sur
+ * le SUFFIXE du rôle (SECRETAIRE_COMPTABLE contient « sec » sans être SEC !).
+ */
+function roleLevelGroup(role: string | null | undefined): 'MAT_PRI' | 'SEC' | null {
+  const r = String(role || '').toUpperCase();
+  if (!r.includes('SECRETAIRE') && !r.includes('COMPTABLE')) return null;
+  if (/_?MAT_PRI$/.test(r) || /_?MATERNELLE$/.test(r) || /_?PRIMAIRE$/.test(r) || /_?MAT$/.test(r) || /_?PRI$/.test(r)) {
+    return 'MAT_PRI';
+  }
+  if (/_?SEC$/.test(r) || /_?SECONDAIRE$/.test(r)) return 'SEC';
+  return null;
+}
 
 /** Poste normalisé : minuscules, sans accents, espaces compactés. */
 function normalizePosition(value: string | null | undefined): string {
@@ -119,6 +157,19 @@ function matchesRule(position: string, rule: PositionRule): boolean {
   if (!ok) return false;
   if (rule.none?.some((kw) => position.includes(kw))) return false;
   return true;
+}
+
+interface AdminAssignmentRow {
+  adminRole: string;
+  schoolLevelCode: string;
+  staffName: string;
+  staffPhone: string | null;
+}
+
+interface SecretariatUserRow {
+  name: string;
+  display: string;
+  roles: string[];
 }
 
 @Injectable()
@@ -145,43 +196,55 @@ export class WhatsAppContactResolverService {
       if (params.module === 'hr') {
         return await this.resolveRecruiter(params.tenantId);
       }
-      const rule = POSITION_RULES[params.module];
-      if (!rule) return null;
+      const rolePriority = ROLE_PRIORITY[params.module];
+      if (!rolePriority) return null;
 
-      // Niveau scolaire : fourni, ou déduit de l'élève (student.school_level_id).
-      let levelId = params.schoolLevelId || null;
-      if (!levelId && params.studentId) {
-        const student = await this.prisma.student.findUnique({
-          where: { id: params.studentId },
-          select: { schoolLevelId: true },
-        }).catch(() => null);
-        levelId = student?.schoolLevelId || null;
-      }
+      // ── Niveau scolaire de l'élève (fourni, ou déduit de l'élève) ──
+      const level = await this.resolveStudentLevel(params.tenantId, params.studentId, params.schoolLevelId);
+      const studentCode = level?.code || null;
 
-      // Ordre de recherche (directive promoteur 22/12) — jamais le promoteur
-      // tant qu'un interlocuteur du secrétariat existe :
-      //   1. poste staff AU niveau scolaire de l'élève ;
-      //   2. ⭐ user secrétariat du GROUPE de niveaux de l'élève (mat-pri / sec) ;
-      //   3. même poste staff à l'échelle de l'établissement (école avec un
-      //      seul comptable par ex.) ;
-      //   4. ⭐ user secrétariat sans niveau (SECRETAIRE / SECRETAIRE_COMPTABLE) ;
-      //   5. ⭐ staff « Responsable Scolarité » / « Scolarité » / « Secrétariat ».
-      if (levelId) {
-        const atLevel = await this.findStaffByRules(params.tenantId, rule, levelId);
+      if (level?.levelId) {
+        // ═══ NIVEAU CONNU — résolution STRICTEMENT scopée (jamais un autre
+        // niveau, jamais le promoteur tant qu'un interlocuteur existe) ═══
+
+        // A. Affectations RH > Administration du niveau (pattern reçus/bulletins).
+        const byAssign = await this.resolveByAdminAssignments(params.tenantId, studentCode, rolePriority);
+        if (byAssign) return byAssign;
+
+        // B. Poste staff AU niveau scolaire de l'élève (fiche staff scopée).
+        const atLevel = await this.findStaffByRules(params.tenantId, POSITION_RULES[params.module], level.levelId);
         if (atLevel) return atLevel;
-        const byRole = await this.resolveSecretariatByRole(params.tenantId, levelId);
+
+        // C. Compte utilisateur du secrétariat du GROUPE du niveau
+        //    (SECRETAIRE_*_MAT_PRI / SECRETAIRE_*_SEC).
+        const byRole = await this.resolveSecretariatByRole(params.tenantId, studentCode);
         if (byRole) return byRole;
+
+        // D. Compte secrétariat générique NON contradict (jamais le secrétaire
+        //    d'un AUTRE niveau : vérification des affectations RH du homonyme).
+        const byGeneric = await this.resolveGenericSecretariatUser(params.tenantId, studentCode);
+        if (byGeneric) return byGeneric;
+
+        // E. Identité du NIVEAU (tenant_level_identity_profiles — pattern
+        //    bulletins/reçus). Secondaire uniquement ici : maternel/primaire
+        //    utilise l'identité globale, gérée par le service central comme
+        //    pour les documents mat-pri.
+        const byIdentity = await this.resolveLevelIdentityContact(params.tenantId, studentCode);
+        if (byIdentity) return byIdentity;
+
+        // Aucun interlocuteur du niveau → null (numéro de l'école central).
+        // ⚠ PAS de repli « établissement » : un poste/rôle sans niveau peut
+        // appartenir à un AUTRE niveau — cause du numéro figé secondaire.
+        return null;
       }
-      const schoolWide = await this.findStaffByRules(params.tenantId, rule, null);
-      if (schoolWide) return schoolWide;
-      const byRoleGeneric = await this.resolveSecretariatByRole(params.tenantId, null);
+
+      // ═══ NIVEAU INCONNU (élève introuvable / sans niveau) ═══
+      // Affectations ALL (établissement) → users génériques → postes établissement.
+      const schoolAssign = await this.resolveByAdminAssignments(params.tenantId, null, rolePriority);
+      if (schoolAssign) return schoolAssign;
+      const byRoleGeneric = await this.resolveGenericSecretariatUser(params.tenantId, null);
       if (byRoleGeneric) return byRoleGeneric;
-      // Dernier repli du secrétariat : Responsable Scolarité / Secrétariat.
-      return await this.findStaffByRules(
-        params.tenantId,
-        [{ must: ['scolarite'] }, { must: ['secretariat'] }],
-        null,
-      );
+      return await this.findStaffByRules(params.tenantId, POSITION_RULES[params.module], null);
     } catch (e: any) {
       this.logger.warn(`resolve(${params.module}) : ${e?.message}`);
       return null;
@@ -189,94 +252,300 @@ export class WhatsAppContactResolverService {
   }
 
   /**
-   * ⭐ 2026-12-23 — résolution du secrétariat par RÔLE utilisateur.
-   * Le promoteur porte la fonction secrétariat sur les rôles users
-   * (SECRETAIRE_COMPTABLE_SEC…) et non sur le poste RH — les règles staff ne
-   * les trouvaient donc jamais et l'envoi retombait sur le numéro du
-   * promoteur. Le téléphone vient du staff homonyme (même nom normalisé).
-   * @param levelId — niveau scolaire de l'élève (null = rôles génériques
-   *        uniquement).
+   * Résout le niveau scolaire de l'élève : schoolLevelId fourni → student.
+   * school_level_id → inscription de l'année courante. Retourne l'UUID du
+   * niveau + son code normalisé (MAT/PRI/SEC).
+   */
+  private async resolveStudentLevel(
+    tenantId: string,
+    studentId?: string | null,
+    schoolLevelId?: string | null,
+  ): Promise<{ levelId: string; code: LevelCode | null } | null> {
+    try {
+      let levelId = schoolLevelId || null;
+      let code: LevelCode | null = null;
+
+      if (!levelId && studentId) {
+        const student = await this.prisma.student.findUnique({
+          where: { id: studentId },
+          select: { schoolLevelId: true, schoolLevel: { select: { code: true, name: true } } },
+        }).catch(() => null);
+        levelId = student?.schoolLevelId || null;
+        if (levelId) code = normalizeLevelCode(student?.schoolLevel?.code, student?.schoolLevel?.name);
+      }
+
+      // Repli : dernière inscription connue de l'élève (pattern receipt-finance).
+      if (!levelId && studentId) {
+        const enrollment = await this.prisma.studentEnrollment.findFirst({
+          where: { studentId, tenantId, schoolLevelId: { not: null } },
+          orderBy: { enrollmentDate: 'desc' },
+          select: { schoolLevelId: true, schoolLevel: { select: { code: true, name: true } } },
+        }).catch(() => null);
+        levelId = (enrollment as any)?.schoolLevelId || null;
+        if (levelId) {
+          code = normalizeLevelCode((enrollment as any)?.schoolLevel?.code, (enrollment as any)?.schoolLevel?.name);
+        }
+      }
+
+      if (!levelId) return null;
+      if (!code) {
+        const sl = await this.prisma.schoolLevel
+          .findUnique({ where: { id: levelId }, select: { code: true, name: true } })
+          .catch(() => null);
+        code = normalizeLevelCode(sl?.code, sl?.name);
+      }
+      return { levelId, code };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * ⭐ ÉTAPE A — affectations RH > Administration du niveau (staff_admin_
+   * assignments), MÊME PATTERN que getAccountantSeals (module finance) et le
+   * repli directeur des bulletins : codes exact > MAT_PRI (mat/pri) > ALL,
+   * puis priorité de rôle du module. Le téléphone vient du staff affecté.
+   */
+  private async resolveByAdminAssignments(
+    tenantId: string,
+    studentCode: LevelCode | null,
+    rolePriority: string[],
+  ): Promise<ContactResolution | null> {
+    const rows = await this.prisma.staffAdminAssignment.findMany({
+      where: { tenantId, isActive: true, staff: { tenantId } },
+      include: { staff: { select: { firstName: true, lastName: true, phone: true } } },
+    }).catch(() => [] as Array<{ adminRole: string; schoolLevelCode: string; staff: { firstName: string | null; lastName: string | null; phone: string | null } }>);
+
+    const acceptable = acceptableAssignmentCodes(studentCode);
+    const roleRank = (role: string): number => {
+      const idx = rolePriority.indexOf(String(role || '').toUpperCase());
+      return idx >= 0 ? idx : rolePriority.length;
+    };
+
+    // Candidats du niveau (ou ALL si niveau inconnu) avec téléphone.
+    const candidates: AdminAssignmentRow[] = [];
+    for (const a of rows as any[]) {
+      const code = String(a.schoolLevelCode || '').toUpperCase().trim();
+      const phone = a.staff?.phone;
+      if (!phone) continue;
+      if (studentCode) {
+        if (!acceptable?.includes(code)) continue;
+      } else if (code !== 'ALL') {
+        continue;
+      }
+      candidates.push({
+        adminRole: String(a.adminRole || '').toUpperCase(),
+        schoolLevelCode: code,
+        staffName: `${a.staff?.firstName || ''} ${a.staff?.lastName || ''}`.trim(),
+        staffPhone: phone,
+      });
+    }
+    if (candidates.length === 0) return null;
+
+    // Priorité : niveau exact (0) > MAT_PRI (1) > ALL (2), puis rôle du module.
+    // ⚠ Les rôles hors liste du module restent candidats (dernier filet) :
+    // mieux vaut le premier administratif DU NIVEAU que personne — mais
+    // JAMAIS un interlocuteur d'un AUTRE niveau (ni le promoteur).
+    const levelRank = (code: string): number => {
+      if (studentCode && code === studentCode) return 0;
+      if (studentCode && studentCode !== 'SEC' && code === 'MAT_PRI') return 1;
+      return 2; // ALL (ou niveau inconnu)
+    };
+    candidates.sort((x, y) => {
+      const dLevel = levelRank(x.schoolLevelCode) - levelRank(y.schoolLevelCode);
+      if (dLevel !== 0) return dLevel;
+      return roleRank(x.adminRole) - roleRank(y.adminRole);
+    });
+
+    for (const c of candidates) {
+      const norm = await this.normalizePhone(tenantId, c.staffPhone as string);
+      if (!norm) continue;
+      return {
+        phoneDisplay: norm,
+        whatsappLink: `https://wa.me/${norm.replace(/\+/g, '')}`,
+        contactName: c.staffName || c.adminRole,
+        source: `admin_assignment:${c.adminRole}@${c.schoolLevelCode}`,
+      };
+    }
+    return null;
+  }
+
+  /**
+   * ⭐ ÉTAPE C — compte utilisateur du secrétariat portant un rôle
+   * NIVEAU-SPÉCIFIQUE du groupe de l'élève (SECRETAIRE_COMPTABLE_SEC…
+   * resolveUserRoleWithLevel). Le téléphone vient du staff homonyme.
+   * ⚠ Aujourd'hui : ne prend JAMAIS un rôle générique (sans niveau) — c'est
+   * l'étape D qui les gère avec vérification de contradiction.
    */
   private async resolveSecretariatByRole(
     tenantId: string,
-    levelId: string | null,
+    studentCode: LevelCode | null,
+  ): Promise<ContactResolution | null> {
+    if (!studentCode) return null;
+    const targetGroup = studentCode === 'SEC' ? 'SEC' : 'MAT_PRI';
+    return await this.resolveSecretariatUsers(tenantId, targetGroup, studentCode);
+  }
+
+  /**
+   * ⭐ ÉTAPE D — compte secrétariat GÉNÉRIQUE (SECRETAIRE / SECRETAIRE_
+   * COMPTABLE sans suffixe de niveau) NON CONTRADICT : le staff homonyme ne
+   * doit pas être affecté en RH à un AUTRE niveau que celui de l'élève.
+   * (Cause du bug 23/12 : Narcisse, secrétariat SECONDaire portant le rôle
+   * générique, était sélectionné pour les élèves maternel/primaire.)
+   */
+  private async resolveGenericSecretariatUser(
+    tenantId: string,
+    studentCode: LevelCode | null,
+  ): Promise<ContactResolution | null> {
+    return await this.resolveSecretariatUsers(tenantId, 'GENERIC', studentCode);
+  }
+
+  /**
+   * Cœur commun C/D : cherche les users du secrétariat et résout leur
+   * téléphone via le staff homonyme (même nom normalisé).
+   * @param targetGroup 'SEC' | 'MAT_PRI' — rôle niveau-spécifique du groupe ;
+   *        'GENERIC' — rôles sans suffixe de niveau (étape D).
+   * @param studentCode niveau de l'élève (vérification de contradiction d'un
+   *        générique : jamais le secrétariat d'un AUTRE niveau).
+   */
+  private async resolveSecretariatUsers(
+    tenantId: string,
+    targetGroup: 'SEC' | 'MAT_PRI' | 'GENERIC',
+    studentCode: LevelCode | null,
   ): Promise<ContactResolution | null> {
     try {
-      // Groupe de niveaux de l'élève : MATERNELLE/PRIMAIRE → MAT_PRI,
-      // SECONDAIRE → SEC (codes réels de la base ; on matche par préfixe).
-      let group: string | null = null;
-      if (levelId) {
-        const level = await this.prisma.schoolLevel.findUnique({
-          where: { id: levelId },
-          select: { code: true, name: true },
-        }).catch(() => null);
-        const tag = normalizePosition(`${level?.code || ''} ${level?.name || ''}`);
-        if (tag.includes('sec')) group = 'SEC';
-        else if (tag.includes('mat') || tag.includes('pri')) group = 'MAT_PRI';
-      }
-
-      // Rôles ciblés : d'abord le groupe du niveau de l'élève, puis générique.
-      const groupRoles = group ? SECRETARY_ROLE_LEVEL_GROUPS[group] || [] : [];
-      const roleBuckets = [groupRoles, SECRETARY_ROLES_GENERIC].filter((b) => b.length > 0);
-      if (roleBuckets.length === 0) return null;
-
-      // Staff avec téléphone — dédupliqué par nom normalisé, téléphones
-      // normalisés E.164 UNE fois (boucle tableau, compatible cible ES5).
+      // Staff avec téléphone — dédupliqué par nom normalisé (pour retrouver
+      // le téléphone du homonyme), avec ses affectations RH éventuelles.
       const staff = await this.prisma.staff.findMany({
         where: { tenantId, phone: { not: null } },
-        select: { firstName: true, lastName: true, phone: true, position: true },
-      }).catch(() => [] as Array<{ firstName: string; lastName: string; phone: string | null; position: string | null }>);
+        select: { id: true, firstName: true, lastName: true, phone: true },
+      }).catch(() => [] as Array<{ id: string; firstName: string; lastName: string; phone: string | null }>);
       const phoneByName = new Map<string, string>();
+      const staffIdsByName = new Map<string, string>();
       for (const s of staff) {
         if (!s.phone) continue;
-        const key = normalizePosition(`${s.firstName} ${s.lastName}`).replace(/\s+/g, '');
+        const key = normalizePosition(`${s.firstName || ''} ${s.lastName || ''}`).replace(/\s+/g, '');
         if (!key || phoneByName.has(key)) continue;
         const norm = await this.normalizePhone(tenantId, s.phone);
-        if (norm) phoneByName.set(key, norm);
+        if (norm) {
+          phoneByName.set(key, norm);
+          staffIdsByName.set(key, s.id);
+        }
       }
 
-      // Users du secrétariat (statut actif) — un même user peut porter
-      // plusieurs rôles (lignes par année scolaire) : on fusionne par nom.
-      const allRoles = Array.from(new Set(roleBuckets.flat()));
+      // Affectations RH actives par staffId (contradiction d'un générique).
+      const assignments = await this.prisma.staffAdminAssignment.findMany({
+        where: { tenantId, isActive: true },
+        select: { staffId: true, schoolLevelCode: true },
+      }).catch(() => [] as Array<{ staffId: string; schoolLevelCode: string }>);
+
+      // Users du secrétariat actifs — un même user peut porter plusieurs rôles
+      // (lignes par année scolaire) : fusion par nom.
       const users = await this.prisma.user.findMany({
-        where: { tenantId, role: { in: allRoles }, status: 'active' },
+        where: {
+          tenantId,
+          status: 'active',
+          OR: [
+            { role: { contains: 'SECRETAIRE' } },
+            { role: { contains: 'SECRETARY' } },
+          ],
+        },
         select: { firstName: true, lastName: true, role: true },
       }).catch(() => [] as Array<{ firstName: string | null; lastName: string | null; role: string | null }>);
-      const usersByName = new Map<string, { roles: Set<string>; display: string }>();
+
+      const usersByName = new Map<string, SecretariatUserRow>();
       for (const u of users) {
         const key = normalizePosition(`${u.firstName || ''} ${u.lastName || ''}`).replace(/\s+/g, '');
         if (!key) continue;
         const display = `${(u.firstName || '').trim()} ${(u.lastName || '').trim()}`.trim();
-        const entry = usersByName.get(key) || { roles: new Set<string>(), display };
-        if (u.role) entry.roles.add(u.role);
+        const entry = usersByName.get(key) || { name: key, display, roles: [] };
+        if (u.role && !entry.roles.includes(u.role)) entry.roles.push(u.role);
         if (!entry.display) entry.display = display;
         usersByName.set(key, entry);
       }
 
-      // Par priorité : user d'un rôle du groupe de l'élève d'abord, puis
-      // générique — téléphone du staff homonyme (user n'a pas de téléphone).
-      // Sélection sans itération de Map (compatible cible ES5) : forEach avec
-      // première correspondance retenue, buckets dans l'ordre de priorité.
+      // Parcours : d'abord les rôles niveau-spécifiés du groupe (étape C),
+      // puis les génériques non contradictes (étape D).
       let resolution: ContactResolution | null = null;
-      for (const bucket of roleBuckets) {
+      for (const entry of usersByName.values()) {
         if (resolution) break;
-        usersByName.forEach((entry, name) => {
-          if (resolution) return;
-          const hit = bucket.find((role) => entry.roles.has(role));
-          if (!hit) return;
-          const norm = phoneByName.get(name);
-          if (!norm) return;
+        for (const role of entry.roles) {
+          const group = roleLevelGroup(role);
+          let hit = false;
+          if (targetGroup === 'GENERIC') {
+            // Étape D : rôle générique NON contradict avec les affectations RH.
+            if (group !== null) continue; // rôle niveau-spécifié d'un AUTRE traitement
+            hit = !this.isContradicted(entry, staffIdsByName, assignments, studentCode);
+          } else {
+            // Étape C : rôle niveau-spécifié DU GROUPE de l'élève.
+            hit = group === targetGroup;
+          }
+          if (!hit) continue;
+          const norm = phoneByName.get(entry.name);
+          if (!norm) continue;
           resolution = {
             phoneDisplay: norm,
             whatsappLink: `https://wa.me/${norm.replace(/\+/g, '')}`,
             contactName: entry.display || 'Secrétariat',
-            source: `user_role:${hit}`,
+            source: `user_role:${role}`,
           };
-        });
+          break;
+        }
       }
       return resolution;
     } catch (e: any) {
-      this.logger.warn(`resolveSecretariatByRole : ${e?.message}`);
+      this.logger.warn(`resolveSecretariatUsers(${targetGroup}) : ${e?.message}`);
+      return null;
+    }
+  }
+
+  /**
+   * Un user générique est CONTRADICT si son staff homonyme porte des
+   * affectations RH actives qui NE couvrent PAS le groupe de l'élève
+   * (ex. Narcisse affecté SEC → jamais pour un élève MAT/PRI).
+   */
+  private isContradicted(
+    user: SecretariatUserRow,
+    staffIdsByName: Map<string, string>,
+    assignments: Array<{ staffId: string; schoolLevelCode: string }>,
+    studentCode: LevelCode | null,
+  ): boolean {
+    const staffId = staffIdsByName.get(user.name);
+    if (!staffId) return false; // pas de fiche RH → pas de contradiction connue
+    const codes = assignments
+      .filter((a) => a.staffId === staffId)
+      .map((a) => String(a.schoolLevelCode || '').toUpperCase().trim())
+      .filter((c) => c.length > 0);
+    if (codes.length === 0) return false; // aucune affectation → acceptable
+    const acceptable = acceptableAssignmentCodes(studentCode) || ['ALL'];
+    return !codes.some((c) => acceptable.includes(c));
+  }
+
+  /**
+   * ⭐ ÉTAPE E — identité du niveau (tenant_level_identity_profiles), le
+   * même pattern que les bulletins et les reçus. Le secondaire porte son
+   * identité propre ; maternel/primaire retombe sur l'identité globale
+   * (gérée par le service central — identité par défaut des documents
+   * mat-pri), donc retourne null pour ces niveaux.
+   */
+  private async resolveLevelIdentityContact(
+    tenantId: string,
+    studentCode: LevelCode | null,
+  ): Promise<ContactResolution | null> {
+    try {
+      if (studentCode !== 'SEC') return null;
+      const overlay = await resolveLevelIdentityOverlay(this.prisma, tenantId, { levelCode: 'SECONDAIRE' });
+      const phone = overlay?.whatsapp || overlay?.phonePrimary;
+      if (!phone) return null;
+      const norm = await this.normalizePhone(tenantId, phone);
+      if (!norm) return null;
+      return {
+        phoneDisplay: norm,
+        whatsappLink: `https://wa.me/${norm.replace(/\+/g, '')}`,
+        contactName: overlay.schoolName || 'Secrétariat du secondaire',
+        source: 'level_identity:SECONDAIRE',
+      };
+    } catch {
       return null;
     }
   }
@@ -306,7 +575,7 @@ export class WhatsAppContactResolverService {
     );
   }
 
-  /** Cherche le staff dont le poste matche la 1ʳᵉ règle satisfaite (par priorité). */
+  /** Cherche le staff dont le poste texte matche la 1ʳᵉ règle satisfaite. */
   private async findStaffByRules(
     tenantId: string,
     rules: PositionRule[],
@@ -322,7 +591,7 @@ export class WhatsAppContactResolverService {
       select: { firstName: true, lastName: true, phone: true, position: true },
     }).catch(() => [] as Array<{ firstName: string; lastName: string; phone: string | null; position: string | null }>);
 
-    for (const rule of rules) {
+    for (const rule of rules || []) {
       const found = staff.find(
         (s) => matchesRule(normalizePosition(s.position), rule),
       );

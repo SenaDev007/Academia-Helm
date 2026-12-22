@@ -19212,3 +19212,45 @@ auquel le parent a répondu » + icône WhatsApp officielle (web+mobile).
 - Règles de résolution désormais effectives (module students) : 1) staff secrétaire/secrétaire comptable DU niveau de l'élève → 2) user secrétariat du groupe (MAT_PRI/SEC) avec tel du staff homonyme → 3) staff établissement → 4) user générique → 5) Responsable Scolarité. Pour l'école actuelle : élève secondaire → Narcisse DOUGLA KOSSI (+229 01 94 17 27 25) ; élève maternel/primaire → même interlocuteur (SECRETAIRE_COMPTABLE générique) tant que l'école n'a pas créé un staff/user SECRETAIRE_MAT_PRI dédié — créer ce rôle dans RH/Users pour avoir un numéro distinct mat-pri.
 - Auto-réponse : même chaîne (guardian → élève principal → niveau → resolver). Testable en écrivant depuis le WhatsApp d'un parent réellement lié à un élève (throttle 24 h).
 - Push final : 072b2e845 + 3047dd192 (main) → Railway redéployé (garde-fou vérifié en ligne).
+
+## 2026-12-23 — Session : correction template compte parent créé (numéro dynamique + lien Play Store)
+- [ ] Audit : comment bulletins (module examen) et reçus (finance/économat) récupèrent le contact dynamiquement selon niveau
+- [ ] Fix : template identifiants parents → numéro secrétaire/secret. comptable selon niveau scolaire de l'élève (jamais figé, jamais promoteur)
+- [ ] Fix : lien Play Store Academia Helm dans le message (via variable d'environnement Railway)
+
+## 2026-12-23 — Fix contacts secrétariat DU NIVEAU (identifiants parents + auto-réponse) + lien Play Store (1.0.167)
+
+Retour promoteur : (1) le template « compte parent créé » affichait le numéro FIGÉ du secrétaire du secondaire
+pour tous les niveaux — il faut le secrétaire/secret. comptable DU NIVEAU de l'élève, récupéré comme pour les
+bulletins (directeur) et les reçus (finance/économat) ; (2) le message affichait la page /downloads au lieu du
+lien Play Store de l'application Academia Helm.
+
+- DIAG PROD (tenant e0aaa032, API 1.0.166) : affectations RH = SECRETAIRE_COMPTABLE@SEC (Narcisse, +2290194172725),
+  COMPTABLE@MAT_PRI (Sanni TABE, +2290197593162), ECONOME SEC+MAT_PRI (Promesse), DIRECTEUR SEC (Julien, sans tel) ;
+  AUCUN staff « secrétaire » (0/45) ; users Narcisse portent le rôle GÉNÉRIQUE SECRETAIRE_COMPTABLE + _SEC ;
+  identité globale ET identité secondary portent 0195280086 (promoteur). CAUSE DU BUG : les replis « sans niveau »
+  du resolver (postes établissement + rôles utilisateurs génériques) attrapaient Narcisse (générique) dès que le
+  niveau de l'élève n'avait aucun interlocuteur trouvé → numéro secondaire envoyé aux parents maternel/primaire.
+- RÉÉCRITURE whatsapp-contact-resolver.service.ts — résolution STRICTEMENT SCOPÉE PAR NIVEAU (pattern
+  getAccountantSeals/school_directors des documents) : A. affectations RH du niveau (staff_admin_assignments,
+  codes exact > MAT_PRI (mat/pri) > ALL, priorité de rôle par module : students SECRETAIRE > SECRETAIRE_COMPTABLE >
+  COMPTABLE > ECONOME > INTENDANT ; finance SECRETAIRE_COMPTABLE > COMPTABLE > ECONOME > INTENDANT ; exams
+  DIRECTEUR…) → B. poste staff AU niveau → C. user rôle niveau-spécifique du groupe (SECRETAIRE_*_MAT_PRI / *_SEC,
+  tel du staff homonyme) → D. user générique NON CONTRADICT (exclu si ses affectations RH le portent sur un AUTRE
+  niveau — cas Narcisse) → E. identité du niveau (tenant_level_identity_profiles, secondaire — pattern
+  bulletins/reçus). Niveau connu = AUCUN repli « sans niveau » (c'est la cause du bug). Sans niveau connu :
+  affectations ALL → génériques → postes établissement. Rôles hors liste du module restent dernier filet DU niveau.
+- TESTS scripts/test-contact-resolver (prisma mock + données réelles prod, resolver compilé isolément tsc) :
+  13/13 PASS — maternel/primaire → Sanni TABE (COMPTABLE MAT_PRI), secondaire → Narcisse (SECRETAIRE_COMPTABLE
+  SEC), finance idem, exams MAT → Mathieu AGANI (DIRECTEUR MAT_PRI), studentId → niveau déduit de l'élève,
+  générique exclu pour mat-pri mais accepté sans affectation ni pour ALL.
+- LIEN PLAY STORE : resolvePlayStoreUrl (app-links.ts) + route web /dl + /api/app-links (web) — FALLBACK = le lien
+  Play Store OFFICIEL de l'app Academia Helm
+  (https://play.google.com/store/apps/details?id=com.yehiortech.academiahelm, package réel android
+  applicationId) au lieu de /downloads ; PLAY_STORE_URL / NEXT_PUBLIC_PLAY_STORE_URL / WHATSAPP_PLAY_STORE_URL
+  (Railway) priment à l'exécution (lien du test fermé jusqu'à publication). Messages libres identifiants parents
+  (webhook on-demand + repli texte) affichent resolvePlayStoreUrl() → lien Play Store correct.
+  ⚠ REMARQUE : le corps v2 Meta fige https://academiahelm.com/downloads tant que compte_parent_bienvenue_v3
+  n'est pas APPROVED (bascule auto déjà en place) ; le BOUTON v3 /dl redirige désormais vers le Play Store.
+  À définir côté Railway si besoin : PLAY_STORE_URL (service API + service web).
+- VERSION : API 1.0.166 → 1.0.167. Tests : scripts/syntax-check-resolver.mjs (7 fichiers OK) + test-contact-resolver.

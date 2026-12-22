@@ -19206,3 +19206,9 @@ auquel le parent a répondu » + icône WhatsApp officielle (web+mobile).
 ### Validation
 - flutter analyze (Flutter 3.50.3) sur les 3 fichiers : 0 erreur, 0 warning nouveau (36 infos/warnings préexistants).
 - Version pubspec : 1.0.118+126 → 1.0.119+127.
+### Validation production (API 1.0.166 déployée, 23/12)
+- Sonde de déploiement 100 % sûre (preview=true, aucun envoi possible) : POST /settings/whatsapp/test-template {to: +229 01 95 28 00 86, preview: true} → HTTP 400 « Envoi de test interdit vers +229 01 95 28 00 86 (numéro du promoteur d'école). Utilisez le numéro personnel du promoteur : +229 01 95 72 22 34. » → garde-fou ACTIVE en prod.
+- Test réel du modèle compte_parent_bienvenue_v2 (fr, APPROVED) envoyé sur le numéro personnel du promoteur +229 01 95 72 22 34 (seul destinataire de test autorisé) avec les valeurs du SECRÉTARIAT DU SECONDAIRE (Narcisse Boris DOUGLA KOSSI, rôle SECRETAIRE_COMPTABLE_SEC, tel +229 01 94 17 27 25) → success:true. Le promoteur reçoit le rendu exact du message parents avec le numéro du secrétariat — plus son propre numéro.
+- Règles de résolution désormais effectives (module students) : 1) staff secrétaire/secrétaire comptable DU niveau de l'élève → 2) user secrétariat du groupe (MAT_PRI/SEC) avec tel du staff homonyme → 3) staff établissement → 4) user générique → 5) Responsable Scolarité. Pour l'école actuelle : élève secondaire → Narcisse DOUGLA KOSSI (+229 01 94 17 27 25) ; élève maternel/primaire → même interlocuteur (SECRETAIRE_COMPTABLE générique) tant que l'école n'a pas créé un staff/user SECRETAIRE_MAT_PRI dédié — créer ce rôle dans RH/Users pour avoir un numéro distinct mat-pri.
+- Auto-réponse : même chaîne (guardian → élève principal → niveau → resolver). Testable en écrivant depuis le WhatsApp d'un parent réellement lié à un élève (throttle 24 h).
+- Push final : 072b2e845 + 3047dd192 (main) → Railway redéployé (garde-fou vérifié en ligne).

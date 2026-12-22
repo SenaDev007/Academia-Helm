@@ -19116,3 +19116,28 @@ auquel le parent a répondu » + icône WhatsApp officielle (web+mobile).
   - Nettoyage WABA : identifiants_parent_v3..v6 + compte_parent_bienvenue_v7 supprimés (DELETE Meta success) ; identifiants_parent_v2 (REJECTED) demandé en suppression ; reste notification_portail_v2 [RH] REJECTED — resoumission RH séparée si besoin.
   - Le QUICK_REPLY a été accepté par Meta → preuve que le fix create-template (v1.0.165) est déployé et fonctionnel.
 - Reste au promoteur : définir NEXT_PUBLIC_PLAY_STORE_URL (Railway web) avec le lien du test fermé Google Play, puis le lien officiel à la validation — SANS resoumettre le modèle WhatsApp (page /downloads + flux parents pilotés par la variable).
+
+## 2026-12-22 — Refactorisation onglet Famille (navigation cartes Niveaux → Classes → Familles + filtrage par rôle)
+### Demande utilisateur
+- Module élève et scolarité → onglet famille :
+  1. Onglet Responsable : cartes des niveaux (maternel, primaire, secondaire) → clic niveau → cartes des classes → clic classe → liste des familles (identique à l'actuelle).
+  2. Sous-onglet Création de compte : même navigation cartes, pour garantir les vrais nombres par classe.
+  3. Filtrage par rôle : promoteur = tout ; secrétaire / secrétaire comptable maternel+primaire = uniquement maternel+primaire ; secrétaire / secrétaire comptable secondaire = uniquement secondaire ; directeurs idem ; promoteur qui est aussi directeur = tout.
+### État
+- Démarrage : audit de l'existant (structure onglet famille, niveaux/classes, rôles).
+### Audit terminé
+- Web : `apps/web-app/src/components/students/StudentFamiliesContent.tsx` (1257 lignes) — sous-onglets « Responsables » / « Création de compte », listes via `studentsService.getAll` (pagination serveur 24/page, KPIs limit=200).
+- Backend : GET /students (students-prisma.controller) supporte `classId` (filtre via studentEnrollments.classId) + `schoolLevelId` ; réponse élève inclut `schoolLevel`, `studentEnrollments[].class`, `studentGuardians[].guardian` → compteurs par carte possibles côté client.
+- Classes : BFF `/api/all-classes` (apps/web-app/src/app/api/all-classes/route.ts) applique DÉJÀ le périmètre serveur : comptes restreints → classes des seuls niveaux autorisés ; chaque classe porte `studentCount` (classes.repository.ts L142).
+- Scope rôles : `access-scope.service.ts` — promoteur (même double casquette, user_tenants) → `allLevels: true` ; SECRETAIRE_/SECRETAIRE_COMPTABLE_/_DIRECTEUR_ (MAT_PRI/…) → `levelCodes` restreints, `allLevels: false`. Exposé au front via `/context/bootstrap` + `getUserScope()` (lib/auth/user-scope.ts).
+- Pattern cartes niveaux existant : `StudentClassListsContent.tsx` (helpers getLevelIcon/labels pink/blue/purple).
+### Plan d'implémentation
+- Navigation 3 vues dans l'onglet Famille : cartes NIVEAUX (dérivées des classes du périmètre, filtrées en plus par getUserScope) → cartes CLASSES du niveau (studentCount) → LISTE familles / création de compte filtrée par classId.
+- loadData : filtre classId à la place de schoolLevelId du header en vue liste ; kpiStats sans niveau (périmètre serveur), compteurs par niveau/classe calculés côté client.
+### Implémentation terminée — commit 96108cc53
+- `StudentFamiliesContent.tsx` : navigation 3 étapes par cartes (Niveaux → Classes → Liste) sur les deux sous-onglets.
+- Données réelles vérifiées via API prod (promoteur) : 27 classes, Maternelle 36 / Primaire 525 / Secondaire 206 élèves ; classe « 3ème » → 40/40 via classId ; pagination globale 946 élèves → 5 pages (loadKpiStats bouclé).
+- `studentCount` (effectif SQL exact) présent sur chaque classe ; `schoolLevel` + `studentEnrollments[].class` exposés par élève → compteurs cartes exacts.
+- Périmètre rôles : BFF /api/all-classes applique déjà le scope serveur (restricted scope → classes des niveaux autorisés) + double filtre front getUserScope().levelIds (UUID).
+- tsc : 0 erreur sur le fichier (4 erreurs préexistantes ailleurs, non touchées).
+- Validation navigateur impossible : OOM sandbox sur compile /app/students (connu) → validation par tsc + appels API réels.

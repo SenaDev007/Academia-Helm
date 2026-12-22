@@ -19343,3 +19343,15 @@ lien Play Store de l'application Academia Helm.
 - ⚠ ACTION : RENVOYER les identifiants à Mariam BARASSOUNON (parent de Soulémou ADAMOU) — son envoi de 18:47
   a échoué #132018 ; avec 1.0.169 en ligne le renvoi part en v3 correcte.
 - VERSION : API 1.0.168 → 1.0.169.
+
+### 23/12 (nuit) — ÉTAT FINAL PROD
+- API 1.0.169 en ligne (commit 140fcdf) : fix niveau élève visé + fix Meta #132018.
+- WEB redéployé entre-temps (Vercel) : /dl répond 302 → lien Play Store OFFICIEL ; /api/app-links expose la
+  même valeur (plus de null, plus de /downloads). La page PUBLIQUE du package reste 404 (app non publiée) ;
+  la page TEST FERMÉ https://play.google.com/apps/testing/com.yehiortech.academiahelm répond (302 → opt-in).
+- ⚠ RESTE À FAIRE (promoteur) : la variable d'environnement n'est PAS visible du build web actuel
+  (/api/app-links renvoie le fallback officiel). Tant que l'app n'est pas publiée : poser PLAY_STORE_URL =
+  lien du TEST FERMÉ dans les variables de production du SITE WEB (Vercel) puis redéployer le site ; poser la
+  même variable sur le service API si le message libre d'identifiants doit porter le lien test.
+- TEST RÉEL v3 DELIVERED sur le numéro personnel autorisé (19:12, valeurs secrétariat secondaire — Narcisse)
+  en complément du test primaire de la veille : les deux rendus niveau sont confirmés chez Meta.

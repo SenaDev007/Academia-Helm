@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -998,17 +1000,61 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
   bool _saving = false;
   String? _actionError;
 
+  // ⭐ 2026-12-23 (demande promoteur) — SAUVEGARDE AUTOMATIQUE toutes les
+  //    10 secondes pendant la saisie des notes : dès qu'une modification est
+  //    détectée (frappe, bascule absence, statut par matière), un enregistrement
+  //    DRAFT silencieux part vers le serveur — même chaîne que le bouton
+  //    « Enregistrer » (bulk par évaluation), sans SnackBar ni rechargement
+  //    (le focus de saisie est préservé). Le résultat est affiché en barre
+  //    épinglée (« Sauvegarde auto · 14:32:05 »). L'utilisateur garde la main :
+  //    le bouton Enregistrer / Valider fonctionnent comme avant.
+  Timer? _autoSaveTimer;
+  bool _dirty = false;
+  String? _autoSavedAtLabel; // « 14:32:05 » du dernier enregistrement auto réussi
+  String? _autoSaveError; // erreur du dernier tick auto (affichée discrètement)
+
+  bool get _autoSaveEnabled => !widget.isReadOnly && widget.repo != null;
+
   // ⭐ Mode rattrapage : état de verrouillage dérivé des retakes chargés.
   bool _retakeHasRecords = false;
   bool _retakeAllValidated = true;
   final Set<String> _retakeEvalsWithRecords = <String>{};
 
-  bool get _retakeLocked => widget.retakeMode && _retakeHasRecords && _retakeAllValidated;
+  bool get _retakeLocked =>
+      widget.retakeMode && _retakeHasRecords && _retakeAllValidated;
+
+  void _markDirty() {
+    // Sans setState : la frappe ne re-dessine PAS la carte (focus conservé),
+    // le Timer périodique s'occupe de l'enregistrement.
+    _dirty = true;
+  }
+
+  void _startAutoSaveTimer() {
+    if (!_autoSaveEnabled) return;
+    _autoSaveTimer?.cancel();
+    _autoSaveTimer = Timer.periodic(const Duration(seconds: 10), (_) => _tickAutoSave());
+  }
+
+  void _tickAutoSave() {
+    if (!mounted) return;
+    if (!_dirty || _saving || _loading || _error != null) return;
+    if (widget.isReadOnly || widget.repo == null) return;
+    // Fiche verrouillée (rattrapage entièrement validé) : rien à sauver.
+    if (_retakeLocked) return;
+    _save(submit: false, silent: true);
+  }
 
   @override
   void initState() {
     super.initState();
     _load();
+    _startAutoSaveTimer();
+  }
+
+  @override
+  void dispose() {
+    _autoSaveTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -1126,7 +1172,20 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
     }
   }
 
-  Future<void> _save({required bool submit}) async {
+  /// Heure locale « HH:MM:SS » pour l'indicateur de sauvegarde automatique.
+  String _nowLabel() {
+    final DateTime n = DateTime.now();
+    return '${n.hour.toString().padLeft(2, '0')}'
+        ':${n.minute.toString().padLeft(2, '0')}'
+        ':${n.second.toString().padLeft(2, '0')}';
+  }
+
+  /// Enregistrement de la fiche. ⭐ 2026-12-23 — `silent: true` = SAUVEGARDE
+  /// AUTOMATIQUE (Timer 10 s) : mêmes requêtes bulk que le bouton, mais
+  /// SANS SnackBar, SANS rechargement (le focus de saisie est préservé) et
+  /// avec un retour discret dans la barre épinglée (heure du dernier
+  /// enregistrement auto, ou l'erreur du tick).
+  Future<void> _save({required bool submit, bool silent = false}) async {
     if (_saving) return;
     if (submit) {
       final bool? yes = await showDialog<bool>(
@@ -1183,7 +1242,11 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
     }
     setState(() {
       _saving = true;
-      _actionError = null;
+      if (silent) {
+        _autoSaveError = null;
+      } else {
+        _actionError = null;
+      }
     });
     try {
       if (widget.retakeMode) {
@@ -1243,6 +1306,14 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
         }
         if (!mounted) return;
         setState(() => _saving = false);
+        if (silent) {
+          // Sauvegarde automatique réussie (rattrapage) — retour discret.
+          setState(() {
+            _dirty = false;
+            _autoSavedAtLabel = _nowLabel();
+          });
+          return;
+        }
         ScaffoldMessenger.of(context).hideCurrentSnackBar();
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           behavior: SnackBarBehavior.floating,
@@ -1315,6 +1386,16 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
       }
       if (!mounted) return;
       setState(() => _saving = false);
+      if (silent) {
+        // ⭐ Sauvegarde automatique réussie : on marque le tick comme propre
+        //    et on affiche l'heure — AUCUN rechargement (les _rows courants
+        //    restent la source de la saisie en cours, le focus est préservé).
+        setState(() {
+          _dirty = false;
+          _autoSavedAtLabel = _nowLabel();
+        });
+        return;
+      }
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         behavior: SnackBarBehavior.floating,
@@ -1332,6 +1413,15 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
       }
     } catch (e) {
       if (!mounted) return;
+      if (silent) {
+        // Échec de la sauvegarde auto : discret (barre épinglée), la saisie
+        // n'est PAS interrompue — le tick suivant réessaiera (toujours dirty).
+        setState(() {
+          _saving = false;
+          _autoSaveError = e.toString();
+        });
+        return;
+      }
       setState(() {
         _saving = false;
         _actionError = e.toString();
@@ -1548,6 +1638,8 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
                 // ⭐ 2026-12-11 — crayon « Corriger la fiche élève » (parité
                 //    web StudentNameCell) — disponible même en lecture seule.
                 onEditRecord: () => _editStudentRecord(row),
+                // ⭐ 2026-12-23 — chaque frappe arme la sauvegarde auto 10 s.
+                onDirty: _markDirty,
               ),
             );
           }),
@@ -1601,6 +1693,58 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
                         fontSize: 11.5, color: HelmPalette.crimson500),
                   ),
                 ),
+              // ⭐ 2026-12-23 (demande promoteur) — indicateur de SAUVEGARDE
+              //    AUTOMATIQUE (10 s) : discret, sous les boutons — l'enseignant
+              //    voit quand ses notes ont été enregistrées en base.
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  children: <Widget>[
+                    Icon(
+                      _autoSaveError != null
+                          ? Icons.error_outline
+                          : (_dirty || _saving
+                              ? Icons.cloud_sync_outlined
+                              : Icons.cloud_done_outlined),
+                      size: 13,
+                      color: _autoSaveError != null
+                          ? HelmPalette.crimson500
+                          : (_dirty || _saving
+                              ? const Color(0xFFB45309)
+                              : const Color(0xFF047857)),
+                    ),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        _autoSaveError != null
+                            ? _tEn(widget.isEnglishTrack,
+                                'Sauvegarde auto impossible — réessai toutes les 10 s : $_autoSaveError',
+                                'Auto-save failed — retry every 10 s: $_autoSaveError')
+                            : (_dirty || _saving
+                                ? _tEn(widget.isEnglishTrack,
+                                    'Sauvegarde automatique en cours (toutes les 10 s)…',
+                                    'Auto-saving (every 10 s)…')
+                                : (_autoSavedAtLabel != null
+                                    ? _tEn(widget.isEnglishTrack,
+                                        'Sauvegarde automatique active — dernières notes enregistrées à $_autoSavedAtLabel',
+                                        'Auto-save on — last saved at $_autoSavedAtLabel')
+                                    : _tEn(widget.isEnglishTrack,
+                                        'Sauvegarde automatique active toutes les 10 secondes',
+                                        'Auto-save every 10 seconds'))),
+                        style: TextStyle(
+                            fontSize: 10.5,
+                            color: _autoSaveError != null
+                                ? HelmPalette.crimson500
+                                : (_dirty || _saving
+                                    ? const Color(0xFFB45309)
+                                    : const Color(0xFF047857))),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               Row(
                 children: <Widget>[
                   Expanded(
@@ -1687,6 +1831,7 @@ class _StudentGradeCard extends ConsumerStatefulWidget {
     required this.onEditRecord,
     this.useCmCp = false,
     this.maxScore = 20,
+    this.onDirty,
   });
 
   final _GradeRow row;
@@ -1710,6 +1855,11 @@ class _StudentGradeCard extends ConsumerStatefulWidget {
 
   /// ⭐ 2026-12-11 — crayon « Corriger la fiche élève » (parité web).
   final VoidCallback onEditRecord;
+
+  /// ⭐ 2026-12-23 (demande promoteur) — signalé à CHAQUE modification de la
+  ///    saisie (frappe, CM/CP, bascule absence, statut par matière) pour
+  ///    armer la sauvegarde automatique des notes (Timer 10 s du parent).
+  final VoidCallback? onDirty;
 
   @override
   ConsumerState<_StudentGradeCard> createState() => _StudentGradeCardState();
@@ -1851,6 +2001,8 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
         if (cpC != null && cpC.text.isNotEmpty) cpC.text = '';
       }
     });
+    // ⭐ Sauvegarde automatique : la bascule de présence est une modification.
+    widget.onDirty?.call();
   }
 
 
@@ -1983,6 +2135,9 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
               } else {
                 apply();
               }
+              // ⭐ 2026-12-23 — sauvegarde automatique : chaque modification
+              //    (note, CM/CP, appréciation, absence) arme le Timer 10 s.
+              widget.onDirty?.call();
             }
 
             return Padding(

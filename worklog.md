@@ -19189,3 +19189,20 @@ auquel le parent a répondu » + icône WhatsApp officielle (web+mobile).
 - Validation : tsc isolé sur les 4 fichiers → 0 erreur nouvelle (TS2339 PrismaService = artefacts de validation isolée connus ; TS2802 Map évité via forEach).
 - Version api-server : 1.0.165 → 1.0.166.
 - Reste du message : mobile (Mes classes : bouton Modifier élève+parents ; saisie des notes : autosave 10 s) — à venir.
+
+## 2026-12-23 (suite) — Mobile enseignant : bouton Modifier élève (Mes classes) + sauvegarde auto des notes (10 s)
+### Demande utilisateur (2 évolutions UI enseignants)
+1. Module Mes classes (Espace Pédagogique → sous-onglet Mes Classes → fiche classe) : bouton Modifier permettant à l'enseignant de corriger nom/prénom de l'élève, sexe, contact, nom/prénom des parents et contact des parents — persisté directement en base.
+2. Module Examen et notes → saisie des notes : sauvegarde automatique toutes les 10 secondes.
+### Feature A — bouton Modifier (Mes classes)
+- pedagogy_tab_space.dart : nouvelle colonne « Modifier » (crayon) + tap-ligne dans le tableau élèves de la fiche détail (_showClassDetail, WebTable showCheckbox:false / onTap) → _openStudentRecordEdit → modal partagé showStudentRecordEditDialog ; après succès : toast « Fiche élève mise à jour … enregistré en base », fermeture de la fiche, _load() puis ré-ouverture sur les données fraîches (modèles immuables).
+- student_record_edit_dialog.dart ÉTENDU : les responsables existants sont désormais éditables (prénom + nom + contact) — _GuardianRow porte firstName/lastName d'origine, _gFirstCtrls/_gLastCtrls par responsable, _save envoie PUT /students/:id/guardians/:gid {firstName, lastName, phone} uniquement si changement ; StudentRecordEditResult.savedGuardianNames ajouté ; bloc renommé « Parents — noms et contact » ; élève : PUT /students/:id {firstName, lastName, gender} (inchangé) ; création parent si aucun (POST guardians, createAccount:false) conservée.
+- RBAC vérifié : PUT /students/:id (JwtAuthGuard+TenantGuard, containment assertLevelInScope dans le service) et PUT /students/:id/guardians/:gid (RolesGuard, MANAGEMENT_ROLES inclut TEACHER) → l'enseignant est autorisé ; AccessScopeGuard global ne bloque que l'élargissement de périmètre.
+- NB : le modèle Student n'a AUCUN champ phone/contact en base → le « contact » de l'élève est celui du responsable principal (usage registre scolaire), édité dans le même modal.
+### Feature B — sauvegarde automatique des notes (10 s)
+- teacher_exams_screen.dart (_TeacherGradingSheetViewState) : Timer.periodic(10 s) (_startAutoSaveTimer/_tickAutoSave, dispose annulé), flag _dirty armé par _markDirty appelé depuis la carte élève (nouvelle prop _StudentGradeCard.onDirty câblée dans update() — note, CM/CP, appréciation, absence — et _setSubjectStatus) ; _save({required submit, silent}) : silent=true (auto) → mêmes requêtes bulk saveGradesBulk/saveRetakesBulk (status DRAFT) mais SANS SnackBar et SANS rechargement (focus de saisie préservé) ; succès → _dirty=false + _autoSavedAtLabel ; échec → _autoSaveError discret, réessai au tick suivant ; gardes : !_dirty || _saving || _loading || _error || isReadOnly || _retakeLocked.
+- Indicateur discret en barre épinglée sous les boutons : nuage « en cours / enregistré à HH:MM:SS / erreur réessai 10 s » (bilingue FR/EN comme le reste du module). Le bouton « Enregistrer »/« Valider » garde son comportement d'origine (SnackBar + reload).
+- Pattern repris de l'appel existant (_PedagogyAttendanceViewState Timer 5 s — pedagogy_tab_space.dart).
+### Validation
+- flutter analyze (Flutter 3.50.3) sur les 3 fichiers : 0 erreur, 0 warning nouveau (36 infos/warnings préexistants).
+- Version pubspec : 1.0.118+126 → 1.0.119+127.

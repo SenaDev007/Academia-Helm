@@ -32,10 +32,18 @@ import '../../core/theme/helm_palette.dart';
 /// Résultat du modal — nouveau nom complet (« NOM Prénom », même format que
 /// grades.service.ts) pour mise à jour immédiate de la ligne affichée.
 class StudentRecordEditResult {
-  const StudentRecordEditResult({required this.fullName, this.savedPhones = 0, this.createdGuardian = false});
+  const StudentRecordEditResult({
+    required this.fullName,
+    this.savedPhones = 0,
+    this.savedGuardianNames = 0,
+    this.createdGuardian = false,
+  });
 
   final String fullName;
   final int savedPhones;
+  /// ⭐ 2026-12-23 (demande promoteur) — nombre de responsables dont le nom
+  /// ou le prénom a été corrigé (PUT guardians accepte firstName/lastName).
+  final int savedGuardianNames;
   final bool createdGuardian;
 }
 
@@ -47,6 +55,8 @@ class _GuardianRow {
     required this.relationship,
     required this.phone,
     required this.isPrimary,
+    this.firstName = '',
+    this.lastName = '',
   });
 
   final String guardianId;
@@ -54,6 +64,10 @@ class _GuardianRow {
   final String relationship;
   final String phone;
   final bool isPrimary;
+  /// ⭐ 2026-12-23 — prénom/nom d'origine (base) : l'édition des noms des
+  /// parents est désormais permise (demande promoteur, Mes classes).
+  final String firstName;
+  final String lastName;
 }
 
 /// Normalise un sexe stocké en base vers 'M' | 'F' | '' (parité web
@@ -117,6 +131,10 @@ class _StudentRecordEditDialogState extends State<_StudentRecordEditDialog> {
   String _newGRel = 'PÈRE';
   List<_GuardianRow> _guardians = <_GuardianRow>[];
   final Map<String, TextEditingController> _phoneCtrls = <String, TextEditingController>{};
+  // ⭐ 2026-12-23 — prénom/nom des responsables EXISTANTS éditables
+  // (demande promoteur : « nom, prénom de parents et contact des parents »).
+  final Map<String, TextEditingController> _gFirstCtrls = <String, TextEditingController>{};
+  final Map<String, TextEditingController> _gLastCtrls = <String, TextEditingController>{};
 
   bool _loading = true;
   bool _saving = false;
@@ -136,6 +154,12 @@ class _StudentRecordEditDialogState extends State<_StudentRecordEditDialog> {
     _newGLastCtrl.dispose();
     _newGPhoneCtrl.dispose();
     for (final TextEditingController c in _phoneCtrls.values) {
+      c.dispose();
+    }
+    for (final TextEditingController c in _gFirstCtrls.values) {
+      c.dispose();
+    }
+    for (final TextEditingController c in _gLastCtrls.values) {
       c.dispose();
     }
     super.dispose();
@@ -170,17 +194,28 @@ class _StudentRecordEditDialogState extends State<_StudentRecordEditDialog> {
         for (final TextEditingController c in _phoneCtrls.values) {
           c.dispose();
         }
+        for (final TextEditingController c in _gFirstCtrls.values) {
+          c.dispose();
+        }
+        for (final TextEditingController c in _gLastCtrls.values) {
+          c.dispose();
+        }
         _phoneCtrls.clear();
+        _gFirstCtrls.clear();
+        _gLastCtrls.clear();
         final List<_GuardianRow> rows = sgs.map((dynamic sg) {
           final Map<dynamic, dynamic> m = sg as Map<dynamic, dynamic>;
           final Map<dynamic, dynamic> g = m['guardian'] as Map<dynamic, dynamic>;
+          final String gFirst = (g['firstName'] ?? '').toString();
+          final String gLast = (g['lastName'] ?? '').toString();
           return _GuardianRow(
             guardianId: g['id'].toString(),
-            name:
-                '${(g['firstName'] ?? '').toString()} ${(g['lastName'] ?? '').toString()}'.trim(),
+            name: '$gFirst $gLast'.trim(),
             relationship: (m['relationship'] ?? '').toString(),
             phone: (g['phone'] ?? '').toString(),
             isPrimary: m['isPrimary'] == true,
+            firstName: gFirst,
+            lastName: gLast,
           );
         }).toList();
         // Tri : primaire d'abord, puis nom (parité web).
@@ -191,6 +226,8 @@ class _StudentRecordEditDialogState extends State<_StudentRecordEditDialog> {
         _guardians = rows;
         for (final _GuardianRow g in _guardians) {
           _phoneCtrls[g.guardianId] = TextEditingController(text: g.phone);
+          _gFirstCtrls[g.guardianId] = TextEditingController(text: g.firstName);
+          _gLastCtrls[g.guardianId] = TextEditingController(text: g.lastName);
         }
         _loading = false;
       });
@@ -238,17 +275,34 @@ class _StudentRecordEditDialogState extends State<_StudentRecordEditDialog> {
       if (_gender == 'M' || _gender == 'F') payload['gender'] = _gender;
       await widget.dio.put<dynamic>('/students/${widget.studentId}', data: payload);
 
-      // Téléphones : PUT par responsable uniquement si le numéro a changé.
+      // Téléphones + NOMS des responsables : PUT par responsable uniquement
+      // si quelque chose a réellement changé (parité UpdateGuardianDto :
+      // firstName, lastName, phone, email, address).
       final List<String> phoneErrors = <String>[];
       int changedPhones = 0;
+      int changedNames = 0;
       for (final _GuardianRow sg in _guardians) {
         final String nextPhone = (_phoneCtrls[sg.guardianId]?.text ?? '').trim();
-        if (nextPhone == sg.phone) continue;
-        changedPhones += 1;
+        final String nextFirst = (_gFirstCtrls[sg.guardianId]?.text ?? '').trim();
+        final String nextLast = (_gLastCtrls[sg.guardianId]?.text ?? '').trim();
+        final bool phoneChanged = nextPhone != sg.phone;
+        final bool namesChanged = nextFirst != sg.firstName || nextLast != sg.lastName;
+        if (!phoneChanged && !namesChanged) continue;
+        if (phoneChanged) changedPhones += 1;
+        if (namesChanged) changedNames += 1;
+        if (nextFirst.isEmpty || nextLast.isEmpty) {
+          phoneErrors.add(
+              '${sg.name.isEmpty ? 'Responsable' : sg.name} : le prénom et le nom du parent sont requis.');
+          continue;
+        }
         try {
           await widget.dio.put<dynamic>(
             '/students/${widget.studentId}/guardians/${sg.guardianId}',
-            data: <String, dynamic>{'phone': nextPhone},
+            data: <String, dynamic>{
+              'firstName': nextFirst,
+              'lastName': nextLast,
+              if (phoneChanged) 'phone': nextPhone,
+            },
           );
         } catch (err) {
           phoneErrors.add(
@@ -283,14 +337,15 @@ class _StudentRecordEditDialogState extends State<_StudentRecordEditDialog> {
         // Format d'affichage « NOM Prénom » (grades.service.ts).
         fullName: '$ln $fn'.trim(),
         savedPhones: changedPhones,
+        savedGuardianNames: changedNames,
         createdGuardian: createdGuardian,
       );
       if (phoneErrors.isNotEmpty) {
-        // La fiche élève est enregistrée ; seuls certains téléphones ont
+        // La fiche élève est enregistrée ; seuls certains champs parents ont
         // échoué — on affiche le détail plutôt qu'un faux succès (parité web).
         setState(() {
           _saving = false;
-          _error = 'Fiche élève enregistrée, mais certains téléphones ont '
+          _error = 'Fiche élève enregistrée, mais certaines données parents ont '
               'échoué : ${phoneErrors.join('  •  ')}';
         });
         return;
@@ -611,7 +666,9 @@ class _StudentRecordEditDialogState extends State<_StudentRecordEditDialog> {
         ],
       );
 
-  // ── Colonne droite : téléphone du parent (TOUJOURS visible — parité web) ──
+  // ── Colonne droite : parents — noms + contact (TOUJOURS visible) ──
+  // ⭐ 2026-12-23 (demande promoteur, Mes classes) : le nom et le prénom des
+  //    parents sont désormais éditables en plus du contact.
   Widget _parentColumn() {
     if (_guardians.isNotEmpty) {
       return Container(
@@ -625,7 +682,7 @@ class _StudentRecordEditDialogState extends State<_StudentRecordEditDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            const Text('Téléphone du parent',
+            const Text('Parents — noms et contact',
                 style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w800,
@@ -642,12 +699,36 @@ class _StudentRecordEditDialogState extends State<_StudentRecordEditDialog> {
                     color: HelmPalette.graphite500),
               ),
               const SizedBox(height: 4),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: TextFormField(
+                      controller: _gFirstCtrls[g.guardianId],
+                      enabled: !_saving,
+                      style: const TextStyle(
+                          fontSize: 12.5, fontWeight: FontWeight.w600),
+                      decoration: _dec('Prénom du parent'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextFormField(
+                      controller: _gLastCtrls[g.guardianId],
+                      enabled: !_saving,
+                      style: const TextStyle(
+                          fontSize: 12.5, fontWeight: FontWeight.w600),
+                      decoration: _dec('Nom du parent'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
               TextFormField(
                 controller: _phoneCtrls[g.guardianId],
                 enabled: !_saving,
                 keyboardType: TextInputType.phone,
                 style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                decoration: _dec('ex. +229 97 00 00 00'),
+                decoration: _dec('Contact — ex. +229 97 00 00 00'),
               ),
               const SizedBox(height: 10),
             ],
@@ -667,7 +748,7 @@ class _StudentRecordEditDialogState extends State<_StudentRecordEditDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          const Text('Téléphone du parent',
+          const Text('Parents — noms et contact',
               style: TextStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w800,

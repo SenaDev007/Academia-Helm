@@ -20,6 +20,10 @@ import 'pedagogy_space_semainier.dart';
 import 'pedagogy_space_sow_en.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/auth/auth_controller.dart';
+// ⭐ 2026-12-23 (demande promoteur) — bouton Modifier de la fiche élève dans
+//    Mes classes : nom, prénom, sexe + noms et contacts des parents, persisté
+//    directement en base (même chaîne que la fiche de saisie des notes).
+import '../../../shared/widgets/student_record_edit_dialog.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Onglet « Espace Pédagogie » — réplique 1:1 de PedagogicalSpaceWorkspace.tsx
@@ -436,6 +440,8 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
 
   /// Fiche détail d'une classe (miroir vue détail MyClassesTab web) :
   /// stats effectifs + matières + TABLEAU ÉLÈVES (N°, Nom, Matricule, Sexe).
+  /// ⭐ 2026-12-23 — colonne « Modifier » : correction de la fiche élève
+  ///    (nom, prénom, sexe + noms et contacts des parents) persistée en base.
   void _showClassDetail(PedaMyClass c) {
     final bool en = widget.isEnglishTrack;
     // ⭐ Demande direction (2026-12-14) : élèves en ordre alphabétique —
@@ -588,10 +594,15 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
                         HelmColumn('Nom'),
                         HelmColumn('Matricule'),
                         HelmColumn('Sexe'),
+                        HelmColumn(''),
                       ],
                       rows: <HelmRowData>[
                         for (int i = 0; i < c.students.length; i++)
                           HelmRowData(
+                            // ⭐ 2026-12-23 — tap ligne OU bouton crayon →
+                            //    modal « Corriger la fiche élève ».
+                            showCheckbox: false,
+                            onTap: () => _openStudentRecordEdit(c, sortedStudents[i]),
                             cells: <Widget>[
                               Text(
                                 '${i + 1}',
@@ -631,6 +642,15 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
                                           : const Color(0xFF0E7490)),
                                 ),
                               ),
+                              IconButton(
+                                tooltip: en ? 'Edit student' : 'Modifier l\u2019élève',
+                                visualDensity: VisualDensity.compact,
+                                iconSize: 17,
+                                onPressed: () =>
+                                    _openStudentRecordEdit(c, sortedStudents[i]),
+                                icon: const Icon(Icons.edit_outlined,
+                                    color: HelmPalette.navy700),
+                              ),
                             ],
                           ),
                       ],
@@ -643,6 +663,49 @@ class _PedagogySpaceTabState extends ConsumerState<PedagogySpaceTab> {
         ),
       ),
     );
+  }
+
+  /// ⭐ 2026-12-23 (demande promoteur) — ouvre le modal « Corriger la fiche
+  ///    élève » depuis Mes classes (bouton Modifier / tap ligne). Après un
+  ///    enregistrement réussi : toast, rechargement des classes (noms/sexe à
+  ///    jour partout) puis ré-ouverture de la fiche détail sur les données
+  ///    fraîches (les modèles sont immuables — pas de mutation in place).
+  Future<void> _openStudentRecordEdit(PedaMyClass c, PedaMyClassStudent s) async {
+    final bool en = widget.isEnglishTrack;
+    final StudentRecordEditResult? res = await showStudentRecordEditDialog(
+      context,
+      ref: ref,
+      studentId: s.studentId,
+      studentName: s.name ?? '',
+      matricule: s.matricule,
+    );
+    if (!mounted) return;
+    if (res == null) return; // annulé — rien à faire
+    final int changes = res.savedPhones + res.savedGuardianNames + (res.createdGuardian ? 1 : 0);
+    pedaToast(
+      context,
+      en
+          ? 'Student record updated — saved to database'
+          : (res.createdGuardian
+              ? 'Fiche élève mise à jour et parent ajouté — enregistré en base'
+              : changes > 0
+                  ? 'Fiche élève mise à jour (identité, parents, contacts) — enregistré en base'
+                  : 'Fiche élève enregistrée en base'),
+      error: false,
+    );
+    // La fiche détail affiche l'objet immuable `c` : on ferme, on recharge,
+    // puis on la rouvre sur les données fraîches (nouveau nom/sexe visibles).
+    Navigator.of(context).pop();
+    await _load();
+    if (!mounted) return;
+    PedaMyClass updated = c;
+    for (final PedaMyClass k in _classes) {
+      if (k.id == c.id) {
+        updated = k;
+        break;
+      }
+    }
+    _showClassDetail(updated);
   }
 
   Widget _statCell(String label, String value, Color fg) {

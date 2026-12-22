@@ -189,7 +189,7 @@ export class WhatsAppContactResolverService {
   }
 
   /**
-   * ⭐ 2026-12-22 — résolution du secrétariat par RÔLE utilisateur.
+   * ⭐ 2026-12-23 — résolution du secrétariat par RÔLE utilisateur.
    * Le promoteur porte la fonction secrétariat sur les rôles users
    * (SECRETAIRE_COMPTABLE_SEC…) et non sur le poste RH — les règles staff ne
    * les trouvaient donc jamais et l'envoi retombait sur le numéro du
@@ -220,13 +220,12 @@ export class WhatsAppContactResolverService {
       const roleBuckets = [groupRoles, SECRETARY_ROLES_GENERIC].filter((b) => b.length > 0);
       if (roleBuckets.length === 0) return null;
 
-      // Staff avec téléphone (dédupliqué par nom normalisé) — source du numéro.
+      // Staff avec téléphone — dédupliqué par nom normalisé, téléphones
+      // normalisés E.164 UNE fois (boucle tableau, compatible cible ES5).
       const staff = await this.prisma.staff.findMany({
         where: { tenantId, phone: { not: null } },
         select: { firstName: true, lastName: true, phone: true, position: true },
       }).catch(() => [] as Array<{ firstName: string; lastName: string; phone: string | null; position: string | null }>);
-      // Staff avec téléphone — dédupliqué par nom normalisé, téléphones
-      // normalisés E.164 UNE fois (boucle tableau, compatible cible ES5).
       const phoneByName = new Map<string, string>();
       for (const s of staff) {
         if (!s.phone) continue;

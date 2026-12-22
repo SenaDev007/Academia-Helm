@@ -586,6 +586,19 @@ export class WhatsappInboxService implements OnModuleInit {
       throw new BadRequestException('Conversation introuvable pour cette école');
     }
     const pageSizeSafe = Math.min(200, Math.max(10, pageSize));
+    // ⭐ 2026-12-22 — Backfill aussi À L'OUVERTURE du fil (idempotent) :
+    //    les conversations créées AVANT le déploiement de la citation ne
+    //    montraient leurs envois API qu'à la PROCHAINE réponse du parent.
+    //    En exécutant le backfill ici aussi (createMany skipDuplicates →
+    //    jamais de doublon, coût borné : 1 recherche de logs par ouverture),
+    //    le fil affiche déjà ses bulletins/messages API à la première
+    //    ouverture — exactement l'attente promoteur (« avoir rapidement une
+    //    idée du message qui a été envoyé »).
+    await this.backfillOutbound({
+      tenantId,
+      conversationId,
+      phoneE164: conversation.phone,
+    }).catch((e) => this.logger.warn(`backfillOutbound(lecture ${conversationId}) : ${e?.message}`));
     const [data, total] = await this.prisma.$transaction([
       this.prisma.whatsappInboxMessage.findMany({
         where: { conversationId, tenantId },

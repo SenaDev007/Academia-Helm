@@ -575,8 +575,9 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
     //    pointe vers https://academiahelm.com/dl (URL FIXE, Meta-valide) qui
     //    redirige à l'EXÉCUTION vers le lien Play Store du promoteur
     //    (PLAY_STORE_URL / NEXT_PUBLIC_PLAY_STORE_URL lu côté serveur web,
-    //    modifiable dans les variables Railway SANS resoumission Meta ni
-    //    rebuild — fallback : page /downloads).
+    //    modifiable dans les variables d'environnement SANS resoumission Meta
+    //    ni rebuild — fallback : le lien Play Store OFFICIEL de l'app
+    //    com.yehiortech.academiahelm, JAMAIS la page /downloads).
     //
     //    ⚠ Rappel conformité Meta (prouvé le 22/12) : une URL complète passée
     //    EN VARIABLE du corps est rejetée instantanément → le lien passe par

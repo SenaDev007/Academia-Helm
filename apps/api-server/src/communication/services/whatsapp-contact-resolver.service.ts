@@ -252,9 +252,13 @@ export class WhatsAppContactResolverService {
   }
 
   /**
-   * Résout le niveau scolaire de l'élève : schoolLevelId fourni → student.
-   * school_level_id → inscription de l'année courante. Retourne l'UUID du
-   * niveau + son code normalisé (MAT/PRI/SEC).
+   * Résout le niveau scolaire de l'élève. ⭐ 2026-12-23 (retour promoteur —
+   * « numéro figé au primaire ») : quand un studentId est fourni, c'est le
+   * niveau de CET élève qui PRIME — l'élève est la source de vérité, le même
+   * procédé que les reçus et les bulletins (qui ne passent que le studentId).
+   * Le schoolLevelId explicite ne sert qu'au cas où l'élève est introuvable
+   * ou sans niveau (appelant sans élève identifiable), puis la dernière
+   * inscription connue. Retourne l'UUID du niveau + son code (MAT/PRI/SEC).
    */
   private async resolveStudentLevel(
     tenantId: string,
@@ -262,10 +266,11 @@ export class WhatsAppContactResolverService {
     schoolLevelId?: string | null,
   ): Promise<{ levelId: string; code: LevelCode | null } | null> {
     try {
-      let levelId = schoolLevelId || null;
+      let levelId: string | null = null;
       let code: LevelCode | null = null;
 
-      if (!levelId && studentId) {
+      // 1. L'ÉLÈVE VISÉ — son propre niveau gagne toujours sur tout indice.
+      if (studentId) {
         const student = await this.prisma.student.findUnique({
           where: { id: studentId },
           select: { schoolLevelId: true, schoolLevel: { select: { code: true, name: true } } },
@@ -274,7 +279,13 @@ export class WhatsAppContactResolverService {
         if (levelId) code = normalizeLevelCode(student?.schoolLevel?.code, student?.schoolLevel?.name);
       }
 
-      // Repli : dernière inscription connue de l'élève (pattern receipt-finance).
+      // 2. Repli : schoolLevelId explicite de l'appelant (élève introuvable /
+      //    sans niveau sur sa fiche).
+      if (!levelId && schoolLevelId) {
+        levelId = schoolLevelId;
+      }
+
+      // 3. Dernier repli : dernière inscription connue de l'élève (pattern receipt-finance).
       if (!levelId && studentId) {
         const enrollment = await this.prisma.studentEnrollment.findFirst({
           where: { studentId, tenantId, schoolLevelId: { not: null } },

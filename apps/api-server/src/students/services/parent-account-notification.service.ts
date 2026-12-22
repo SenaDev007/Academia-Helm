@@ -191,8 +191,23 @@ export class ParentAccountNotificationService {
       // (paramètre explicite sinon premier élève lié au responsable).
       const contactStudentId =
         params.studentId || guardian.studentGuardians?.[0]?.student?.id || undefined;
-      const contactSchoolLevelId =
-        guardian.studentGuardians?.[0]?.student?.schoolLevelId || undefined;
+      // ⭐ 2026-12-23 (retour promoteur — « numéro figé au primaire ») — le
+      // NIVEAU est celui de l'ÉLÈVE VISÉ (params.studentId), JAMAIS celui d'un
+      // AUTRE enfant du responsable : une famille avec enfants au primaire ET
+      // au secondaire doit recevoir le secrétariat du niveau de l'enfant ciblé.
+      // (Cause du bug : contactSchoolLevelId venait toujours du 1er élève lié
+      // `take: 1, isPrimary desc` — dès que le 1er enfant était au primaire,
+      // TOUT envoi, même pour un élève secondaire, portait ce niveau.)
+      let contactSchoolLevelId: string | undefined;
+      const firstStudent = guardian.studentGuardians?.[0]?.student;
+      if (params.studentId && firstStudent?.id && firstStudent.id !== params.studentId) {
+        const target = await this.prisma.student
+          .findUnique({ where: { id: params.studentId }, select: { schoolLevelId: true } })
+          .catch(() => null);
+        contactSchoolLevelId = target?.schoolLevelId || undefined;
+      } else {
+        contactSchoolLevelId = firstStudent?.schoolLevelId || undefined;
+      }
       const parentName = `${guardian.firstName || ''} ${guardian.lastName || ''}`.trim() || undefined;
 
       // 2. Informations de connexion (URL portail + identifiant + mot de passe)

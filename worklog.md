@@ -19285,3 +19285,40 @@ lien Play Store de l'application Academia Helm.
   plateforme), l'API reste saine. À réactiver côté console Railway (promoteur) : tant que le web est suspendu,
   le BOUTON v3 (URL fixe /dl) est inaccessible ; le MESSAGE LIBRE d'identifiants (webhook on-demand) affiche
   directement le lien Play Store et reste fonctionnel.
+
+### 23/12 (soir) — retour promoteur : « numéro figé au primaire » + « fallback page download » (API 1.0.168)
+- CONTEXTE : le compte a évolué — le WEB répond à nouveau (hébergeur Vercel aujourd'hui, plus de 402) mais sur
+  un BUILD ANCIEN : /dl répond 302 → /downloads et /api/app-links renvoie null (comportement a1c1c4bb) ; la
+  variable d'environnement du lien Play Store n'est pas visible du build déployé. Le code de main est déjà
+  correct (55823f23) : /dl et /api/app-links lisent PLAY_STORE_URL / NEXT_PUBLIC_PLAY_STORE_URL à l'exécution,
+  fallback = lien Play Store OFFICIEL (com.yehiortech.academiahelm, package réel android — l'app reste 404 sur
+  le Play Store public : le lien du test fermé doit rester dans la variable).
+- BUG « NUMÉRO FIGÉ AU PRIMAIRE » — cause réelle trouvée et corrigée (parent-account-notification.service.ts) :
+  contactSchoolLevelId venait TOUJOURS du 1er élève lié au responsable (take:1, isPrimary desc) — dès que le
+  1er enfant d'une famille était au primaire, TOUT envoi d'identifiants (même pour un enfant secondaire passé
+  via studentId) portait le niveau primaire, et le resolver privilégiait ce paramètre sur l'élève réel.
+  Fix appelant : le niveau est celui de l'ÉLÈVE VISÉ (params.studentId → student.schoolLevelId), le 1er enfant
+  lié ne sert que sans studentId. Fix resolver (resolveStudentLevel) : l'élève est LA SOURCE DE VÉRITÉ (même
+  procédé que reçus/bulletins qui ne passent que studentId) → schoolLevelId explicite ne devient qu'un repli
+  (élève introuvable/sans niveau), puis dernière inscription. Les wizards/unitaire/masse passent déjà le bon
+  studentId ; l'auto-réponse (parent qui écrit) garde l'heuristique 1er enfant (impossible de savoir quel
+  enfant parle).
+- GENERICITÉ SAaaS vérifiée : aucun id de tenant, numéro ni école en dur dans le resolver/l'appelant — tout
+  vient de la DB du tenant (staff_admin_assignments codes niveau exact > MAT_PRI > ALL, priorité de rôle par
+  module) ; école sans affectations RH → rôle générique NON contradict ; jamais le promoteur, jamais un autre
+  niveau.
+- TESTS scripts/test-contact-resolver ÉTENDUS : harnais reconstruit (setup_build.sh — copie RÉELLE du resolver
+  ET du service de notification compilés tsc isolément, stubs @nestjs/Prisma) — 28/28 PASS, dont le scénario
+  exact du bug : famille 1er enfant PRIMAIRE + envoi pour l'enfant SECONDAIRE → Narcisse (SEC) et non Sanni ;
+  inverse → Sanni ; sans studentId → 1er enfant (historique) ; PLAY_STORE_URL prime sur le lien officiel ;
+  rôle *_SEC jamais pour un élève primaire (null → numéro école).
+- META re-vérifié via POST /settings/whatsapp/meta-templates : compte_parent_bienvenue_v3 = APPROVED, corps
+  SANS URL en dur, bouton « Télécharger l'application » → https://academiahelm.com/dl ; v2 (corps figé
+  /downloads) reste approuvée mais ignorée par la bascule (DB v3 APPROVED). Commentaires obsolètes du registre
+  v3 corrigés (« fallback : page /downloads » → lien officiel).
+- ⚠ ACTION PROMOTEUR (web) : REDÉPLOYER le site web depuis main actuel — le build Vercel en ligne date d'avant
+  55823f23 (c'est lui qui renvoie /dl → /downloads) — puis poser PLAY_STORE_URL (ou NEXT_PUBLIC_PLAY_STORE_URL,
+  même valeur) dans les variables de production du site web (lien du test fermé Google Play tant que l'app
+  n'est pas publiée). Après redéploiement : /dl redirige vers la variable, sinon le lien officiel — JAMAIS
+  /downloads ; /api/app-links expose la même valeur à la page /downloads.
+- VERSION : API 1.0.167 → 1.0.168.

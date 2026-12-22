@@ -19269,3 +19269,19 @@ lien Play Store de l'application Academia Helm.
   « Télécharger l'application » → /dl → lien Play Store officiel (ou PLAY_STORE_URL Railway).
 - Registre code aligné (apps/api-server/src/communication/services/whatsapp-cloud-templates.ts) : exemples v3
   sans promoteur. Syntax check 8 fichiers OK ; tests resolver 13/13 PASS.
+
+### Validation prod 23/12 (1.0.167 en ligne)
+- Déploiement Railway : API health → version 1.0.167, commit 55823f2 ✓ (resolver contact par niveau + lien
+  Play Store en ligne).
+- Meta : compte_parent_bienvenue_v3 = APPROVED (révision rapide, quelques minutes) ; sync-templates exécutée →
+  statut DB APPROVED → la bascule automatique resolveParentWelcomeTemplateKey est ACTIVE : le prochain envoi
+  d'identifiants parents utilise la v3 (bouton « Télécharger l'application » → /dl → lien Play Store) et les
+  contacts DU NIVEAU résolus dynamiquement.
+- Test RÉEL v3 envoyé sur le numéro personnel AUTORISÉ +229 01 95 72 22 34 (jamais le promoteur) avec les
+  valeurs du secrétariat maternel-primaire (Sanni TABE, +229 01 97 59 31 62) → success:true. Le promoteur reçoit
+  le rendu exact que verront les parents.
+- ⚠ INCIDENT RAILWAY INDÉPENDANT constaté à 17:49 UTC : TOUT le site web academiahelm.com répond HTTP 402
+  « DEPLOYMENT_DISABLED » (accueil, /downloads, /portal, /dl) — service WEB Railway suspendu (facturation/quota
+  plateforme), l'API reste saine. À réactiver côté console Railway (promoteur) : tant que le web est suspendu,
+  le BOUTON v3 (URL fixe /dl) est inaccessible ; le MESSAGE LIBRE d'identifiants (webhook on-demand) affiche
+  directement le lien Play Store et reste fonctionnel.

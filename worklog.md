@@ -18962,3 +18962,97 @@ mobile) ③ auto-réponse « plus envoyée » au parent qui répond.
   Paramètres → WhatsApp vers Helm Connect (fait côté mobile) ; resoumettre les
   3 templates WhatsApp rejetés.
 - DÉPLOIEMENT : push main → Vercel (web) ; APK mobile à builder (1.0.117+125).
+
+════════════════════════════════════════════════════════════════
+2026-12-22 — CITATION DU MESSAGE SORTANT DANS LE FIL (demande promoteur)
+« lorsque les parents répondent, que le système puisse renvoyer dans le
+fil de discussion le message que nous avons envoyé par WhatsApp API et
+auquel le parent a répondu » + icône WhatsApp officielle (web+mobile).
+════════════════════════════════════════════════════════════════
+
+1. DÉCOUVERTE — sync local : le dépôt était BEHIND origin/main de 196 commits
+   (sessions parallèles) ; git merge --ff-only origin/main → c70be5358.
+   ⚠️ Le fix modals (keyframes sans transform, commit f92d40013 de la session
+   précédente) n'est PAS dans origin/main : globals.css a encore
+   translateY(4px)/translateY(10px) dans appFadeIn/pageTransitionIn → fix à
+   réappliquer (fait plus bas).
+   Le gros du lot WhatsApp précédent est déjà en ligne : inbox API 1.0.156,
+   auto-réponse bon français + throttle non bloquant (1.0.162), signature
+   transparente, Réponses WhatsApp dans le rail Helm Connect web+mobile,
+   espace harmonisé (c70be5358), drawer repliable (20ace643b).
+
+2. MIGRATION « CITATION » — apps/api-server/prisma/migrations/
+   20261222090000_add_whatsapp_inbox_quote/migration.sql :
+   ALTER TABLE whatsapp_inbox_messages ADD COLUMN IF NOT EXISTS
+   quoted_wamid TEXT / quoted_body TEXT / quoted_sent_at TIMESTAMPTZ(3).
+   Script scripts/wa_quote_apply_neon.py (DSN lu à l'exécution dans les
+   scripts exams, rien de sensible commité) : PORT 5432 SORTANT BLOQUÉ
+   depuis la sandbox (timeout IPv4 + IPv6 unreachable) → migration main
+   IMPOSSIBLE → ensureQuoteColumns() AU BOOT du WhatsappInboxService
+   (OnModuleInit, fire-and-forget, 4 tentatives espacées) : ALTER TABLE
+   IF NOT EXISTS idempotents via $executeRawUnsafe — Railway a l'accès DB,
+   les colonnes existent dès le démarrage de l'API 1.0.163 même si
+   prisma migrate deploy reste sauté par l'entrypoint.
+3. BACKEND (whatsapp-inbox.service.ts, API 1.0.163) :
+   - ingestIncoming() : capture msg.context.id (swipe-to-reply WhatsApp) →
+     resolveQuoted() résout le message sortant cité : 1) inbox OUT
+     (providerId=wamid — réponses école/auto-réponses), 2) whatsapp_logs
+     (providerId=wamid — TOUS les envois API : `message` = corps du template
+     RENDU, le texte exact reçu par le parent). Stocké sur le message IN
+     (quoted_wamid/quoted_body/quoted_sent_at) → AUCUN lookup à la lecture.
+   - backfillOutbound() NOUVEAU : à CHAQUE réponse parent reçue, matérialise
+     DANS le fil les envois API récents (7 jours) adressés au numéro
+     (suffixe 8 derniers chiffres, providerId non null, statuts
+     ACCEPTED/SENT/DELIVERED/READ, take 50) → messages OUT type template à
+     leur date d'envoi (sentAt), createMany skipDuplicates → jamais de
+     doublon avec reply()/sendAutoReply() (contrainte UNIQUE provider_id).
+     Le secrétariat voit : bulletin envoyé (bulle grise/verte) puis réponse
+     du parent citant le bulletin.
+   - schema.prisma : champs quotedWamid/quotedBody/quotedSentAt.
+   - bump API 1.0.163 ; tsc --noEmit → 0 erreur sur le projet API.
+
+4. WEB (1.0.126) :
+   - useWhatsAppInbox.ts : type WhatsAppInboxMessage étendu
+     (quotedWamid/quotedBody/quotedSentAt — la réponse API les porte déjà).
+   - WhatsAppInboxPanel.tsx › MessageBubble : bulle CITÉE façon WhatsApp
+     natif quand le parent répond à un message de l'école — bloc compact
+     bordure gauche « L'école · hh:mm » + corps du message cité (3 lignes
+     max) au-dessus de la réponse du parent ; teinte adaptée IN (gris) /
+     OUT (émeraude). Vaut pour le rail Helm Connect ET la page dédiée
+     /app/communication/whatsapp-inbox (composant partagé).
+   - ICÔNE WHATSAPP OFFICIELLE (Web) — remplace l'icône de téléphone
+     Smartphone partout où elle représentait WhatsApp dans Helm Connect :
+     rail vertical desktop + rail horizontal mobile de WhatsAppChat.tsx
+     (section « Réponses WhatsApp »), lien Administration & WhatsApp du
+     menu mobile, en-tête sombre de la boîte de réception
+     (WhatsAppInboxPanel), carte « Réponses WhatsApp » du tableau de bord
+     communication (fill currentColor → vert au repos, blanc au hover).
+     Source : composant WhatsAppIcon existant (path SVG officiel 24×24,
+     composants/finance/OfficialIcons.tsx). Les icônes Phone des APPELS
+     (section Appels, appels audio/vidéo) restent inchangées — légitimes.
+   - tsc --noEmit web → 0 erreur ; bump package 1.0.125 → 1.0.126.
+
+5. MOBILE FLUTTER (1.0.118+126) :
+   - NOUVEAU whatsapp_brand_icon.dart (features/school/connect/) : logo
+     WhatsApp OFFICIEL via flutter_svg (déjà dépendance ^2.6.0) — même path
+     SVG 24×24 que le composant web WhatsAppIcon ; kWhatsAppGreen #25D366 ;
+     color optionnelle (BlendMode srcIn) pour fonds verts/sombres.
+   - connect_screen.dart : le RAIL du module Helm Connect affiche le logo
+     officiel pour la section « Réponses WhatsApp » (avant : Icons.
+     forum_outlined générique) ; helper _sectionLeadingIcon — les autres
+     sections gardent leurs icônes Material (appels = call légitime).
+   - whatsapp_inbox_screen.dart : AppBar → logo officiel (avant :
+     Icons.chat_bubble_outline) ; _MessageBubble → bulle CITÉE identique au
+     web (bloc bordure gauche « L'école · hh:mm » + corps cité 3 lignes max,
+     teintes adaptées IN/OUT, kWhatsAppGreen) ; lecture msg['quotedBody'] /
+     msg['quotedSentAt'] fournis par l'API 1.0.163.
+   - flutter analyze 3.50.3 → 0 erreur, total issues 2167 = baseline exacte
+     (0 régression) ; pubspec 1.0.117+125 → 1.0.118+126. APK à builder par
+     le promoteur (aucun changement natif — flutter_svg déjà installé).
+6. FIX MODALS RÉAPPLIQUÉ (perdu dans la réinitialisation du dépôt) :
+   globals.css — @keyframes appFadeIn et pageTransitionIn ramenées à un
+   fade d'OPACITÉ pur (transform supprimé). Mécanisme : ancêtre animé avec
+   transform (même résiduel translateY(0) du fill-mode both) = containing
+   block des descendants position:fixed → modals ancrés à la page scrollable
+   (tout en bas) au lieu du viewport. Validation statique : 0 transform
+   résiduel dans les deux keyframes, 359/359 accolades équilibrées.

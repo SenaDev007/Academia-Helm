@@ -129,6 +129,13 @@ class StudentsFamiliesStudent {
   final String? studentCode;
   final String? photoUrl;
   final List<StudentsFamiliesGuardian> guardians;
+  // ⭐ 22/12/2026 (alignement web) — niveau + classes de l'élève (retournés
+  //    par GET /students : include schoolLevel + studentEnrollments.class)
+  //    pour compter par carte Niveau / Classe (navigation cartes).
+  final String? schoolLevelId;
+  final String? schoolLevelName;
+  final String? schoolLevelCode;
+  final List<String> enrollmentClassIds;
 
   const StudentsFamiliesStudent({
     required this.id,
@@ -138,6 +145,10 @@ class StudentsFamiliesStudent {
     this.studentCode,
     this.photoUrl,
     this.guardians = const <StudentsFamiliesGuardian>[],
+    this.schoolLevelId,
+    this.schoolLevelName,
+    this.schoolLevelCode,
+    this.enrollmentClassIds = const <String>[],
   });
 
   String get displayName =>
@@ -145,8 +156,15 @@ class StudentsFamiliesStudent {
   String get matriculeOrCode =>
       (matricule?.isNotEmpty ?? false) ? matricule! : (studentCode ?? '');
 
+  bool isInClass(String classId) => enrollmentClassIds.contains(classId);
+
   factory StudentsFamiliesStudent.fromJson(Map<String, dynamic> json) {
     final List<dynamic> sg = json['studentGuardians'] as List<dynamic>? ?? const [];
+    final Map<String, dynamic> level = json['schoolLevel'] is Map<String, dynamic>
+        ? json['schoolLevel'] as Map<String, dynamic>
+        : const <String, dynamic>{};
+    final List<dynamic> enrollments =
+        json['studentEnrollments'] as List<dynamic>? ?? const [];
     return StudentsFamiliesStudent(
       id: _s(json['id']) ?? '',
       firstName: _s(json['firstName']) ?? '',
@@ -154,6 +172,21 @@ class StudentsFamiliesStudent {
       matricule: _s(json['matricule']),
       studentCode: _s(json['studentCode']),
       photoUrl: _s(json['photoUrl']),
+      schoolLevelId: _s(level['id'] ?? json['schoolLevelId']),
+      schoolLevelName: _s(level['name'] ?? level['label']),
+      schoolLevelCode: _s(level['code']),
+      enrollmentClassIds: enrollments
+          .whereType<Map<String, dynamic>>()
+          .map((Map<String, dynamic> e) {
+            final dynamic cls = e['class'];
+            final String cid = cls is Map<String, dynamic>
+                ? _s(cls['id']) ?? ''
+                : _s(e['classId']) ?? '';
+            return cid;
+          })
+          .where((String cid) => cid.isNotEmpty)
+          .toSet()
+          .toList(),
       guardians: sg
           .whereType<Map<String, dynamic>>()
           .map(StudentsFamiliesGuardian.fromJson)
@@ -276,11 +309,14 @@ class StudentsFamiliesRepository {
   // ── Lecture ──
 
   /// GET /students — liste paginée avec responsables (limit 24 web).
+  /// ⭐ 22/12/2026 (alignement web) — `classId` : navigation cartes Niveau →
+  ///    Classe → Liste (les vrais nombres de la classe).
   Future<StudentsFamiliesPage?> students({
     required String academicYearId,
     int page = 1,
     int limit = 24,
     String? search,
+    String? classId,
   }) async {
     final Map<String, dynamic>? data = await _get(
       '/students',
@@ -290,6 +326,7 @@ class StudentsFamiliesRepository {
         'limit': '$limit',
         'includeGuardians': 'true',
         'search': search,
+        'classId': classId,
       },
     );
     return data == null ? null : StudentsFamiliesPage.fromJson(data);
@@ -297,20 +334,58 @@ class StudentsFamiliesRepository {
 
   /// GET /students — fetch global (limit 200) pour les KPIs et le
   /// sous-onglet « Création de compte » (même paramétrage que le web).
+  /// ⭐ 22/12/2026 (alignement web) — `classId` : fetch dédié par classe
+  ///    (vue liste « Création de compte », classe complète) ; `page` :
+  ///    pagination complète des KPIs (boucle sur totalPages).
   Future<StudentsFamiliesPage?> studentsKpi({
     required String academicYearId,
     String? search,
+    String? classId,
+    int page = 1,
   }) async {
     final Map<String, dynamic>? data = await _get(
       '/students',
       query: <String, dynamic>{
         'academicYearId': academicYearId,
         'limit': '200',
+        'page': '$page',
         'includeGuardians': 'true',
         'search': search,
+        'classId': classId,
       },
     );
     return data == null ? null : StudentsFamiliesPage.fromJson(data);
+  }
+
+  /// ⭐ 22/12/2026 (alignement web) — GET /classes paginé (100/page, 20 pages
+  ///    max, dédoublonnage) : classes RÉELLES du périmètre de l'utilisateur
+  ///    (le périmètre de rôle est appliqué par le serveur — promoteur = tout,
+  ///    secrétaire/directeur restreint = ses niveaux). Chaque classe porte
+  ///    `studentCount` (effectif SQL exact) et `schoolLevel`.
+  Future<List<Map<String, dynamic>>> allClassesRaw(String academicYearId) async {
+    final List<dynamic> list = <dynamic>[];
+    final Set<String> seen = <String>{};
+    for (int page = 1; page <= 20; page++) {
+      final dynamic data = await _getRaw(
+        '/classes',
+        query: <String, dynamic>{
+          'academicYearId': academicYearId,
+          'limit': '100',
+          'page': '$page',
+        },
+      );
+      final List<dynamic> part = data is List
+          ? data
+          : (data is Map ? data['data'] as List<dynamic>? ?? const [] : const []);
+      for (final dynamic c in part) {
+        final String cid = c is Map ? (c['id']?.toString() ?? '') : '';
+        if (cid.isNotEmpty && seen.add(cid)) list.add(c);
+      }
+      if (part.length < 100) break;
+    }
+    return list
+        .whereType<Map<String, dynamic>>()
+        .toList();
   }
 
   /// Année académique active de secours (GET /academic-years/current).
@@ -516,6 +591,63 @@ final Provider<StudentsFamiliesRepository> studentsFamiliesRepositoryProvider =
 // ═══════════════════════════════════════════════════════════════════════════
 // Onglet « Familles »
 // ═══════════════════════════════════════════════════════════════════════════
+/// ⭐ 22/12/2026 (alignement web) — vues de la navigation hiérarchique
+/// par cartes : Niveaux → Classes → Liste (familles / création de compte).
+enum _FamiliesNav { levels, classes, list }
+
+/// ⭐ 22/12/2026 (alignement web) — classe du périmètre (GET /classes) :
+/// `studentCount` = effectif SQL exact (comptage enrollments backend),
+/// `schoolLevel` = niveau rattaché (groupement des cartes Niveaux).
+class _FamiliesClassRow {
+  final String id;
+  final String name;
+  final String? code;
+  final String? levelId;
+  final String? levelName;
+  final String? levelCode;
+  final int studentCount;
+
+  const _FamiliesClassRow({
+    required this.id,
+    required this.name,
+    this.code,
+    this.levelId,
+    this.levelName,
+    this.levelCode,
+    this.studentCount = 0,
+  });
+
+  factory _FamiliesClassRow.fromJson(Map<String, dynamic> json) {
+    final Map<String, dynamic> level = json['schoolLevel'] is Map<String, dynamic>
+        ? json['schoolLevel'] as Map<String, dynamic>
+        : const <String, dynamic>{};
+    final dynamic sc = json['studentCount'];
+    return _FamiliesClassRow(
+      id: _s(json['id']) ?? '',
+      name: _s(json['name'] ?? json['code']) ?? '',
+      code: _s(json['code']),
+      levelId: _s(level['id'] ?? json['schoolLevelId']),
+      levelName: _s(level['name'] ?? level['label'] ?? level['code']),
+      levelCode: _s(level['code']),
+      studentCount: sc is num ? sc.toInt() : int.tryParse('$sc') ?? 0,
+    );
+  }
+}
+
+/// Carte de niveau scolaire (groupement des classes du périmètre).
+class _FamiliesLevelCard {
+  final String id;
+  final String name;
+  final String? code;
+  final List<_FamiliesClassRow> classes;
+  const _FamiliesLevelCard({
+    required this.id,
+    required this.name,
+    this.code,
+    this.classes = const <_FamiliesClassRow>[],
+  });
+}
+
 class StudentsFamiliesTab extends ConsumerStatefulWidget {
   const StudentsFamiliesTab({super.key});
 
@@ -541,6 +673,26 @@ class _StudentsFamiliesTabState extends ConsumerState<StudentsFamiliesTab> {
   int _page = 1;
   String _searchSent = '';
 
+  // ═════════════════════════════════════════════════════════════════════
+  // ⭐ 22/12/2026 (alignement web, demande promoteur) — NAVIGATION HIÉRARCHIQUE
+  //    PAR CARTES : Niveaux (maternel/primaire/secondaire) → Classes → Liste.
+  //    Les cartes proviennent des CLASSES RÉELLES du périmètre (GET /classes
+  //    — périmètre de rôle appliqué par le serveur) : on est CERTAIN que
+  //    chaque classe est couverte, familles et comptes.
+  // ═════════════════════════════════════════════════════════════════════
+  _FamiliesNav _navView = _FamiliesNav.levels;
+  String? _selectedLevelId;
+  String? _selectedLevelName;
+  String? _selectedClassId;
+  String? _selectedClassName;
+  List<_FamiliesClassRow> _classRows = const <_FamiliesClassRow>[];
+  bool _classesLoading = false;
+  final TextEditingController _classSearchCtrl = TextEditingController();
+  String _classSearchSent = '';
+  // Classe complète (vue « liste » du sous-onglet Création de compte)
+  List<StudentsFamiliesStudent> _classStudentsAll = const <StudentsFamiliesStudent>[];
+  bool _classStudentsLoading = false;
+
   String? _provisioningKey; // `${studentId}:${guardianId}`
   String? _bulkAction; // 'create' | 'resend' | null
   StudentsFamiliesBulkOutcome? _bulkResult;
@@ -557,6 +709,7 @@ class _StudentsFamiliesTabState extends ConsumerState<StudentsFamiliesTab> {
   void dispose() {
     _debounce?.cancel();
     _searchCtrl.dispose();
+    _classSearchCtrl.dispose();
     super.dispose();
   }
 
@@ -578,10 +731,123 @@ class _StudentsFamiliesTabState extends ConsumerState<StudentsFamiliesTab> {
       });
       return;
     }
-    await Future.wait(<Future<void>>[_load(yearId), _loadKpis(yearId)]);
+    // ⭐ 22/12/2026 — reset de la navigation cartes au changement d'année.
+    setState(() {
+      _navView = _FamiliesNav.levels;
+      _selectedLevelId = null;
+      _selectedLevelName = null;
+      _selectedClassId = null;
+      _selectedClassName = null;
+      _classSearchSent = '';
+    });
+    await Future.wait(<Future<void>>[
+      _load(yearId),
+      _loadKpis(yearId),
+      _loadClasses(yearId),
+    ]);
+  }
+
+  /// ⭐ 22/12/2026 — charge les classes RÉELLES du périmètre (GET /classes
+  ///    paginé) : source des cartes Niveaux et Classes. Le périmètre de rôle
+  ///    est appliqué par le serveur (promoteur = tout, comptes restreints =
+  ///    leurs niveaux).
+  Future<void> _loadClasses(String yearId) async {
+    setState(() => _classesLoading = true);
+    try {
+      final List<Map<String, dynamic>> raw =
+          await ref.read(studentsFamiliesRepositoryProvider).allClassesRaw(yearId);
+      if (!mounted) return;
+      final List<_FamiliesClassRow> rows = raw
+          .map(_FamiliesClassRow.fromJson)
+          .where((_FamiliesClassRow r) => r.id.isNotEmpty)
+          .toList();
+      rows.sort((_FamiliesClassRow a, _FamiliesClassRow b) =>
+          (a.name).toLowerCase().compareTo((b.name).toLowerCase()));
+      setState(() => _classRows = rows);
+    } catch (_) {
+      if (mounted) setState(() => _classRows = const <_FamiliesClassRow>[]);
+    } finally {
+      if (mounted) setState(() => _classesLoading = false);
+    }
+  }
+
+  /// ⭐ 22/12/2026 — classe complète pour la vue « liste » du sous-onglet
+  ///    Création de compte (les VRAIS nombres de la classe sélectionnée).
+  Future<void> _loadClassStudents(String yearId) async {
+    if (_selectedClassId == null || _selectedClassId!.isEmpty) return;
+    setState(() => _classStudentsLoading = true);
+    try {
+      final StudentsFamiliesPage? page =
+          await ref.read(studentsFamiliesRepositoryProvider).studentsKpi(
+                academicYearId: yearId,
+                classId: _selectedClassId,
+              );
+      if (!mounted) return;
+      setState(() => _classStudentsAll = page?.data ?? const <StudentsFamiliesStudent>[]);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _classStudentsAll = const <StudentsFamiliesStudent>[]);
+      }
+    } finally {
+      if (mounted) setState(() => _classStudentsLoading = false);
+    }
+  }
+
+  // ── Navigation cartes (Niveaux → Classes → Liste) ──
+  void _openLevel(_FamiliesLevelCard card) {
+    setState(() {
+      _selectedLevelId = card.id;
+      _selectedLevelName = card.name;
+      _selectedClassId = null;
+      _selectedClassName = null;
+      _classSearchSent = '';
+      _classSearchCtrl.clear();
+      _navView = _FamiliesNav.classes;
+    });
+  }
+
+  void _openClass(_FamiliesClassRow row) {
+    setState(() {
+      _selectedClassId = row.id;
+      _selectedClassName = row.name;
+      _navView = _FamiliesNav.list;
+      _page = 1;
+    });
+    // Recharge la liste (avec classId) + la classe complète (création de compte).
+    _yearId().then((String? yearId) {
+      if (yearId == null || !mounted) return;
+      Future.wait(<Future<void>>[_load(yearId), _loadClassStudents(yearId)]);
+    });
+  }
+
+  void _goLevels() {
+    setState(() {
+      _navView = _FamiliesNav.levels;
+      _selectedClassId = null;
+      _selectedClassName = null;
+    });
+  }
+
+  void _goClasses() {
+    setState(() {
+      _navView = _FamiliesNav.classes;
+      _selectedClassId = null;
+      _selectedClassName = null;
+    });
   }
 
   Future<void> _load(String yearId) async {
+    // ⭐ 22/12/2026 — la liste paginée n'existe qu'en vue « liste » (après
+    //    sélection d'une classe) — les vues cartes n'en ont pas besoin.
+    if (_navView != _FamiliesNav.list) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _yearMissing = false;
+        });
+      }
+      return;
+    }
     setState(() {
       _loading = true;
       _yearMissing = false;
@@ -591,6 +857,7 @@ class _StudentsFamiliesTabState extends ConsumerState<StudentsFamiliesTab> {
           page: 1,
           limit: _pageSize,
           search: _searchSent.isEmpty ? null : _searchSent,
+          classId: _selectedClassId, // ⭐ navigation cartes : filtre classe
         );
     if (!mounted) return;
     setState(() {
@@ -612,6 +879,7 @@ class _StudentsFamiliesTabState extends ConsumerState<StudentsFamiliesTab> {
           page: _page + 1,
           limit: _pageSize,
           search: _searchSent.isEmpty ? null : _searchSent,
+          classId: _selectedClassId, // ⭐ navigation cartes : filtre classe
         );
     if (!mounted) return;
     setState(() {
@@ -631,13 +899,32 @@ class _StudentsFamiliesTabState extends ConsumerState<StudentsFamiliesTab> {
   }
 
   Future<void> _loadKpis(String yearId) async {
-    final StudentsFamiliesPage? page = await ref.read(studentsFamiliesRepositoryProvider).studentsKpi(
-          academicYearId: yearId,
-          search: _searchSent.isEmpty ? null : _searchSent,
-        );
+    // ⭐ 22/12/2026 (alignement web) — PAGINATION COMPLÈTE (limit=200 max
+    //    backend, boucle totalPages, garde-fou 10 pages) : une école peut
+    //    dépasser 200 élèves — les compteurs des cartes doivent être EXACTS.
+    final List<StudentsFamiliesStudent> all = <StudentsFamiliesStudent>[];
+    int page = 1;
+    int totalPages = 1;
+    try {
+      do {
+        final StudentsFamiliesPage? p = await ref
+            .read(studentsFamiliesRepositoryProvider)
+            .studentsKpi(
+              academicYearId: yearId,
+              search: _searchSent.isEmpty ? null : _searchSent,
+              page: page,
+            );
+        if (p == null) break;
+        all.addAll(p.data);
+        totalPages = p.totalPages;
+        page += 1;
+      } while (page <= totalPages && page <= 10 && all.isNotEmpty);
+    } catch (_) {
+      // même comportement que le web : compteurs dégradés silencieux
+    }
     if (!mounted) return;
     setState(() {
-      _kpiStudents = page?.data ?? const <StudentsFamiliesStudent>[];
+      _kpiStudents = all;
     });
   }
 
@@ -645,6 +932,10 @@ class _StudentsFamiliesTabState extends ConsumerState<StudentsFamiliesTab> {
     final String? yearId = await _yearId();
     if (yearId == null || !mounted) return;
     await Future.wait(<Future<void>>[_load(yearId), _loadKpis(yearId)]);
+    // ⭐ 22/12/2026 — rafraîchir la classe complète (compteurs cartes)
+    if (_selectedClassId != null) {
+      await _loadClassStudents(yearId);
+    }
   }
 
   void _onSearchChanged(String value) {
@@ -694,10 +985,105 @@ class _StudentsFamiliesTabState extends ConsumerState<StudentsFamiliesTab> {
     return list.where((StudentsFamiliesStudent s) => _matchesSearch(s, _searchSent)).toList();
   }
 
+  // ═════════════════════════════════════════════════════════════════════
+  // ⭐ 22/12/2026 (alignement web) — COMPTEURS DES CARTES (Niveaux / Classes)
+  //    - Élèves : effectif SQL exact (studentCount backend) — fiable même
+  //      au-delà de 200 élèves.
+  //    - Familles / sans compte : calculés sur les élèves chargés avec
+  //      responsables (pagination complète du fetch KPIs). Dans une classe
+  //      (vue liste), un fetch dédié garantit les vrais nombres.
+  // ═════════════════════════════════════════════════════════════════════
+
+  /// Cartes de niveaux = niveaux RÉELS du périmètre, dérivés des classes
+  /// (tri canonique Maternelle → Primaire → Secondaire).
+  List<_FamiliesLevelCard> get _levelCards {
+    final Map<String, _FamiliesLevelCard> map = <String, _FamiliesLevelCard>{};
+    for (final _FamiliesClassRow c in _classRows) {
+      final String? lvlId = c.levelId;
+      if (lvlId == null || lvlId.isEmpty) continue;
+      final _FamiliesLevelCard? card = map[lvlId];
+      if (card == null) {
+        map[lvlId] = _FamiliesLevelCard(
+          id: lvlId,
+          name: c.levelName ?? 'Niveau',
+          code: c.levelCode,
+          classes: <_FamiliesClassRow>[c],
+        );
+      } else {
+        card.classes.add(c);
+      }
+    }
+    int weight(String? name, String? code) {
+      final String s = '${code ?? ''} ${name ?? ''}'.trim().toUpperCase();
+      if (s.startsWith('MAT') || s.contains('MATERN')) return 0;
+      if (s.startsWith('PRI') || s.contains('PRIMA')) return 1;
+      if (s.startsWith('SEC') || s.contains('SECON')) return 2;
+      return 3;
+    }
+    final List<_FamiliesLevelCard> cards = map.values.toList();
+    cards.sort((_FamiliesLevelCard a, _FamiliesLevelCard b) =>
+        weight(a.name, a.code).compareTo(weight(b.name, b.code)));
+    return cards;
+  }
+
+  /// Classes du niveau sélectionné (avec filtre texte local).
+  List<_FamiliesClassRow> get _levelClasses {
+    if (_selectedLevelId == null) return const <_FamiliesClassRow>[];
+    _FamiliesLevelCard? card;
+    for (final _FamiliesLevelCard c in _levelCards) {
+      if (c.id == _selectedLevelId) {
+        card = c;
+        break;
+      }
+    }
+    if (card == null) return const <_FamiliesClassRow>[];
+    Iterable<_FamiliesClassRow> rows = card.classes;
+    final String q = _classSearchSent.trim().toLowerCase();
+    if (q.isNotEmpty) {
+      rows = rows.where((_FamiliesClassRow c) =>
+          '${c.name} ${c.code ?? ''}'.toLowerCase().contains(q));
+    }
+    return rows.toList();
+  }
+
+  int studentsTotalOf(List<_FamiliesClassRow> classes) =>
+      classes.fold<int>(0, (int sum, _FamiliesClassRow c) => sum + c.studentCount);
+
+  int _familiesOfLevel(String levelId) =>
+      _kpiStudents.where((StudentsFamiliesStudent s) => s.schoolLevelId == levelId).length;
+
+  int _withoutAccountOfLevel(String levelId) =>
+      _kpiStudents
+          .where((StudentsFamiliesStudent s) => s.schoolLevelId == levelId)
+          .fold<int>(0, (int sum, StudentsFamiliesStudent s) =>
+              sum + s.guardians.where((StudentsFamiliesGuardian g) => !g.hasAccount).length);
+
+  int _withoutAccountOfClass(String classId) =>
+      _kpiStudents
+          .where((StudentsFamiliesStudent s) => s.isInClass(classId))
+          .fold<int>(0, (int sum, StudentsFamiliesStudent s) =>
+              sum + s.guardians.where((StudentsFamiliesGuardian g) => !g.hasAccount).length);
+
+  int _familiesOfClass(String classId) =>
+      _kpiStudents
+          .where((StudentsFamiliesStudent s) => s.isInClass(classId) && s.guardians.isNotEmpty)
+          .length;
+
+  int _withoutParentOfClass(String classId) =>
+      _kpiStudents
+          .where((StudentsFamiliesStudent s) => s.isInClass(classId) && s.guardians.isEmpty)
+          .length;
+
+  /// Source du sous-onglet « Création de compte » (vue liste) :
+  /// classe sélectionnée → fetch dédié (classe complète) ; sinon KPIs.
+  List<StudentsFamiliesStudent> get _accountsSourceStudents =>
+      _selectedClassId != null ? _classStudentsAll : _kpiStudents;
+
   /// Cibles du sous-onglet « Création de compte » : élèves AVEC responsables,
   /// dont au moins un sans compte (vue stricte) ou tous (vue élargie).
+  /// ⭐ 22/12/2026 : source filtrée par CLASSE sélectionnée (navigation cartes).
   List<StudentsFamiliesStudent> get _accountsTargetStudents {
-    return _kpiStudents.where((StudentsFamiliesStudent s) {
+    return _accountsSourceStudents.where((StudentsFamiliesStudent s) {
       if (s.guardians.isEmpty) return false;
       if (!_showCreatedAccounts) {
         return s.guardians.any((StudentsFamiliesGuardian g) => !g.hasAccount);
@@ -720,6 +1106,166 @@ class _StudentsFamiliesTabState extends ConsumerState<StudentsFamiliesTab> {
       0,
       (int sum, StudentsFamiliesStudent s) =>
           sum + s.guardians.where((StudentsFamiliesGuardian g) => g.hasAccount).length);
+
+  // ═══ ⭐ 22/12/2026 — CONTENUS DES VUES CARTES (Niveaux / Classes) ═══
+
+  /// ÉTAPE 1 : cartes des niveaux scolaires du périmètre.
+  List<Widget> _levelsContent(bool accountsTab) {
+    if (_classesLoading) {
+      return <Widget>[
+        for (int i = 0; i < 3; i++)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 12),
+            child: ShimmerBox(width: double.infinity, height: 132, radius: 14),
+          ),
+      ];
+    }
+    final List<_FamiliesLevelCard> cards = _levelCards;
+    if (cards.isEmpty) {
+      return <Widget>[
+        FadeSlideIn(
+          child: HelmCard(
+            child: Column(
+              children: <Widget>[
+                const Icon(Icons.school_outlined, size: 40, color: _kSlate300),
+                const SizedBox(height: 8),
+                const Text(
+                  'Aucune classe configurée pour votre périmètre',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: _kSlate500,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Créez les classes dans Paramètres → Structure pédagogique pour activer la navigation par classe.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 11, color: _kSlate400),
+                ),
+                const SizedBox(height: 10),
+                TextButton(
+                  onPressed: () => setState(() => _navView = _FamiliesNav.list),
+                  child: const Text(
+                    'Afficher toutes les familles (sans navigation par classe)',
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ];
+    }
+    return <Widget>[
+      for (int i = 0; i < cards.length; i++)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: FadeSlideIn(
+            delay: Duration(milliseconds: 50 * (i < 6 ? i : 6)),
+            child: _NavLevelCard(
+              card: cards[i],
+              classCount: cards[i].classes.length,
+              studentsTotal: studentsTotalOf(cards[i].classes),
+              metricLabel: accountsTab ? 'Sans compte' : 'Famille(s)',
+              metricValue: accountsTab
+                  ? _withoutAccountOfLevel(cards[i].id)
+                  : _familiesOfLevel(cards[i].id),
+              metricWarn: accountsTab && _withoutAccountOfLevel(cards[i].id) > 0,
+              onTap: () => _openLevel(cards[i]),
+            ),
+          ),
+        ),
+    ];
+  }
+
+  /// ÉTAPE 2 : cartes des classes du niveau sélectionné.
+  List<Widget> _classesContent(bool accountsTab) {
+    if (_classesLoading) {
+      return <Widget>[
+        for (int i = 0; i < 3; i++)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 12),
+            child: ShimmerBox(width: double.infinity, height: 118, radius: 14),
+          ),
+      ];
+    }
+    final List<_FamiliesClassRow> rows = _levelClasses;
+    if (rows.isEmpty) {
+      return <Widget>[
+        FadeSlideIn(
+          child: HelmCard(
+            child: Column(
+              children: <Widget>[
+                const Icon(Icons.menu_book_outlined, size: 40, color: _kSlate300),
+                const SizedBox(height: 8),
+                Text(
+                  _classSearchSent.trim().isEmpty
+                      ? 'Aucune classe dans ce niveau'
+                      : 'Aucune classe « ${_classSearchSent.trim()} » dans ce niveau',
+                  style: const TextStyle(fontSize: 13, color: _kSlate500),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ];
+    }
+    return <Widget>[
+      Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: Text.rich(
+          TextSpan(
+            text: 'Classes — ',
+            style: const TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              color: _kSlate700,
+            ),
+            children: <TextSpan>[
+              TextSpan(
+                text: _selectedLevelName ?? '',
+                style: const TextStyle(color: _kBlue600),
+              ),
+              const TextSpan(
+                text: ' — sélectionnez une classe pour afficher les détails',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  color: _kSlate400,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      for (int i = 0; i < rows.length; i++)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: FadeSlideIn(
+            delay: Duration(milliseconds: 40 * (i < 8 ? i : 8)),
+            child: _NavClassCard(
+              row: rows[i],
+              studentsTotal: rows[i].studentCount,
+              metricLabel: accountsTab ? 'Sans compte' : 'Famille(s)',
+              metricValue: accountsTab
+                  ? _withoutAccountOfClass(rows[i].id)
+                  : _familiesOfClass(rows[i].id),
+              metricWarn: accountsTab && _withoutAccountOfClass(rows[i].id) > 0,
+              metric2Label: accountsTab ? 'Avec compte' : 'Sans parent',
+              metric2Value: accountsTab
+                  ? (rows[i].studentCount - _withoutAccountOfClass(rows[i].id)) < 0
+                      ? 0
+                      : rows[i].studentCount - _withoutAccountOfClass(rows[i].id)
+                  : _withoutParentOfClass(rows[i].id),
+              metric2Warn: !accountsTab && _withoutParentOfClass(rows[i].id) > 0,
+              ctaLabel: accountsTab ? 'Voir les comptes' : 'Voir les familles',
+              onTap: () => _openClass(rows[i]),
+            ),
+          ),
+        ),
+    ];
+  }
 
   // ── Feedback (équivalent des toasts web) ──
   void _snack(String message, {bool error = false, bool warn = false}) {
@@ -1257,38 +1803,127 @@ class _StudentsFamiliesTabState extends ConsumerState<StudentsFamiliesTab> {
           ),
           const SizedBox(height: 10),
 
-          // ── Recherche ──
+          // ═══ ⭐ 22/12/2026 — BREADCRUMB DE LA NAVIGATION CARTES ═══
+          //    Niveaux › [Niveau sélectionné] › [Classe sélectionnée]
           FadeSlideIn(
-            delay: const Duration(milliseconds: 120),
-            child: HelmCard(
-              padding: const EdgeInsets.all(12),
-              child: TextField(
-                controller: _searchCtrl,
-                onChanged: _onSearchChanged,
-                decoration: InputDecoration(
-                  hintText: 'Rechercher par élève ou parent...',
-                  prefixIcon: const Icon(Icons.search, size: 18, color: _kSlate400),
-                  filled: true,
-                  fillColor: _kSlate50,
-                  isDense: true,
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    borderSide: const BorderSide(color: _kSlate200),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: HelmPalette.borderLight),
+                boxShadow: HelmPalette.cardShadow,
+              ),
+              child: Wrap(
+                spacing: 2,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: <Widget>[
+                  _NavChip(
+                    icon: Icons.grid_view_outlined,
+                    label: 'Niveaux',
+                    selected: _navView == _FamiliesNav.levels,
+                    onTap: _goLevels,
                   ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    borderSide: const BorderSide(color: _kBlue600),
+                  if (_selectedLevelName != null) ...<Widget>[
+                    const Icon(Icons.chevron_right, size: 14, color: _kSlate300),
+                    _NavChip(
+                      icon: Icons.school_outlined,
+                      label: _selectedLevelName!,
+                      selected: _navView == _FamiliesNav.classes,
+                      onTap: _goClasses,
+                    ),
+                  ],
+                  if (_selectedClassName != null &&
+                      _navView == _FamiliesNav.list) ...<Widget>[
+                    const Icon(Icons.chevron_right, size: 14, color: _kSlate300),
+                    _NavChip(
+                      icon: Icons.menu_book_outlined,
+                      label: _selectedClassName!,
+                      selected: true,
+                      onTap: null,
+                    ),
+                  ],
+                  const SizedBox(width: 4),
+                  Text(
+                    accountsTab ? 'Comptes parents par classe' : 'Familles par classe',
+                    style: const TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.w600,
+                      color: _kSlate400,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+
+          // ── Recherche (vue LISTE : élèves/parents · vue CLASSES : classes) ──
+          if (_navView == _FamiliesNav.classes)
+            FadeSlideIn(
+              delay: const Duration(milliseconds: 120),
+              child: HelmCard(
+                padding: const EdgeInsets.all(12),
+                child: TextField(
+                  controller: _classSearchCtrl,
+                  onChanged: (String v) => setState(() => _classSearchSent = v),
+                  decoration: InputDecoration(
+                    hintText: 'Rechercher une classe...',
+                    prefixIcon: const Icon(Icons.search, size: 18, color: _kSlate400),
+                    filled: true,
+                    fillColor: _kSlate50,
+                    isDense: true,
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: const BorderSide(color: _kSlate200),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: const BorderSide(color: _kBlue600),
+                    ),
+                  ),
+                ),
+              ),
+            )
+          else if (_navView == _FamiliesNav.list)
+            FadeSlideIn(
+              delay: const Duration(milliseconds: 120),
+              child: HelmCard(
+                padding: const EdgeInsets.all(12),
+                child: TextField(
+                  controller: _searchCtrl,
+                  onChanged: _onSearchChanged,
+                  decoration: InputDecoration(
+                    hintText: 'Rechercher par élève ou parent...',
+                    prefixIcon: const Icon(Icons.search, size: 18, color: _kSlate400),
+                    filled: true,
+                    fillColor: _kSlate50,
+                    isDense: true,
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: const BorderSide(color: _kSlate200),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: const BorderSide(color: _kBlue600),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
           const SizedBox(height: 12),
 
-          // ── Contenu ──
-          if (_loading)
+          // ═══ ⭐ 22/12/2026 — CONTENU SELON LA VUE DE NAVIGATION ═══
+          if (_navView == _FamiliesNav.levels)
+            ..._levelsContent(accountsTab)
+          else if (_navView == _FamiliesNav.classes)
+            ..._classesContent(accountsTab)
+          else if (_loading)
             for (int i = 0; i < 5; i++)
               const Padding(
                 padding: EdgeInsets.only(bottom: 12),
@@ -1393,6 +2028,25 @@ class _StudentsFamiliesTabState extends ConsumerState<StudentsFamiliesTab> {
   List<Widget> _accountsContent() {
     final List<StudentsFamiliesStudent> targets = _filteredAccountsStudents;
     return <Widget>[
+      // ⭐ 22/12/2026 — chargement de la classe complète (navigation cartes)
+      if (_classStudentsLoading)
+        const Padding(
+          padding: EdgeInsets.only(bottom: 10),
+          child: Row(
+            children: <Widget>[
+              SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(strokeWidth: 2, color: _kBlue600),
+              ),
+              SizedBox(width: 8),
+              Text(
+                'Chargement de la classe...',
+                style: TextStyle(fontSize: 11, color: _kSlate500),
+              ),
+            ],
+          ),
+        ),
       // Bandeau d'information
       FadeSlideIn(
         child: Container(
@@ -1728,6 +2382,384 @@ class _KpiCard extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⭐ 22/12/2026 (alignement web) — CARTES DE NAVIGATION (Niveaux → Classes)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Couleurs par niveau scolaire (même code couleur que les listes de classes).
+class _LevelVisual {
+  final IconData icon;
+  final Color iconColor;
+  final Color iconBg;
+  const _LevelVisual(this.icon, this.iconColor, this.iconBg);
+}
+
+_LevelVisual _levelVisualFor(String? name, String? code) {
+  final String s = '${code ?? ''} ${name ?? ''}'.trim().toUpperCase();
+  if (s.startsWith('MAT') || s.contains('MATERN')) {
+    return const _LevelVisual(Icons.child_care, Color(0xFFDB2777), Color(0xFFFDF2F8));
+  }
+  if (s.startsWith('SEC') || s.contains('SECON')) {
+    return const _LevelVisual(Icons.school, Color(0xFF7C3AED), Color(0xFFF5F3FF));
+  }
+  return const _LevelVisual(Icons.menu_book, _kBlue600, _kBlue50);
+}
+
+/// Carte de NIVEAU scolaire (étape 1 de la navigation).
+class _NavLevelCard extends StatelessWidget {
+  const _NavLevelCard({
+    required this.card,
+    required this.classCount,
+    required this.studentsTotal,
+    required this.metricLabel,
+    required this.metricValue,
+    required this.metricWarn,
+    required this.onTap,
+  });
+
+  final _FamiliesLevelCard card;
+  final int classCount;
+  final int studentsTotal;
+  final String metricLabel;
+  final int metricValue;
+  final bool metricWarn;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final _LevelVisual v = _levelVisualFor(card.name, card.code);
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: HelmPalette.borderLight),
+            boxShadow: HelmPalette.cardShadow,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: v.iconBg,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(v.icon, size: 18, color: v.iconColor),
+                  ),
+                  const Spacer(),
+                  const Text(
+                    'NIVEAU SCOLAIRE',
+                    style: TextStyle(
+                      fontSize: 8,
+                      fontWeight: FontWeight.w700,
+                      color: _kSlate400,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                card.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                  color: _kSlate900,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: <Widget>[
+                  Expanded(child: _miniMetric(classCount, 'Classe(s)', _kSlate50, _kSlate900)),
+                  const SizedBox(width: 6),
+                  Expanded(child: _miniMetric(studentsTotal, 'Élève(s)', _kSlate50, _kSlate900)),
+                  const SizedBox(width: 6),
+                  Expanded(child: _miniMetric(metricValue, metricLabel,
+                      metricWarn ? _kRose50 : _kBlue50, metricWarn ? _kRose700 : _kSlate900)),
+                ],
+              ),
+              const SizedBox(height: 8),
+              const Row(
+                children: <Widget>[
+                  Text(
+                    'Voir les classes',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: _kBlue600,
+                    ),
+                  ),
+                  SizedBox(width: 2),
+                  Icon(Icons.chevron_right, size: 14, color: _kBlue600),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _miniMetric(int value, String label, Color bg, Color fg) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 4),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        children: <Widget>[
+          Text(
+            '$value',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+              color: fg,
+            ),
+          ),
+          const SizedBox(height: 1),
+          Text(
+            label.toUpperCase(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 7.5,
+              fontWeight: FontWeight.w600,
+              color: _kSlate400,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Carte de CLASSE (étape 2 de la navigation).
+class _NavClassCard extends StatelessWidget {
+  const _NavClassCard({
+    required this.row,
+    required this.studentsTotal,
+    required this.metricLabel,
+    required this.metricValue,
+    required this.metricWarn,
+    required this.metric2Label,
+    required this.metric2Value,
+    required this.metric2Warn,
+    required this.ctaLabel,
+    required this.onTap,
+  });
+
+  final _FamiliesClassRow row;
+  final int studentsTotal;
+  final String metricLabel;
+  final int metricValue;
+  final bool metricWarn;
+  final String metric2Label;
+  final int metric2Value;
+  final bool metric2Warn;
+  final String ctaLabel;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: HelmPalette.borderLight),
+            boxShadow: HelmPalette.cardShadow,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Container(
+                    padding: const EdgeInsets.all(7),
+                    decoration: BoxDecoration(
+                      color: _kBlue100,
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                    child: const Icon(Icons.menu_book, size: 15, color: _kBlue600),
+                  ),
+                  const Spacer(),
+                  if ((row.code ?? '').isNotEmpty)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: _kSlate100,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        row.code!.toUpperCase(),
+                        style: const TextStyle(
+                          fontSize: 8,
+                          fontWeight: FontWeight.w700,
+                          color: _kSlate500,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                row.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: _kSlate900,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: <Widget>[
+                  Expanded(child: _miniMetric(studentsTotal, 'Élève(s)', _kSlate50, _kSlate900)),
+                  const SizedBox(width: 6),
+                  Expanded(child: _miniMetric(metricValue, metricLabel,
+                      metricWarn ? _kRose50 : _kBlue50, metricWarn ? _kRose700 : _kSlate900)),
+                  const SizedBox(width: 6),
+                  Expanded(child: _miniMetric(metric2Value, metric2Label,
+                      metric2Warn ? _kRose50 : _kSlate50, metric2Warn ? _kRose700 : _kSlate900)),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: <Widget>[
+                  Text(
+                    ctaLabel,
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: _kBlue600,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  const Icon(Icons.chevron_right, size: 14, color: _kBlue600),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _miniMetric(int value, String label, Color bg, Color fg) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 4),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        children: <Widget>[
+          Text(
+            '$value',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+              color: fg,
+            ),
+          ),
+          const SizedBox(height: 1),
+          Text(
+            label.toUpperCase(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 7.5,
+              fontWeight: FontWeight.w600,
+              color: _kSlate400,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Chip du breadcrumb de navigation (Niveaux › Niveau › Classe).
+class _NavChip extends StatelessWidget {
+  const _NavChip({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected ? _kBlue600 : _kSlate50,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: selected ? _kBlue600 : _kSlate200,
+            ),
+          ),
+          constraints: const BoxConstraints(maxWidth: 190),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(icon, size: 12, color: selected ? Colors.white : _kSlate500),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: selected ? Colors.white : _kSlate700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -968,6 +968,21 @@ export class WhatsappSettingsService {
     input: { templateName: string; to: string; values?: string[]; namedValues?: Record<string, string>; buttonValues?: string[]; preview?: boolean; wabaId?: string; phoneNumberId?: string; headerDocumentLink?: string; headerDocumentId?: string },
     userId?: string,
   ) {
+    // ⭐ 2026-12-23 (directive promoteur) — INTERDICTION ABSOLUE d'envoyer des
+    //    messages de test au numéro du promoteur d'école (+229 01 95 28 00 86)
+    //    — quel que soit le format (22995280086 / 2290195280086 : même
+    //    suffixe). Les tests partent sur le numéro personnel du promoteur :
+    //    +229 01 95 72 22 34 (suffixe 95722234).
+    const BLOCKED_TEST_SUFFIXES = ['95280086'];
+    const TEST_RECIPIENT_HINT = '+229 01 95 72 22 34';
+    const toDigits = String(input.to || '').replace(/\D+/g, '');
+    const toSuffix = toDigits.slice(-8);
+    if (toSuffix && BLOCKED_TEST_SUFFIXES.includes(toSuffix)) {
+      throw new BadRequestException(
+        `Envoi de test interdit vers ${input.to} (numéro du promoteur d'école). ` +
+          `Utilisez le numéro personnel du promoteur : ${TEST_RECIPIENT_HINT}.`,
+      );
+    }
     const token = this.config.get<string>('WHATSAPP_ACCESS_TOKEN', '');
     if (!token) {
       throw new BadRequestException('WHATSAPP_ACCESS_TOKEN non configuré côté serveur.');

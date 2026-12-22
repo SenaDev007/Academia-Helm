@@ -34,6 +34,10 @@ import { WhatsAppCloudService, WA_STATUS, mapMetaError } from './services/whatsa
 import { WhatsappQuotaService } from './services/whatsapp-quota.service';
 import { WhatsappInboxService } from './whatsapp-inbox.service';
 import { ParentUserProvisioningService } from '../students/services/parent-user-provisioning.service';
+// ⭐ 2026-12-23 (retour promoteur) — l'auto-réponse affiche le numéro du
+//    secrétariat DU NIVEAU scolaire de l'élève (secrétaire / secrétaire
+//    comptable maternel-primaire ou secondaire) et non le promoteur.
+import { WhatsAppContactResolverService, ContactResolution } from './services/whatsapp-contact-resolver.service';
 import { Public } from '../auth/decorators/public.decorator';
 // ⭐ 2026-12-22 (retour promoteur) — lien Play Store du promoteur lu À
 //    L'EXÉCUTION (variables Railway) dans le message libre d'identifiants.
@@ -67,6 +71,7 @@ export class WhatsappCloudWebhookController {
     private readonly quota: WhatsappQuotaService,
     private readonly inbox: WhatsappInboxService,
     private readonly parentProvisioning: ParentUserProvisioningService,
+    private readonly contactResolver: WhatsAppContactResolverService,
   ) {}
 
   /* ═════════════════ VÉRIFICATION (hub.challenge) ═════════════════ */
@@ -475,13 +480,23 @@ export class WhatsappCloudWebhookController {
     if (autoBlocked) return;
 
     const branding = await this.cloud.resolveBranding(tenantId);
-    // ⭐ 2026-12-21 — bon français : « appelez ou écrivez au le numéro de
-    //    l'école » (doublon d'article quand schoolPhoneDisplay est vide) est
-    //    remplacé par la formulation validée par le promoteur. Le numéro réel
-    //    reste utilisé quand l'école l'a renseigné dans son profil d'identité.
+    // ⭐ 2026-12-23 (retour promoteur) — le numéro à appeler est celui du
+    //    SECRÉTARIAT DU NIVEAU de l'enfant du parent (secrétaire / secrétaire
+    //    comptable maternel-primaire ou secondaire — résolu par le resolver :
+    //    poste staff du niveau → user secrétariat du groupe de niveaux →
+    //    établissement), JAMAIS le promoteur. Repli historique : numéro de
+    //    l'école du profil d'identité (bon français validé le 21/12 conservé).
+    const secretariat = await this.resolveSecretariatContact(tenantId, from).catch(() => null);
+    const secretariatPhone = (secretariat?.phoneDisplay || '').trim();
     const schoolPhone = (branding.schoolPhoneDisplay || '').trim();
-    const reply = schoolPhone
-      ? `Merci pour votre message. Pour joindre l'école, appelez ou écrivez au ${schoolPhone}.`
+    const contactPhone = secretariatPhone || schoolPhone;
+    if (secretariatPhone) {
+      this.logger.log(
+        `[WHATSAPP IN] auto-réponse → contact secrétariat du niveau ${secretariat.contactName} (${secretariat.source})`,
+      );
+    }
+    const reply = contactPhone
+      ? `Merci pour votre message. Pour joindre l'école, appelez ou écrivez au ${contactPhone}.`
       : `Merci pour votre message. Pour joindre l'école, appelez ou écrivez au numéro de l'école.`;
     // ⭐ Boîte de réception : la réponse auto apparaît aussi dans le fil de la
     // conversation (isAutoReply=true) pour que le secrétariat voie l'accusé.
@@ -504,6 +519,63 @@ export class WhatsappCloudWebhookController {
     }).catch((e) =>
       this.logger.warn(`journal auto-réponse ${e164} (tenant ${tenantId || '?'}) : ${e?.message}`),
     );
+  }
+
+  /**
+   * ⭐ 2026-12-23 — résout le contact SECRÉTARIAT du niveau scolaire de
+   * l'enfant du parent qui écrit (auto-réponse WhatsApp).
+   * Chaîne : numéro entrant → responsable (même règle des SUFFIXES 8 chiffres
+   * que sendParentCredentialsOnDemand — Meta livre parfois le numéro sans le
+   * « 01 » mobile local) → élève principal → niveau scolaire → resolver
+   * (module students : secrétaire / secrétaire comptable du niveau, user
+   * secrétariat du groupe de niveaux, établissement, Responsable Scolarité).
+   * Retourne null si le parent ou le niveau est introuvable — l'appelant
+   * retombe sur le numéro de l'école.
+   */
+  private async resolveSecretariatContact(
+    tenantId: string,
+    fromDigits: string,
+  ): Promise<ContactResolution | null> {
+    if (!tenantId) return null;
+    const digitsOnly = (fromDigits || '').replace(/\D+/g, '');
+    const suffix = digitsOnly.slice(-8);
+    if (!suffix || suffix.length !== 8) return null;
+
+    // Responsable par numéro WhatsApp (suffixe 8 chiffres) + repli local
+    // sans indicatif pays (exactement comme sendParentCredentialsOnDemand).
+    let guardian = await this.prisma.guardian.findFirst({
+      where: { tenantId, phone: { endsWith: suffix } },
+      select: {
+        studentGuardians: {
+          orderBy: [{ isPrimary: 'desc' }],
+          take: 1,
+          select: { student: { select: { schoolLevelId: true } } },
+        },
+      },
+    });
+    if (!guardian) {
+      const localNumber = digitsOnly.startsWith('229') && digitsOnly.length > 8
+        ? digitsOnly.slice(3)
+        : digitsOnly;
+      if (localNumber.length >= 8) {
+        guardian = await this.prisma.guardian.findFirst({
+          where: { tenantId, phone: { endsWith: localNumber.slice(-8) } },
+          select: {
+            studentGuardians: {
+              orderBy: [{ isPrimary: 'desc' }],
+              take: 1,
+              select: { student: { select: { schoolLevelId: true } } },
+            },
+          },
+        });
+      }
+    }
+    const schoolLevelId = guardian?.studentGuardians?.[0]?.student?.schoolLevelId || null;
+    return await this.contactResolver.resolve({
+      tenantId,
+      module: 'students',
+      schoolLevelId,
+    });
   }
 
   /**

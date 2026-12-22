@@ -162,14 +162,20 @@ export class ParentAccountNotificationService {
     const results: ParentAccountNotificationReport = {};
 
     try {
-      // 1. Charger le guardian (+ nom d'un élève lié pour personnaliser)
+      // 1. Charger le guardian (+ nom d'un élève lié pour personnaliser).
+      //    ⭐ 2026-12-23 — l'ID et le NIVEAU SCOLAIRE de l'élève sont aussi
+      //    chargés : ils alimentent le contact dynamique du secrétariat
+      //    (numéro du secrétaire / secrétaire comptable DU NIVEAU — maternel
+      //    primaire ou secondaire — jamais le promoteur).
       const guardian = await this.prisma.guardian.findFirst({
         where: { id: params.guardianId, tenantId: params.tenantId },
         include: {
           studentGuardians: {
             take: 1,
             orderBy: [{ isPrimary: 'desc' }],
-            include: { student: { select: { firstName: true, lastName: true } } },
+            include: {
+              student: { select: { id: true, firstName: true, lastName: true, schoolLevelId: true } },
+            },
           },
         },
       });
@@ -181,6 +187,12 @@ export class ParentAccountNotificationService {
       const studentName = guardian.studentGuardians?.[0]?.student
         ? `${guardian.studentGuardians[0].student.firstName} ${guardian.studentGuardians[0].student.lastName}`
         : undefined;
+      // ⭐ 2026-12-23 — contact secrétariat DU NIVEAU : élève porteur du niveau
+      // (paramètre explicite sinon premier élève lié au responsable).
+      const contactStudentId =
+        params.studentId || guardian.studentGuardians?.[0]?.student?.id || undefined;
+      const contactSchoolLevelId =
+        guardian.studentGuardians?.[0]?.student?.schoolLevelId || undefined;
       const parentName = `${guardian.firstName || ''} ${guardian.lastName || ''}`.trim() || undefined;
 
       // 2. Informations de connexion (URL portail + identifiant + mot de passe)
@@ -220,6 +232,8 @@ export class ParentAccountNotificationService {
               studentName,
               credentials,
               branding,
+              studentId: contactStudentId,
+              schoolLevelId: contactSchoolLevelId,
             });
           } else if (channel === 'sms') {
             results.sms = await this.sendBySMS({
@@ -354,6 +368,11 @@ export class ParentAccountNotificationService {
     studentName?: string;
     credentials: ParentAccountCredentials;
     branding: any;
+    /** ⭐ 2026-12-23 — élève porteur du niveau : alimente le contact
+     * secrétariat DU NIVEAU (secrétaire / secrétaire comptable maternel
+     * primaire ou secondaire — jamais le promoteur). */
+    studentId?: string;
+    schoolLevelId?: string;
   }): Promise<{ status: 'sent' | 'failed' | 'skipped'; to?: string; error?: string }> {
     if (!params.to) {
       return { status: 'skipped', error: 'Aucun téléphone parent disponible' };
@@ -379,6 +398,11 @@ export class ParentAccountNotificationService {
     // school_name (nom réel de la base) et contacts du secrétariat sont
     // injectés automatiquement par le service central (CONTACT_AWARE_MODULES
     // inclut « students » — même chaîne que bulletin_disponible).
+    // ⭐ 2026-12-23 — contactContext : le niveau scolaire de l'élève est passé
+    // au resolver → le « WhatsApp de l'école » / « Appeler l'école » du modèle
+    // porte le numéro du SECRÉTAIRE ou SECRÉTAIRE COMPTABLE du niveau
+    // (maternel-primaire vs secondaire), JAMAIS le promoteur (retour
+    // promoteur du 23/12 : le message montrait son propre numéro).
     const templateKey = await this.resolveParentWelcomeTemplateKey();
     const cloud = await this.whatsappCloudService.send({
       tenantId: params.tenantId,
@@ -388,6 +412,10 @@ export class ParentAccountNotificationService {
       variables: {
         parent_name: params.parentName || 'Monsieur/Madame',
         eleve: params.studentName || 'votre enfant',
+      },
+      contactContext: {
+        studentId: params.studentId,
+        schoolLevelId: params.schoolLevelId,
       },
       recipientName: params.parentName,
       recipientType: 'PARENT',

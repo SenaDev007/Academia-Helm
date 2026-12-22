@@ -19170,3 +19170,22 @@ auquel le parent a répondu » + icône WhatsApp officielle (web+mobile).
 ### Récap des deux demandes du message
 1. Lien Play Store des messages parents : CORRIGÉ (commit a1c1c4bb8) — v3 Meta + redirection /dl + lecture runtime Railway (voir plus haut).
 2. Alignement mobile Flutter de la navigation cartes : FAIT (commit e05a15fc8).
+
+## 2026-12-23 — Contact secrétariat DU NIVEAU (template identifiants parents + auto-réponse) + interdiction des tests vers le promoteur
+### Demande utilisateur
+1. Template compte parent : le « WhatsApp de l'école » / « Appeler l'école » affichait le numéro du promoteur — doit être le numéro du SECRÉTAIRE ou SECRÉTAIRE COMPTABLE du niveau scolaire de l'élève (maternel-primaire vs secondaire), récupéré automatiquement.
+2. Auto-réponse WhatsApp (parent répond) : même règle — numéro du secrétariat du niveau, pas le promoteur.
+3. Plus JAMAIS de tests vers 01 95 28 00 86 (numéro d'un promoteur d'école) — les tests partent sur le numéro personnel 0195722234.
+### Diagnostic (données réelles prod, tenant CSP Mon Avenir Plus NDali)
+- parent-account-notification.service.ts appelait whatsappCloudService.send SANS contactContext → le resolver ne connaissait pas le niveau scolaire → repli branding.schoolPhoneDisplay (identité école = promoteur).
+- Aucun staff aux postes « Secrétaire »/« Secrétaire comptable » (45 staff : Professeur/Instituteur/Directeur/Responsable Scolarité/Comptable) → les règles staff du resolver ne trouvaient personne.
+- La fonction secrétariat est portée par les RÔLES USERS : Narcisse Boris DOUGLA KOSSI = SECRETAIRE_COMPTABLE + SECRETAIRE_COMPTABLE_SEC ×2 (années scolaires) ; son staff homonyme (Professeur, lvl Secondaire) porte le téléphone +2290194172725. Promesse OGBON (staff « Responsable Scolarité », +2290157842225) est user COMPTABLE.
+- Niveaux : 6ec8a1e5 Maternelle / 4f5444ee Primaire / 95fae326 Secondaire.
+### Corrections API (1.0.166)
+- whatsapp-contact-resolver.service.ts — résolution secrétariat enrichie (module students) : 1) poste staff AU niveau de l'élève ; 2) ⭐ user secrétariat du GROUPE de niveaux (SECRETARY_ROLE_LEVEL_GROUPS : MAT_PRI = SECRETAIRE_(COMPTABLE_)_MAT_PRI/_MATERNELLE/_PRIMAIRE/_MAT/_PRI ; SEC = SECRETAIRE_(COMPTABLE_)_SEC/_SECONDAIRE) avec téléphone du staff homonyme (match nom normalisé sans accents/espaces) ; 3) poste staff établissement ; 4) user secrétariat générique (SECRETAIRE, SECRETAIRE_GENERAL, SECRETARY, SECRETARY_ACCOUNTANT, SECRETAIRE_COMPTABLE) ; 5) staff « Responsable Scolarité/Scolarité/Secrétariat ». Users dédupliqués par nom avec fusion de tous leurs rôles (lignes par année scolaire) ; users filtrés status='active' ; téléphones staff normalisés E.164 une fois (compat ES5, pas d'itération de Map).
+- parent-account-notification.service.ts — sendAccountCredentials charge désormais student.id + student.schoolLevelId du premier élève lié (isPrimary d'abord) et passe contactContext {studentId, schoolLevelId} à whatsappCloudService.send (paramètres studentId/schoolLevelId ajoutés à sendByWhatsApp). Les appelants (guardians-prisma.service.ts : inscription + provisionParentAccount) passaient déjà studentId.
+- whatsapp-cloud-webhook.controller.ts — auto-réponse : nouvelle méthode privée resolveSecretariatContact (numéro entrant → guardian par suffixe 8 chiffres + repli local sans indicatif pays, même règle que sendParentCredentialsOnDemand → élève principal → schoolLevelId → resolver module students) ; le message devient « …appelez ou écrivez au {numéro du secrétariat du niveau} » avec repli historique sur le numéro de l'école si aucune résolution.
+- whatsapp-settings.service.ts — testMetaTemplate : garde-fou d'interdiction d'envoi de test vers le numéro du promoteur (suffixe 95280086, tous formats) avec message indiquant le destinataire de test autorisé +229 01 95 72 22 34 (personnel du promoteur).
+- Validation : tsc isolé sur les 4 fichiers → 0 erreur nouvelle (TS2339 PrismaService = artefacts de validation isolée connus ; TS2802 Map évité via forEach).
+- Version api-server : 1.0.165 → 1.0.166.
+- Reste du message : mobile (Mes classes : bouton Modifier élève+parents ; saisie des notes : autosave 10 s) — à venir.

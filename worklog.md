@@ -19109,3 +19109,10 @@ auquel le parent a répondu » + icône WhatsApp officielle (web+mobile).
 - Page /downloads : bloc Google Play piloté par NEXT_PUBLIC_PLAY_STORE_URL (Railway web) — absent = « En cours de validation » ; défini = lien actif. Le promoteur change le lien SANS resoumettre le modèle.
 - Confirm web « Envoi groupé WhatsApp (API) » mis à jour (annonce + bouton identifiants + email).
 - Validation TS : aucune erreur nouvelle (erreurs TS1206/TS1016 préexistantes sur HEAD, artefacts de validation isolée).
+- ✅ VALIDATION PROD (22/12, API déployée 1.0.165) :
+  - Modèle Meta « compte_parent_bienvenue_v2 » (fr, UTILITY, header « Compte parent créé », footer standard, boutons [Consulter le site (URL dynamique sous-domaine)] + [Recevoir mes identifiants (QUICK_REPLY)]) : APPROVED par Meta en ~7 min (PENDING → APPROVED, 8 polls de 55 s).
+  - sync-templates : base compte_parent_identifiants → metaStatus APPROVED (envoi de la chaîne standard débloqué).
+  - Envoi réel de test : POST /settings/whatsapp/test-template → success:true, HTTP 200, wamid.HBgLMjI5OTUyODAwODYVAgARGBI3NjlFNEY2ODhDOERCNTY5QUQA (livré au WhatsApp du promoteur, données d'exemple ADANDE/Fatou ADANDE/CSP Mon Avenir Plus NDali + boutons).
+  - Nettoyage WABA : identifiants_parent_v3..v6 + compte_parent_bienvenue_v7 supprimés (DELETE Meta success) ; identifiants_parent_v2 (REJECTED) demandé en suppression ; reste notification_portail_v2 [RH] REJECTED — resoumission RH séparée si besoin.
+  - Le QUICK_REPLY a été accepté par Meta → preuve que le fix create-template (v1.0.165) est déployé et fonctionnel.
+- Reste au promoteur : définir NEXT_PUBLIC_PLAY_STORE_URL (Railway web) avec le lien du test fermé Google Play, puis le lien officiel à la validation — SANS resoumettre le modèle WhatsApp (page /downloads + flux parents pilotés par la variable).

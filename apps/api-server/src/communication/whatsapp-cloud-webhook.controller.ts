@@ -35,6 +35,9 @@ import { WhatsappQuotaService } from './services/whatsapp-quota.service';
 import { WhatsappInboxService } from './whatsapp-inbox.service';
 import { ParentUserProvisioningService } from '../students/services/parent-user-provisioning.service';
 import { Public } from '../auth/decorators/public.decorator';
+// ⭐ 2026-12-22 (retour promoteur) — lien Play Store du promoteur lu À
+//    L'EXÉCUTION (variables Railway) dans le message libre d'identifiants.
+import { resolvePlayStoreUrl } from '../common/utils/app-links';
 import { createHmac, timingSafeEqual } from 'crypto';
 
 /**
@@ -612,7 +615,8 @@ export class WhatsappCloudWebhookController {
       `Identifiant : *${identifier}*`,
       `Mot de passe : *${password}*`,
       '',
-      'Ouvrez l\'application Academia Helm, sélectionnez votre école, puis le profil Parent/Élève, et connectez-vous avec ces accès.',
+      `Téléchargez l'application Academia Helm : ${resolvePlayStoreUrl()}`,
+      `Ouvrez l'application, sélectionnez votre école, puis le profil Parent/Élève, et connectez-vous avec ces accès.`,
       '',
       'Cordialement,',
       'Le secrétariat',

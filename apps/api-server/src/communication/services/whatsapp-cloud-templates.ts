@@ -569,6 +569,65 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
     },
   },
   {
+    // ⭐ 2026-12-22 (retour promoteur) — VERSION v3 du bienvenue compte parent :
+    //    le lien de téléchargement n'est PLUS écrit en dur dans le corps — le
+    //    corps annonce les étapes et le BOUTON « Télécharger l'application »
+    //    pointe vers https://academiahelm.com/dl (URL FIXE, Meta-valide) qui
+    //    redirige à l'EXÉCUTION vers le lien Play Store du promoteur
+    //    (PLAY_STORE_URL / NEXT_PUBLIC_PLAY_STORE_URL lu côté serveur web,
+    //    modifiable dans les variables Railway SANS resoumission Meta ni
+    //    rebuild — fallback : page /downloads).
+    //
+    //    ⚠ Rappel conformité Meta (prouvé le 22/12) : une URL complète passée
+    //    EN VARIABLE du corps est rejetée instantanément → le lien passe par
+    //    le bouton URL (domaine fixe academiahelm.com, déjà présent dans les
+    //    corps approuvés) ; le fichier de redirection /dl change la cible.
+    //
+    //    ⚠ DÉPLOIEMENT : la route /dl doit être EN LIGNE avant la soumission
+    //    (Meta teste l'URL du bouton à la création). Soumission : POST
+    //    /settings/whatsapp/create-template avec le metaCreationPayload
+    //    ci-dessous, ou scripts/register-whatsapp-cloud-templates.mjs --submit.
+    //    L'ENVOI bascule automatiquement vers cette v3 dès qu'elle est
+    //    APPROVED (ParentAccountNotificationService), sinon repli v2.
+    templateKey: "compte_parent_identifiants_v3",
+    metaName: "compte_parent_bienvenue_v3",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour Mme/M. *{{1}}*,\n \nLe compte parent de votre enfant *{{2}}* a été créé chez *{{3}}*.\n \nPour vous connecter sur l'application mobile :\n• Téléchargez l'application Academia Helm avec le bouton « Télécharger l'application » ci-dessous\n• Ouvrez l'application, puis appuyez sur le bouton jaune « Sélectionner mon école »\n• Sur la page « Sélectionner votre école », sélectionnez votre école dans la liste\n• Sur la page « Accéder à votre portail », sélectionnez le profil Parent/Élève\n• Sur la page de connexion, saisissez vos identifiants\n \nPour toute question, contactez le secrétariat de l'école :\n \n\nWhatsApp de l'école : {{4}}\nAppeler l'école : {{5}}\n\nCordialement,\nLe secrétariat",
+    bodyVariables: ["parent_name", "eleve", "school_name", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["parent_name", "eleve", "school_name", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Compte parent créé",
+    footerText: STANDARD_FOOTER,
+    // ⭐ URL FIXE (aucune variable) — la cible réelle est pilotée par la
+    //    redirection /dl (web) : PLAY_STORE_URL lu à l'exécution.
+    buttonUrl: "https://academiahelm.com/dl",
+    buttonText: "Télécharger l'application",
+    example: ["ADANDE Paul", "Fatou ADANDE", "CSP Mon Avenir Plus NDali", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    metaCreationPayload: {
+      name: "compte_parent_bienvenue_v3",
+      language: 'fr',
+      category: 'UTILITY',
+      components: [
+        { type: 'HEADER', format: 'TEXT', text: "Compte parent créé" },
+        {
+          type: 'BODY',
+          text: "Bonjour Mme/M. *{{1}}*,\n \nLe compte parent de votre enfant *{{2}}* a été créé chez *{{3}}*.\n \nPour vous connecter sur l'application mobile :\n• Téléchargez l'application Academia Helm avec le bouton « Télécharger l'application » ci-dessous\n• Ouvrez l'application, puis appuyez sur le bouton jaune « Sélectionner mon école »\n• Sur la page « Sélectionner votre école », sélectionnez votre école dans la liste\n• Sur la page « Accéder à votre portail », sélectionnez le profil Parent/Élève\n• Sur la page de connexion, saisissez vos identifiants\n \nPour toute question, contactez le secrétariat de l'école :\n \n\nWhatsApp de l'école : {{4}}\nAppeler l'école : {{5}}\n\nCordialement,\nLe secrétariat",
+          example: { body_text: [["ADANDE Paul", "Fatou ADANDE", "CSP Mon Avenir Plus NDali", "https://wa.me/2290195280086", "+229 01 95 28 00 86"]] },
+        },
+        { type: 'FOOTER', text: STANDARD_FOOTER },
+        {
+          type: 'BUTTONS',
+          buttons: [
+            { type: 'URL', text: "Télécharger l'application", url: 'https://academiahelm.com/dl' },
+            { type: 'QUICK_REPLY', text: 'Recevoir mes identifiants' },
+          ],
+        },
+      ],
+    },
+  },
+  {
     templateKey: "decision_conge",
     metaName: "decision_conge_v2",
     language: 'fr',

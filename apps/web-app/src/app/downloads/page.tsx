@@ -298,6 +298,30 @@ function useLatestRelease(): { release: Release; loading: boolean } {
   return { release, loading };
 }
 
+// ⭐ 2026-12-22 (retour promoteur) — LIEN PLAY STORE lu À L'EXÉCUTION :
+//    process.env.NEXT_PUBLIC_* est INLINÉ AU BUILD — si la variable Railway
+//    est ajoutée/modifiée SANS redéployer, l'inline reste périmé. Ce hook
+//    fetch la valeur RUNTIME depuis /api/app-links (elle lit PLAY_STORE_URL /
+//    NEXT_PUBLIC_PLAY_STORE_URL côté serveur) et prime sur l'inline.
+function usePlayStoreUrl(): string | null {
+  const [runtimeUrl, setRuntimeUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/app-links", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!cancelled && d?.playStoreUrl) setRuntimeUrl(String(d.playStoreUrl));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return runtimeUrl || (process.env.NEXT_PUBLIC_PLAY_STORE_URL || null) as string | null;
+}
+
 // ── Composant principal ──
 
 export default function DownloadsPage() {
@@ -707,6 +731,9 @@ function MobileDownloads({
   release: Release;
   loading: boolean;
 }) {
+  // ⭐ 2026-12-22 (retour promoteur) — lien Play Store lu À L'EXÉCUTION
+  //    (via /api/app-links) pour toujours refléter la variable Railway.
+  const playStoreUrl = usePlayStoreUrl();
   return (
     <div>
       <div className="text-center mb-8 sm:mb-12">
@@ -779,10 +806,14 @@ function MobileDownloads({
                 bloc non-cliquable « En cours de validation » (aucun lien 404).
                 Au moment de la publication (ou du test fermé), définir la
                 variable puis redéployer : le lien devient actif SANS autre
-                changement ni resoumission de modèle WhatsApp. */}
-            {process.env.NEXT_PUBLIC_PLAY_STORE_URL ? (
+                changement ni resoumission de modèle WhatsApp.
+                ⭐ 22/12 (retour promoteur) — la valeur est AUSSI lue À
+                L'EXÉCUTION via /api/app-links (hook usePlayStoreUrl) : un
+                changement de la variable Railway est pris en compte SANS
+                rebuild. */}
+            {playStoreUrl ? (
               <a
-                href={process.env.NEXT_PUBLIC_PLAY_STORE_URL}
+                href={playStoreUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 sm:py-3 rounded-lg sm:rounded-xl border border-slate-200 hover:border-[#0b2f73]/30 hover:bg-[#0b2f73]/5 transition-all duration-200 group"

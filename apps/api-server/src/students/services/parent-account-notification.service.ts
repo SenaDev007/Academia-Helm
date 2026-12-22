@@ -58,6 +58,9 @@ import { SmsService } from '../../communication/services/sms.service';
 import { ChatService } from '../../communication/services/chat.service';
 import { ParentUserProvisioningService } from './parent-user-provisioning.service';
 import { renderParentAccountEmail } from '../parent-account-email-templates';
+// ⭐ 2026-12-22 (retour promoteur) — lien Play Store du promoteur lu À
+//    L'EXÉCUTION (variables Railway) dans les messages de repli libre.
+import { resolvePlayStoreUrl } from '../../common/utils/app-links';
 
 export type ParentAccountChannel = 'email' | 'whatsapp' | 'sms' | 'helm_connect';
 
@@ -303,9 +306,35 @@ export class ParentAccountNotificationService {
   }
 
   /**
+   * ⭐ 2026-12-22 (retour promoteur) — résout le modèle bienvenue compte
+   * parent à utiliser : la v3 (compte_parent_identifiants_v3 — bouton
+   * « Télécharger l'application » → https://academiahelm.com/dl, redirection
+   * vers le lien Play Store du promoteur piloté par variable Railway) dès
+   * qu'elle est APPROVED chez Meta, sinon la v2 (lien /downloads en dur).
+   * Lecture DB locale (whatsappTemplate.metaStatus — statut synchronisé par
+   * Paramètres → WhatsApp → Synchroniser) ; en cas d'incertitude → v2
+   * (jamais d'interruption du flux parents).
+   */
+  private async resolveParentWelcomeTemplateKey(): Promise<string> {
+    try {
+      const row = await this.prisma.whatsappTemplate.findUnique({
+        where: { templateKey: 'compte_parent_identifiants_v3' },
+        select: { metaStatus: true },
+      });
+      if (row?.metaStatus === 'APPROVED') {
+        return 'compte_parent_identifiants_v3';
+      }
+    } catch (e: any) {
+      this.logger.warn(`resolveParentWelcomeTemplateKey : ${e?.message} — repli v2`);
+    }
+    return 'compte_parent_identifiants';
+  }
+
+  /**
    * ⭐ déc. 2026 (demande promoteur) — CANAL PREMIER des identifiants :
    * envoi AUTO par l'API Cloud WhatsApp Business (WhatsAppCloudService —
-   * modèle approuvé `compte_parent_identifiants`, crédits du plan WhatsApp
+   * modèle approuvé `compte_parent_identifiants` ou v3 — cf.
+   * resolveParentWelcomeTemplateKey, crédits du plan WhatsApp
    * de l'école, quota/consentement/journal traçés dans Paramètres →
    * WhatsApp → Historique — EXACTEMENT la même chaîne que
    * `bulletin_disponible` du module Examens).
@@ -333,6 +362,14 @@ export class ParentAccountNotificationService {
     // ⭐ 2026-12-22 — modèle `compte_parent_identifiants` (Meta :
     // compte_parent_bienvenue_v2 — bienvenue + 5 étapes d'installation de
     // l'application mobile + bouton rapide « Recevoir mes identifiants »).
+    // ⭐ RETOUR PROMOTEUR 22/12 (v3) : le corps v2 porte le lien /downloads EN
+    //   DUR (contrainte Meta : URL complète en variable = rejet). La v3
+    //   (compte_parent_bienvenue_v3) remplace ce lien par le BOUTON
+    //   « Télécharger l'application » → https://academiahelm.com/dl qui
+    //   redirige à l'exécution vers le lien Play Store du promoteur
+    //   (variable Railway, modifiable sans resoumission Meta).
+    //   ⇒ BASCULE AUTOMATIQUE : on envoie la v3 si elle est APPROVED, sinon
+    //   repli v2 (jamais d'interruption du flux parents).
     // ⚠ CONFORMITÉ META : Meta REFUSE les identifiants/mots de passe en clair
     //   dans un modèle (6 rejets automatiques prouvés le 22/12). Le parent
     //   clique donc le bouton rapide → fenêtre de service 24 h ouverte → le
@@ -342,10 +379,11 @@ export class ParentAccountNotificationService {
     // school_name (nom réel de la base) et contacts du secrétariat sont
     // injectés automatiquement par le service central (CONTACT_AWARE_MODULES
     // inclut « students » — même chaîne que bulletin_disponible).
+    const templateKey = await this.resolveParentWelcomeTemplateKey();
     const cloud = await this.whatsappCloudService.send({
       tenantId: params.tenantId,
       module: 'students',
-      templateKey: 'compte_parent_identifiants',
+      templateKey,
       to: params.to,
       variables: {
         parent_name: params.parentName || 'Monsieur/Madame',
@@ -569,6 +607,8 @@ export class ParentAccountNotificationService {
         : `Mot de passe : contactez l'administration`,
       ``,
       `Onglet « Parent » puis connexion avec votre ${isPhone ? 'numero' : 'email'} et votre mot de passe.`,
+      ``,
+      `Téléchargez l'application mobile Academia Helm : ${resolvePlayStoreUrl()}`,
       ``,
       `Cordialement, l'administration — ${schoolName}`,
     ].join('\n');

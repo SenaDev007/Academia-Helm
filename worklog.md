@@ -19145,3 +19145,12 @@ auquel le parent a répondu » + icône WhatsApp officielle (web+mobile).
 - Rebase sur origin/main (commits WhatsApp 1.0.165 : bienvenue_v2 APPROVED, envoi auto API Cloud) — conflits résolus (imports lucide + worklog), fusion vérifiée : navigation cartes intacte + envoi auto WhatsApp présent.
 - tsc final : 0 erreur sur StudentFamiliesContent.tsx.
 - Prochaine étape : déploiement Railway automatique via push ; tester sur le portail csp-mon-avenir-plus-ndali.
+
+## 2026-12-22 (suite) — Deux corrections demandées
+1. Template « compte parent créé / identifiants » : le lien affiché est la page /downloads au lieu du lien Play Store configuré en variable d'environnement Railway → revoir la récupération (backend).
+2. Application mobile Flutter : aligner sur la refactorisation web de l'onglet Famille (cartes Niveaux → Classes → Liste, filtrage par rôle).
+### Lien Play Store des messages parents — commit a1c1c4bb8 (push main)
+- Diagnostique : le modèle Meta approuvé compte_parent_bienvenue_v2 porte https://academiahelm.com/downloads EN DUR dans le corps (contrainte Meta : URL complète en variable = rejet instantané prouvé le 22/12) — la variable Railway du promoteur n'y apparaît pas.
+- Fix complet : v3 (compte_parent_bienvenue_v3, bouton URL FIXE https://academiahelm.com/dl « Télécharger l'application », corps sans URL) + bascule auto à l'envoi si APPROVED (repli v2) + route web /dl redirigeant à l'exécution vers PLAY_STORE_URL/NEXT_PUBLIC_PLAY_STORE_URL (Railway) + API /api/app-links + page /downloads en lecture runtime (hook usePlayStoreUrl) + message libre identifiants (webhook) et repli wa.me avec lien runtime.
+- À faire côté promoteur : définir PLAY_STORE_URL sur le service API Railway (et WEB pour la page) ; après déploiement, soumettre la v3 (POST /settings/whatsapp/create-template — route /dl doit être en ligne d'abord) puis Paramètres → WhatsApp → Synchroniser.
+- Mobile Flutter : à venir (alignement navigation cartes Familles).

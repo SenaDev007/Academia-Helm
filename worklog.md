@@ -19154,3 +19154,19 @@ auquel le parent a répondu » + icône WhatsApp officielle (web+mobile).
 - Fix complet : v3 (compte_parent_bienvenue_v3, bouton URL FIXE https://academiahelm.com/dl « Télécharger l'application », corps sans URL) + bascule auto à l'envoi si APPROVED (repli v2) + route web /dl redirigeant à l'exécution vers PLAY_STORE_URL/NEXT_PUBLIC_PLAY_STORE_URL (Railway) + API /api/app-links + page /downloads en lecture runtime (hook usePlayStoreUrl) + message libre identifiants (webhook) et repli wa.me avec lien runtime.
 - À faire côté promoteur : définir PLAY_STORE_URL sur le service API Railway (et WEB pour la page) ; après déploiement, soumettre la v3 (POST /settings/whatsapp/create-template — route /dl doit être en ligne d'abord) puis Paramètres → WhatsApp → Synchroniser.
 - Mobile Flutter : à venir (alignement navigation cartes Familles).
+### Mobile Flutter — navigation cartes Familles (en cours)
+- Fichier : apps/mobile_flutter/lib/features/school/students/students_tab_families.dart (3950 lignes).
+- Modèle : StudentsFamiliesStudent + schoolLevelId/Name/Code + enrollmentClassIds (isInClass).
+- Repository : students()/studentsKpi() + param classId (+ page pour boucle KPIs) ; allClassesRaw() (GET /classes paginé 100×20, même pattern que students_repository.allClasses).
+- State : navView (levels/classes/list), selectedLevel/Class, classRows, classSearch, classStudentsAll (fetch classe complète) ; _loadKpis bouclé sur totalPages (compteurs exacts > 200 élèves, aligné web).
+- Compteurs : niveau (somme studentCount + familles/sans compte depuis KPIs) ; classe (studentCount + sans compte/sans parent via isInClass).
+- UI : breadcrumb chips Niveaux › Niveau › Classe, cartes _NavLevelCard/_NavClassCard (2 compteurs metrics + CTA), recherche classe en vue classes, recherche élève/parent en vue list, fallback « afficher toutes les familles » si aucune classe.
+- Sources dynamiques : _accountsTargetStudents sur _accountsSourceStudents (classe sélectionnée → fetch dédié classe complète).
+### Mobile Flutter — navigation cartes Familles TERMINÉE — commit e05a15fc8 (push main)
+- flutter analyze : 0 erreur (fichier + module students — infos préexistantes uniquement).
+- Implémentation : navigation 3 vues (cartes Niveaux → cartes Classes → Listes) sur les deux sous-onglets ; classId dans les requêtes students ; compteurs exacts (studentCount SQL + KPIs bouclés sur totalPages) ; fetch classe complète pour la création de compte ; breadcrumb chips ; recherche par classe ; fallback sans classes.
+- Périmètre par rôle : appliqué par le serveur (GET /classes et GET /students — AccessScopeGuard) : promoteur = tout, secrétaire/directeur restreints = leurs niveaux.
+- Version Flutter utilisée pour la validation : 3.50.3 (Dart 3.12+ conforme au pubspec).
+### Récap des deux demandes du message
+1. Lien Play Store des messages parents : CORRIGÉ (commit a1c1c4bb8) — v3 Meta + redirection /dl + lecture runtime Railway (voir plus haut).
+2. Alignement mobile Flutter de la navigation cartes : FAIT (commit e05a15fc8).

@@ -19084,3 +19084,19 @@ auquel le parent a répondu » + icône WhatsApp officielle (web+mobile).
      commits poussés (4e5ca09cf backend citation, 6f764bf79 web,
      20089b99a mobile, 9b966c8b8 docs, c31628b05 backfill ouverture,
      bb7ac16b3 docs).
+
+## 2026-12-22 — WhatsApp API : envoi des identifiants parents à la création multiple de comptes (en cours)
+- Demande : module Élève et scolarité > onglet Famille > sous-onglet Création de compte > workflow de création multiple.
+- Objectif : après création des comptes parents, proposer l'envoi des identifiants par WhatsApp API (comme l'envoi groupé des bulletins du module Examen).
+- Template Meta à créer : étapes (1. télécharger l'app via lien Play Store — variable d'environnement, lien provisoire du test fermé ; 2. bouton jaune « Sélectionner mon école » ; 3. sélectionner l'école — nom auto-identifié depuis la base, identique à l'affichage mobile ; 4. page « Accéder à votre portail » > bouton Parent/Élève ; 5. page de login > saisir les identifiants inclus dans le message) + « Cordialement, le secrétariat » avec contacts du secrétariat récupérés dynamiquement (comme les autres templates).
+- Étape en cours : exploration de l'implémentation existante (workflow création multiple, envoi WhatsApp bulletins, contacts secrétariat dynamiques).
+- Diagnostic complet (⭐ cause racine identifiée) :
+  - Le workflow web (sous-onglet « Création de compte ») est déjà complet : 3 boutons de génération multiple (Création multiple / Envoi multiple / Envoi groupé WhatsApp API), backend POST /students/guardians/account/bulk, canaux ['whatsapp'] = API Cloud.
+  - ⚠ BUG : ParentAccountNotificationService.sendByWhatsApp appelle templateKey 'compte_parent_identifiants' qui N'EXISTE PAS dans WHATSAPP_CLOUD_TEMPLATES → chaque envoi WhatsApp échouait « Modèle inconnu ».
+  - ⚠ Aucun modèle Meta pour les identifiants parents sur le WABA 2379627572877752 (32 modèles réels listés via POST /settings/whatsapp/meta-templates : 31 APPROVED, notification_portail_v2 [RH] REJECTED — à resoumettre séparément).
+- Corrections API (1.0.165) :
+  - whatsapp-cloud-templates.ts : nouvelle fiche templateKey 'compte_parent_identifiants' / metaName 'identifiants_parent_v2' (UTILITY, header texte « Identifiants du compte parent », footer standard, bouton « Consulter le site »). Corps 744 chars, variables positionnelles {{1}}..{{8}} (Meta rejette les nommées) : parent_name, eleve, school_name (nom réel de la base, injecté auto), identifiant, mot_de_passe, lien_telechargement, school_whatsapp_link, school_phone_number (contact secrétariat résolu dynamiquement — CONTACT_AWARE_MODULES inclut « students »). Corps = 5 étapes demandées : 1. télécharger l'app sur Google Play ; 2. bouton jaune « Sélectionner mon école » ; 3. sélectionner l'école par son nom exact ; 4. page « Accéder à votre portail » → profil Parent/Élève ; 5. page de connexion → identifiants. Signature « Cordialement, Le secrétariat ».
+  - parent-account-notification.service.ts : variables du nouveau modèle + lien Play Store via variable d'environnement WHATSAPP_PLAY_STORE_URL (fallback https://play.google.com/store/apps/details?id=com.yehiortech.academiahelm) — modifiable côté Railway SANS resoumettre le modèle (lien provisoire du test fermé jusqu'à validation Google Play).
+  - package.json api-server : 1.0.164 → 1.0.165.
+- Web : confirmation « Envoi groupé WhatsApp (API) » enrichie (détail du contenu du modèle).
+- Validation syntaxique TS (tsc isolé) : 0 erreur sur les 2 fichiers modifiés.

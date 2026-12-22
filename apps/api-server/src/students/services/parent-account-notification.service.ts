@@ -330,18 +330,32 @@ export class ParentAccountNotificationService {
       return { status: 'skipped', error: 'Aucun téléphone parent disponible' };
     }
 
-    // Variables du modèle `compte_parent_identifiants` — school_name et
-    // contact_ecole sont injectées automatiquement par le service central.
+    // ⭐ 2026-12-22 — modèle `compte_parent_identifiants` (Meta :
+    // identifiants_parent_v2). Le message déroule les 5 étapes d'installation
+    // de l'application mobile (lien Play Store, bouton jaune « Sélectionner
+    // mon école », sélection de l'école par son NOM RÉEL, profil
+    // Parent/Élève, connexion avec les identifiants) puis « Cordialement, Le
+    // secrétariat » avec le contact du secrétariat résolu DYNAMIQUEMENT par
+    // le service central (CONTACT_AWARE_MODULES inclut « students » — même
+    // chaîne que bulletin_disponible). school_name (nom réel de la base) et
+    // contacts école sont injectés automatiquement par le service central.
+    // ⚠ Lien Play Store : variable d'environnement WHATSAPP_PLAY_STORE_URL
+    //   (Railway) — modifiable SANS resoumettre le modèle tant que Google
+    //   Play n'a pas validé l'app officielle (lien de test fermé provisoire).
+    const playStoreUrl =
+      this.configService.get<string>('WHATSAPP_PLAY_STORE_URL')
+      || 'https://play.google.com/store/apps/details?id=com.yehiortech.academiahelm';
     const cloud = await this.whatsappCloudService.send({
       tenantId: params.tenantId,
       module: 'students',
       templateKey: 'compte_parent_identifiants',
       to: params.to,
       variables: {
-        eleve: params.studentName || params.parentName || 'votre enfant',
-        portail: params.credentials.portalUrl,
+        parent_name: params.parentName || 'Monsieur/Madame',
+        eleve: params.studentName || 'votre enfant',
         identifiant: params.credentials.identifier,
         mot_de_passe: params.credentials.password || 'contactez l\'administration',
+        lien_telechargement: playStoreUrl,
       },
       recipientName: params.parentName,
       recipientType: 'PARENT',

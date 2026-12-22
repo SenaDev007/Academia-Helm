@@ -19141,3 +19141,7 @@ auquel le parent a répondu » + icône WhatsApp officielle (web+mobile).
 - Périmètre rôles : BFF /api/all-classes applique déjà le scope serveur (restricted scope → classes des niveaux autorisés) + double filtre front getUserScope().levelIds (UUID).
 - tsc : 0 erreur sur le fichier (4 erreurs préexistantes ailleurs, non touchées).
 - Validation navigateur impossible : OOM sandbox sur compile /app/students (connu) → validation par tsc + appels API réels.
+### Push effectué — 6466b93eb + f755b9c0e (main)
+- Rebase sur origin/main (commits WhatsApp 1.0.165 : bienvenue_v2 APPROVED, envoi auto API Cloud) — conflits résolus (imports lucide + worklog), fusion vérifiée : navigation cartes intacte + envoi auto WhatsApp présent.
+- tsc final : 0 erreur sur StudentFamiliesContent.tsx.
+- Prochaine étape : déploiement Railway automatique via push ; tester sur le portail csp-mon-avenir-plus-ndali.

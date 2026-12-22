@@ -19056,3 +19056,20 @@ auquel le parent a répondu » + icône WhatsApp officielle (web+mobile).
    block des descendants position:fixed → modals ancrés à la page scrollable
    (tout en bas) au lieu du viewport. Validation statique : 0 transform
    résiduel dans les deux keyframes, 359/359 accolades équilibrées.
+
+7. DÉPLOIEMENT + VALIDATION PROD :
+   - push main → Railway : API 1.0.163 / commit 9b966c8 EN LIGNE
+     (/health version=1.0.163, uptime frais) ; GET inbox stats → 200
+     (6 conversations, 17 entrants 24 h) ; GET messages d'une conversation
+     réelle → 200 avec quotedWamid dans le payload → les colonnes
+     quoted_* EXISTENT en production (ensureQuoteColumns du boot a joué).
+   - Les réponses parents reçues AVANT ce déploiement n'ont pas de
+     citation (le context.id Meta n'était pas stocké à l'époque) — la
+     citation démarre à la prochaine réponse de chaque parent.
+   - Complément 1.0.164 (c31628b05) : backfill aussi À L'OUVERTURE du fil
+     (listMessages, idempotent skipDuplicates) → les 6 conversations
+     existantes montrent leurs envois API des 7 derniers jours dès la
+     première ouverture, sans attendre la prochaine réponse du parent.
+   - Vercel web 1.0.126 déployé au même push (bulle citée + icônes
+     officielles + fix modals) ; APK mobile 1.0.118+126 à builder par le
+     promoteur (aucun changement natif).

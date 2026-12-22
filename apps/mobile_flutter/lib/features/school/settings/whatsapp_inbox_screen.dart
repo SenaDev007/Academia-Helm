@@ -6,6 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/auth/auth_controller.dart';
 import '../../../core/models/models.dart';
 import '../../../core/theme/helm_palette.dart';
+// ⭐ 2026-12-22 (demande promoteur) — logo WhatsApp OFFICIEL (AppBar) +
+// vert de marque de la citation (kWhatsAppGreen), parité web.
+import '../connect/whatsapp_brand_icon.dart';
 import 'settings_repository.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -434,7 +437,9 @@ class _WhatsappInboxScreenState extends ConsumerState<WhatsappInboxScreen> {
         elevation: 0,
         title: Row(
           children: <Widget>[
-            const Icon(Icons.chat_bubble_outline, size: 18, color: Color(0xFF6EE7B7)),
+            // ⭐ 2026-12-22 (demande promoteur) — logo WhatsApp OFFICIEL
+            // (fin de l'icône de téléphone/bulle générique, parité web).
+            const WhatsAppBrandIcon(size: 18),
             const SizedBox(width: 8),
             const Expanded(
               child: Text('Réponses WhatsApp',
@@ -1004,6 +1009,16 @@ class _MessageBubble extends StatelessWidget {
     final String? sentByName = '${msg['sentByName'] ?? ''}'.isNotEmpty
         ? '${msg['sentByName']}'
         : null;
+    // ⭐ 2026-12-22 — CITATION (demande promoteur) : quand le parent répond à
+    //    un message envoyé par l'API (bulletin, reçu…), le message sortant
+    //    CITÉ résolu par le backend est affiché EN HAUT de sa bulle, comme
+    //    dans WhatsApp natif — le staff voit immédiatement de quoi il parle.
+    final String quotedBody = '${msg['quotedBody'] ?? ''}';
+    final bool hasQuote = quotedBody.isNotEmpty;
+    final String? quotedTime = hasQuote &&
+            '${msg['quotedSentAt'] ?? ''}'.isNotEmpty
+        ? _waTime('${msg['quotedSentAt']}')
+        : null;
 
     return Align(
       alignment: isOut ? Alignment.centerRight : Alignment.centerLeft,
@@ -1027,6 +1042,57 @@ class _MessageBubble extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: <Widget>[
+            // ⭐ 2026-12-22 — Bulle citée : le message de l'école auquel le
+            //    parent a répondu (résolu côté API — corps du template rendu).
+            if (hasQuote)
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 6),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                decoration: BoxDecoration(
+                  color: isOut
+                      ? Colors.white.withValues(alpha: 0.14)
+                      : const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border(
+                    left: BorderSide(
+                      width: 3,
+                      color: isOut
+                          ? const Color(0xFFA7F3D0)
+                          : kWhatsAppGreen,
+                    ),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      "L'école${quotedTime != null ? ' · $quotedTime' : ''}",
+                      style: TextStyle(
+                        fontSize: 8.5,
+                        fontWeight: FontWeight.w800,
+                        color: isOut
+                            ? const Color(0xFFD1FAE5)
+                            : const Color(0xFF047857),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      quotedBody,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10,
+                        height: 1.35,
+                        color: isOut
+                            ? const Color(0xFFECFDF5)
+                            : HelmPalette.graphite700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             if (!isOut && type == 'button')
               Container(
                 margin: const EdgeInsets.only(bottom: 5),

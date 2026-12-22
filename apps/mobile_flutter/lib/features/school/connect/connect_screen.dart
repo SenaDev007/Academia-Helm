@@ -12,6 +12,9 @@ import 'connect_chat_view.dart';
 import 'connect_dialogs.dart';
 import 'connect_repository.dart';
 import 'connect_sections.dart';
+// ⭐ 2026-12-22 (demande promoteur) — icône WhatsApp OFFICIELLE sur le rail
+// « Réponses WhatsApp » (parité web WhatsAppIcon, fin de l'icône générique).
+import 'whatsapp_brand_icon.dart';
 // ⭐ 2026-12-21 — Réponses WhatsApp : vue intégrable de la boîte de réception
 //    (demande du promoteur : l'entrée doit être DANS le module Helm Connect,
 //    pas seulement dans Paramètres → WhatsApp).
@@ -357,8 +360,10 @@ class _ConnectModuleScreenState extends ConsumerState<ConnectModuleScreen> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    Icon(s.icon, size: 16,
-                        color: active ? HelmPalette.navy700 : HelmPalette.graphite500),
+                    // ⭐ 2026-12-22 — section Réponses WhatsApp → logo OFFICIEL
+                    // WhatsApp (vert de marque) ; les autres sections gardent
+                    // leur icône Material héritant de la couleur du rail.
+                    _sectionLeadingIcon(s, active: active),
                     const SizedBox(width: 6),
                     Text(s.label,
                         style: TextStyle(fontSize: 12,
@@ -377,6 +382,17 @@ class _ConnectModuleScreenState extends ConsumerState<ConnectModuleScreen> {
   }
 
   // ─── Corps selon la section ────────────────────────────────────────────────
+
+  /// ⭐ 2026-12-22 — Icône de tête d'une section du rail : le logo WhatsApp
+  /// OFFICIEL pour « Réponses WhatsApp » (demande promoteur : reconnaître
+  /// WhatsApp d'un coup d'œil), icônes Material pour les autres sections.
+  Widget _sectionLeadingIcon(_ConnectSection s, {required bool active}) {
+    if (s == _ConnectSection.reponsesWhatsApp) {
+      return const WhatsAppBrandIcon(size: 16); // vert officiel #25D366
+    }
+    return Icon(s.icon, size: 16,
+        color: active ? HelmPalette.navy700 : HelmPalette.graphite500);
+  }
 
   Widget _buildBody() {
     switch (_section) {

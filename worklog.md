@@ -19100,3 +19100,12 @@ auquel le parent a répondu » + icône WhatsApp officielle (web+mobile).
   - package.json api-server : 1.0.164 → 1.0.165.
 - Web : confirmation « Envoi groupé WhatsApp (API) » enrichie (détail du contenu du modèle).
 - Validation syntaxique TS (tsc isolé) : 0 erreur sur les 2 fichiers modifiés.
+- ⚠ CONFORMITÉ META (découverte majeure) : Meta REFUSE tout modèle contenant des identifiants/mots de passe en clair — 6 rejets automatiques <15 s prouvés le 22/12 (A/B : v7 sans identifiants = PENDING, v2..v6 avec = REJECTED instantané ; historique : compte_parent_identifiants, acces_compte_parent, notification_portail_v2 [RH] — tous identifiants). Une URL complète passée EN VARIABLE est aussi rejetée (les 31 APPROVED portent leurs URLs en dur).
+- ⇒ FLUX EN 2 TEMPS conforme Meta :
+  1. Modèle « compte_parent_bienvenue_v2 » (templateKey inchangé compte_parent_identifiants) : bienvenue + élève + école (nom réel) + 5 étapes (puces, lien https://academiahelm.com/downloads en dur) + bloc secrétariat dynamique + boutons [Consulter le site (URL dynamique)] [Recevoir mes identifiants (QUICK_REPLY)] — soumis à Meta (en attente d'approbation).
+  2. Le parent clique « Recevoir mes identifiants » → fenêtre de service 24 h OUVERTE → le webhook répond en message LIBRE : identifiant + mot de passe régénéré (sendParentCredentialsOnDemand, même chaîne regeneratePasswordForGuardian que le module Élèves ; correspondance par suffixe 8 chiffres ; message aussi visible dans le fil Helm Connect ; journal [identifiants à la demande]).
+- Fix createMetaTemplate/editTemplate (whatsapp-settings.service.ts) : les boutons QUICK_REPLY n'étaient plus forcés en URL (« Le bouton à l'indice 1 a un ou plusieurs champ(s) manquants (url) »).
+- parent-account-notification.service.ts : variables réduites {parent_name, eleve} (plus d'identifiant/mot de passe dans le modèle).
+- Page /downloads : bloc Google Play piloté par NEXT_PUBLIC_PLAY_STORE_URL (Railway web) — absent = « En cours de validation » ; défini = lien actif. Le promoteur change le lien SANS resoumettre le modèle.
+- Confirm web « Envoi groupé WhatsApp (API) » mis à jour (annonce + bouton identifiants + email).
+- Validation TS : aucune erreur nouvelle (erreurs TS1206/TS1016 préexistantes sur HEAD, artefacts de validation isolée).

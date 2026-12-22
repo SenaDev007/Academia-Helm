@@ -336,7 +336,7 @@ export default function StudentFamiliesContent() {
     }
     if (action === 'create' && !confirm(
       whatsappOnly
-        ? `Créer ${ids.length} compte(s) parent et envoyer les identifiants par API Cloud WhatsApp ?\n\nChaque parent recevra le modèle Meta « Identifiants du compte parent » : lien de téléchargement de l'application Academia Helm, les 5 étapes de connexion (bouton jaune « Sélectionner mon école », sélection de votre école, profil Parent/Élève, saisie des identifiants) et le contact du secrétariat.`
+        ? `Créer ${ids.length} compte(s) parent et envoyer l'annonce WhatsApp par API Cloud ?\n\nChaque parent recevra le modèle Meta « Compte parent créé » : lien de téléchargement de l'application Academia Helm, les étapes de connexion (bouton jaune « Sélectionner mon école », sélection de votre école, profil Parent/Élève) et le contact du secrétariat. Un bouton « Recevoir mes identifiants » lui permettra de recevoir ses identifiants directement dans la conversation WhatsApp.\n\nLes identifiants sont également envoyés par email.`
         : `Créer ${ids.length} compte(s) parent et envoyer les identifiants (WhatsApp Business et email) ?`,
     )) return;
     if (action === 'resend' && !confirm(

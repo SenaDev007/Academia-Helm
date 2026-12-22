@@ -1372,6 +1372,14 @@ export class WhatsappSettingsService {
       components.push({
         type: 'BUTTONS',
         buttons: input.buttons.map((b) => {
+          // ⭐ 2026-12-22 — respect du TYPE du bouton : QUICK_REPLY (aucun
+          //    champ requis) / URL (text + url + example). Auparavant tous les
+          //    boutons étaient forcés en URL → « Le bouton à l'indice 1 a un
+          //    ou plusieurs champ(s) attendu(s) manquants (url) » dès qu'un
+          //    bouton rapide était soumis (cas « Recevoir mes identifiants »).
+          if (String(b.type).toUpperCase() === 'QUICK_REPLY') {
+            return { type: 'QUICK_REPLY', text: b.text };
+          }
           const btn: Record<string, any> = { type: 'URL', text: b.text, url: b.url };
           if (b.example) btn.example = [b.example];
           return btn;
@@ -1612,6 +1620,11 @@ export class WhatsappSettingsService {
       components.push({
         type: 'BUTTONS',
         buttons: input.buttons.map((b) => {
+          // ⭐ 2026-12-22 — QUICK_REPLY supporté à l'édition aussi (même fix
+          //    que createMetaTemplate).
+          if (String(b.type).toUpperCase() === 'QUICK_REPLY') {
+            return { type: 'QUICK_REPLY', text: b.text };
+          }
           const btn: Record<string, any> = { type: 'URL', text: b.text, url: b.url };
           if (b.example) btn.example = [b.example];
           return btn;

@@ -501,36 +501,72 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
     metaCreationPayload: buildMetaPayload("notification_portail_v2", 'fr', 'UTILITY', 'TEXT', "Compte cree sur la plateforme", "Bonjour Mme/M. {{1}},\n \nVotre compte a été créé sur la plateforme de {{2}}.\n \nPour vous connecter : {{3}}\n \nVos accès personnels vous ont été communiqués par email.\n \n\nWhatsApp de l'école : {{4}}\nAppeler l'école : {{5}}\n\nCordialement,\nL'administration", ["Erhel DEGBE", "CSPEB", "https://cspeb.academiahelm.com/login", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
   },
   {
-    // ⭐ 2026-12-22 (demande promoteur) — IDENTIFIANTS COMPTE PARENT via
-    //    WhatsApp API : envoyé par ParentAccountNotificationService
+    // ⭐ 2026-12-22 (demande promoteur) — COMPTE PARENT : bienvenue + étapes
+    //    via WhatsApp API, envoyé par ParentAccountNotificationService
     //    (module Élèves → Famille → « Création de compte », création multiple
-    //    ET envoi groupé). Le corps déroule les 5 ÉTAPES d'installation :
-    //    1. télécharger l'app (lien Play Store en {{6}} — variable
-    //       d'environnement WHATSAPP_PLAY_STORE_URL côté Railway, modifiable
-    //       SANS resoumettre le modèle tant que Google Play n'a pas validé
-    //       l'app officielle) ; 2. bouton jaune « Sélectionner mon école » ;
-    //    3. sélection de l'école — NOM RÉEL de la base ({{3}}, injecté auto
-    //       depuis le branding, identique à l'affichage mobile) ;
-    //    4. page « Accéder à votre portail » → profil Parent/Élève ;
-    //    5. page de connexion → identifiants reçus ({{4}}/{{5}}).
-    //    Signature « Cordialement, Le secrétariat » + bloc contact
-    //    secrétariat résolu dynamiquement ({{7}}/{{8}} — même chaîne que les
-    //    autres modèles, module « students » dans CONTACT_AWARE_MODULES).
+    //    ET envoi groupé).
+    //
+    //    ⚠ CONFORMITÉ META : Meta REFUSE tout modèle contenant des
+    //    identifiants/mots de passe en clair — 6 rejets automatiques <15 s
+    //    prouvés le 22/12 (identifiants_parent_v2..v6 + le v4 sans
+    //    « Mot de passe » explicite ; et historiquement
+    //    compte_parent_identifiants / acces_compte_parent /
+    //    notification_portail_v2 [RH]). Le A/B v7 (PENDING sans les
+    //    identifiants) a isolé la cause : le duo « Identifiant/Mot de passe »
+    //    dans le corps.
+    //
+    //    ⇒ FLUX EN 2 TEMPS conforme :
+    //       1. CE modèle (bienvenue) : annonce + ÉTAPES (lien
+    //          https://academiahelm.com/downloads — pages APPROVED portent
+    //          toutes leurs URLs EN DUR ; une URL complète passée EN VARIABLE
+    //          est rejetée instantanément, testé le 22/12) + bouton rapide
+    //          « Recevoir mes identifiants » ;
+    //       2. le parent clique → fenêtre de service 24 h OUVERTE → le
+    //          webhook (WhatsappCloudWebhookController
+    //          .sendParentCredentialsOnDemand) répond en message LIBRE avec
+    //          identifiant + mot de passe régénéré (consentement explicite).
+    //    L'email du même envoi continue de porter les identifiants complets.
+    //
+    //    Bloc contact secrétariat résolu dynamiquement ({{4}}/{{5}} — module
+    //    « students » dans CONTACT_AWARE_MODULES). school_name = nom RÉEL de
+    //    la base, injecté auto (identique à l'affichage mobile).
     templateKey: "compte_parent_identifiants",
-    metaName: "identifiants_parent_v2",
+    metaName: "compte_parent_bienvenue_v2",
     language: 'fr',
     category: 'UTILITY',
     creditCost: 1,
-    bodyText: "Bonjour Mme/M. *{{1}}*,\n \nLe compte parent de votre enfant *{{2}}* a été créé chez *{{3}}*.\n \nVos identifiants de connexion :\nIdentifiant : *{{4}}*\nMot de passe : *{{5}}*\n \nPour vous connecter sur l'application mobile :\n1. Téléchargez l'application Academia Helm sur Google Play : {{6}}\n2. Ouvrez l'application, puis appuyez sur le bouton jaune *« Sélectionner mon école »*.\n3. Sur la page « Sélectionner votre école », sélectionnez votre école : *{{3}}*\n4. Sur la page « Accéder à votre portail », sélectionnez le profil *Parent/Élève*.\n5. Sur la page de connexion, saisissez vos identifiants ci-dessus.\n \nPour toute question, contactez le secrétariat de l'école :\n \n\nWhatsApp de l'école : {{7}}\nAppeler l'école : {{8}}\n\nCordialement,\nLe secrétariat",
-    bodyVariables: ["parent_name", "eleve", "school_name", "identifiant", "mot_de_passe", "lien_telechargement", "school_whatsapp_link", "school_phone_number"],
-    variableNames: ["parent_name", "eleve", "school_name", "identifiant", "mot_de_passe", "lien_telechargement", "school_whatsapp_link", "school_phone_number"],
+    bodyText: "Bonjour Mme/M. *{{1}}*,\n \nLe compte parent de votre enfant *{{2}}* a été créé chez *{{3}}*.\n \nPour vous connecter sur l'application mobile :\n• Téléchargez l'application Academia Helm : https://academiahelm.com/downloads\n• Ouvrez l'application, puis appuyez sur le bouton jaune « Sélectionner mon école »\n• Sur la page « Sélectionner votre école », sélectionnez votre école dans la liste\n• Sur la page « Accéder à votre portail », sélectionnez le profil Parent/Élève\n• Sur la page de connexion, saisissez vos identifiants\n \nPour toute question, contactez le secrétariat de l'école :\n \n\nWhatsApp de l'école : {{4}}\nAppeler l'école : {{5}}\n\nCordialement,\nLe secrétariat",
+    bodyVariables: ["parent_name", "eleve", "school_name", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["parent_name", "eleve", "school_name", "school_whatsapp_link", "school_phone_number"],
     headerType: 'TEXT',
-    headerDocLabel: "Identifiants du compte parent",
+    headerDocLabel: "Compte parent créé",
     footerText: STANDARD_FOOTER,
     buttonUrl: "https://app.academiahelm.com/s/{{1}}",
     buttonText: "Consulter le site",
-    example: ["ADANDE Paul", "Fatou ADANDE", "CSP Mon Avenir Plus NDali", "+229 01 97 55 66 77", "soleil42", "https://play.google.com/store/apps/details?id=com.yehiortech.academiahelm", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
-    metaCreationPayload: buildMetaPayload("identifiants_parent_v2", 'fr', 'UTILITY', 'TEXT', "Identifiants du compte parent", "Bonjour Mme/M. *{{1}}*,\n \nLe compte parent de votre enfant *{{2}}* a été créé chez *{{3}}*.\n \nVos identifiants de connexion :\nIdentifiant : *{{4}}*\nMot de passe : *{{5}}*\n \nPour vous connecter sur l'application mobile :\n1. Téléchargez l'application Academia Helm sur Google Play : {{6}}\n2. Ouvrez l'application, puis appuyez sur le bouton jaune *« Sélectionner mon école »*.\n3. Sur la page « Sélectionner votre école », sélectionnez votre école : *{{3}}*\n4. Sur la page « Accéder à votre portail », sélectionnez le profil *Parent/Élève*.\n5. Sur la page de connexion, saisissez vos identifiants ci-dessus.\n \nPour toute question, contactez le secrétariat de l'école :\n \n\nWhatsApp de l'école : {{7}}\nAppeler l'école : {{8}}\n\nCordialement,\nLe secrétariat", ["ADANDE Paul", "Fatou ADANDE", "CSP Mon Avenir Plus NDali", "+229 01 97 55 66 77", "soleil42", "https://play.google.com/store/apps/details?id=com.yehiortech.academiahelm", "https://wa.me/2290195280086", "+229 01 95 28 00 86"], true),
+    example: ["ADANDE Paul", "Fatou ADANDE", "CSP Mon Avenir Plus NDali", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    // Payload de création : boutons mixtes URL + QUICK_REPLY (buildMetaPayload
+    // standard ne gère que le bouton URL unique → payload écrit à la main).
+    metaCreationPayload: {
+      name: "compte_parent_bienvenue_v2",
+      language: 'fr',
+      category: 'UTILITY',
+      components: [
+        { type: 'HEADER', format: 'TEXT', text: "Compte parent créé" },
+        {
+          type: 'BODY',
+          text: "Bonjour Mme/M. *{{1}}*,\n \nLe compte parent de votre enfant *{{2}}* a été créé chez *{{3}}*.\n \nPour vous connecter sur l'application mobile :\n• Téléchargez l'application Academia Helm : https://academiahelm.com/downloads\n• Ouvrez l'application, puis appuyez sur le bouton jaune « Sélectionner mon école »\n• Sur la page « Sélectionner votre école », sélectionnez votre école dans la liste\n• Sur la page « Accéder à votre portail », sélectionnez le profil Parent/Élève\n• Sur la page de connexion, saisissez vos identifiants\n \nPour toute question, contactez le secrétariat de l'école :\n \n\nWhatsApp de l'école : {{4}}\nAppeler l'école : {{5}}\n\nCordialement,\nLe secrétariat",
+          example: { body_text: [["ADANDE Paul", "Fatou ADANDE", "CSP Mon Avenir Plus NDali", "https://wa.me/2290195280086", "+229 01 95 28 00 86"]] },
+        },
+        { type: 'FOOTER', text: STANDARD_FOOTER },
+        {
+          type: 'BUTTONS',
+          buttons: [
+            { type: 'URL', text: 'Consulter le site', url: 'https://app.academiahelm.com/s/{{1}}', example: ['cspeb'] },
+            { type: 'QUICK_REPLY', text: 'Recevoir mes identifiants' },
+          ],
+        },
+      ],
+    },
   },
   {
     templateKey: "decision_conge",

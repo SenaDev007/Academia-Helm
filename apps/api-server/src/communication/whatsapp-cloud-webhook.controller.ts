@@ -33,8 +33,17 @@ import { PrismaService } from '../database/prisma.service';
 import { WhatsAppCloudService, WA_STATUS, mapMetaError } from './services/whatsapp-cloud.service';
 import { WhatsappQuotaService } from './services/whatsapp-quota.service';
 import { WhatsappInboxService } from './whatsapp-inbox.service';
+import { ParentUserProvisioningService } from '../students/services/parent-user-provisioning.service';
 import { Public } from '../auth/decorators/public.decorator';
 import { createHmac, timingSafeEqual } from 'crypto';
+
+/**
+ * ⭐ 2026-12-22 — bouton rapide « Recevoir mes identifiants » du modèle
+ * compte_parent_bienvenue_v2 (identifiants parents). Le TEXTE DOIT rester en
+ * phase avec le QUICK_REPLY soumis à Meta (la comparaison est insensible à la
+ * casse mais pas aux accents).
+ */
+export const WHATSAPP_BUTTON_RECEIVE_CREDENTIALS = 'Recevoir mes identifiants';
 
 /** Transitions de statut Meta → colonnes du log. */
 const META_STATUS_MAP: Record<string, { status: string; tsField?: 'sentAt' | 'deliveredAt' | 'readAt' }> = {
@@ -54,6 +63,7 @@ export class WhatsappCloudWebhookController {
     private readonly cloud: WhatsAppCloudService,
     private readonly quota: WhatsappQuotaService,
     private readonly inbox: WhatsappInboxService,
+    private readonly parentProvisioning: ParentUserProvisioningService,
   ) {}
 
   /* ═════════════════ VÉRIFICATION (hub.challenge) ═════════════════ */
@@ -393,6 +403,21 @@ export class WhatsappCloudWebhookController {
       this.logger.warn(`journal INCOMING ${e164} (tenant ${tenantId || '?'}) : ${e?.message}`),
     );
 
+    // ── ⭐ 2026-12-22 — Bouton rapide « Recevoir mes identifiants » (compte_parent_bienvenue_v2) ──
+    // Meta INTERDIT les identifiants/mots de passe en clair dans un modèle
+    // (rejets automatiques prouvés le 22/12 : identifiants_parent_v2..v6,
+    // notification_portail_v2, compte_parent_identifiants historique). Le
+    // parent doit donc ACTIONNER : son clic sur le bouton rapide ouvre la
+    // fenêtre de service 24 h → les identifiants partent en message LIBRE
+    // (conforme Meta, consentement explicite du titulaire du numéro).
+    // Ce message apparaît aussi dans le fil Helm Connect (sendAutoReply).
+    if (text.trim().toLowerCase() === WHATSAPP_BUTTON_RECEIVE_CREDENTIALS.toLowerCase()) {
+      await this.sendParentCredentialsOnDemand(tenantId, from, e164).catch((e) =>
+        this.logger.warn(`sendParentCredentialsOnDemand(${tenantId || '?'}, ${e164}) : ${e?.message}`),
+      );
+      return; // le clic n'est ni un STOP ni un message libre → pas d'auto-réponse standard
+    }
+
     // ── STOP (sans tenir compte des majuscules ni des espaces, CDC §15.7.2) ──
     // ⭐ 2026-12-22 — correspondance par SUFFIXE (8 derniers chiffres) : Meta
     //    livre parfois le numéro sans le « 01 » mobile local alors que les
@@ -475,6 +500,146 @@ export class WhatsappCloudWebhookController {
       },
     }).catch((e) =>
       this.logger.warn(`journal auto-réponse ${e164} (tenant ${tenantId || '?'}) : ${e?.message}`),
+    );
+  }
+
+  /**
+   * ⭐ 2026-12-22 — IDENTIFIANTS À LA DEMANDE (bouton « Recevoir mes
+   * identifiants » du modèle compte_parent_bienvenue_v2).
+   *
+   * Meta interdit les mots de passe en clair dans un modèle (rejets
+   * automatiques v2..v6, cf. registre). Le parent clique donc le bouton
+   * rapide : son message de clic ouvre la fenêtre de service 24 h et CETTE
+   * méthode répond en message LIBRE avec :
+   *   - l'identifiant de connexion (téléphone du responsable, sinon email) ;
+   *   - le mot de passe REGÉNÉRÉ (ParentUserProvisioningService
+   *     .regeneratePasswordForGuardian — même chaîne que l'envoi d'identifiants
+   *     du module Élèves → Famille → Création de compte).
+   * Le message part via inbox.sendAutoReply → envoyé par l'API Graph ET
+   * alimenté dans le fil Helm Connect (le secrétariat voit la demande).
+   *
+   * Robustesse numéro : même règle des SUFFIXES que resolveTenantForPhone
+   * (Meta livre parfois 22995722234 alors que la base porte 2290195722234).
+   */
+  private async sendParentCredentialsOnDemand(tenantId: string, fromDigits: string, e164: string): Promise<void> {
+    if (!tenantId) {
+      this.logger.warn(`[WHATSAPP IN] clic identifiants ${e164} : aucun tenant résolu — demande ignorée`);
+      return;
+    }
+
+    // 1. Résoudre le responsable par numéro WhatsApp (suffixe 8 chiffres).
+    const digitsOnly = (fromDigits || '').replace(/\D+/g, '');
+    const suffix = digitsOnly.slice(-8);
+    const phoneMatch = suffix.length === 8 ? { endsWith: suffix } : e164;
+    const guardian = await this.prisma.guardian.findFirst({
+      where: { tenantId, phone: phoneMatch },
+      include: {
+        studentGuardians: {
+          take: 1,
+          orderBy: [{ isPrimary: 'desc' }],
+          include: { student: { select: { firstName: true, lastName: true } } },
+        },
+      },
+    });
+    // Repli : le champ phone du guardian peut porter un préfixe national
+    // (« 01… ») — cherche aussi sur le numéro SANS indicatif pays.
+    const localNumber = digitsOnly.startsWith('229') && digitsOnly.length > 8
+      ? digitsOnly.slice(3)
+      : digitsOnly;
+    const guardianAlt = !guardian && localNumber.length >= 8
+      ? await this.prisma.guardian.findFirst({
+          where: { tenantId, phone: { endsWith: localNumber.slice(-8) } },
+          include: {
+            studentGuardians: {
+              take: 1,
+              orderBy: [{ isPrimary: 'desc' }],
+              include: { student: { select: { firstName: true, lastName: true } } },
+            },
+          },
+        })
+      : null;
+    const resolved = guardian || guardianAlt;
+
+    if (!resolved) {
+      const notice =
+        `Nous n'avons pas trouvé de compte parent lié à ce numéro. Merci de vous présenter au secrétariat ou de contacter l'école pour vérifier votre fiche.`;
+      this.logger.warn(`[WHATSAPP IN] clic identifiants ${e164} (tenant ${tenantId}) : aucun responsable trouvé`);
+      await this.inbox.sendAutoReply(tenantId, e164, notice).catch((e) =>
+        this.logger.warn(`sendAutoReply (aucun responsable) ${e164} : ${e?.message}`),
+      );
+      await this.prisma.whatsappLog.create({
+        data: {
+          tenantId,
+          category: 'COMMUNICATION',
+          module: 'students',
+          recipient: e164,
+          recipientType: 'PARENT',
+          message: `[identifiants à la demande] ${notice}`,
+          status: 'SENT',
+          provider: 'meta-cloud',
+          sentAt: new Date(),
+        },
+      }).catch(() => undefined);
+      return;
+    }
+
+    // 2. Régénérer le mot de passe (simple, communiquable) — même chaîne que
+    //    l'envoi d'identifiants du module Élèves.
+    const provisioned = await this.parentProvisioning.regeneratePasswordForGuardian(resolved.id).catch((e: any) => {
+      this.logger.warn(`regeneratePasswordForGuardian(${resolved.id}) : ${e?.message}`);
+      return { userId: '', password: null as string | null };
+    });
+
+    // 3. Construire le message libre avec les identifiants.
+    const branding = await this.cloud.resolveBranding(tenantId);
+    const schoolName = branding.schoolName || "l'établissement";
+    const studentName = resolved.studentGuardians?.[0]?.student
+      ? `${resolved.studentGuardians[0].student.firstName} ${resolved.studentGuardians[0].student.lastName}`
+      : 'votre enfant';
+    const parentName = `${resolved.firstName || ''} ${resolved.lastName || ''}`.trim();
+    const phone = (resolved.phone || '').trim();
+    const email = (resolved.email || '').trim();
+    const identifier = phone || email || 'contactez l\'administration';
+    const password = provisioned.password
+      ? provisioned.password
+      : 'contactez l\'administration (mot de passe indisponible)';
+
+    const message = [
+      `Bonjour ${parentName ? `Mme/M. *${parentName}*` : ''},`,
+      '',
+      `Voici les identifiants du compte parent de *${studentName}* chez *${schoolName}* :`,
+      '',
+      `Identifiant : *${identifier}*`,
+      `Mot de passe : *${password}*`,
+      '',
+      'Ouvrez l\'application Academia Helm, sélectionnez votre école, puis le profil Parent/Élève, et connectez-vous avec ces accès.',
+      '',
+      'Cordialement,',
+      'Le secrétariat',
+    ].join('\n');
+
+    // 4. Envoi libre (fenêtre 24 h ouverte par le clic) + fil Helm Connect.
+    await this.inbox.sendAutoReply(tenantId, e164, message).catch((e) =>
+      this.logger.warn(`sendAutoReply (identifiants) ${e164} : ${e?.message}`),
+    );
+    await this.prisma.whatsappLog.create({
+      data: {
+        tenantId,
+        category: 'COMMUNICATION',
+        module: 'students',
+        recipient: e164,
+        recipientType: 'PARENT',
+        recipientId: resolved.id,
+        message: `[identifiants à la demande] ${message}`,
+        status: 'SENT',
+        provider: 'meta-cloud',
+        sentAt: new Date(),
+      },
+    }).catch((e) =>
+      this.logger.warn(`journal identifiants ${e164} (tenant ${tenantId || '?'}) : ${e?.message}`),
+    );
+    this.logger.log(
+      `[WHATSAPP IN] identifiants envoyés à la demande → ${e164} (guardian ${resolved.id}, tenant ${tenantId})`,
     );
   }
 

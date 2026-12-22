@@ -773,25 +773,49 @@ function MobileDownloads({
               );
             })()}
 
-            {/* Play Store — fiche EN COURS DE VALIDATION (package définitif
-                com.yehiortech.academiahelm). Rendu non-cliquable « Bientôt »
-                pour ne pas envoyer les utilisateurs vers un lien 404 ; au moment
-                de la publication Play, remplacer ce bloc par :
-                <a href="https://play.google.com/store/apps/details?id=com.yehiortech.academiahelm" …> */}
-            <div className="flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 sm:py-3 rounded-lg sm:rounded-xl border border-slate-200 opacity-60">
-              <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
-                <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-emerald-100 flex items-center justify-center flex-shrink-0">
-                  <PlatformIcon platform="google-play" size={16} className="text-emerald-600" />
+            {/* Play Store — ⭐ 22/12/2026 : lien piloté par la variable
+                d'environnement NEXT_PUBLIC_PLAY_STORE_URL (Railway). Tant que
+                Google Play n'a pas validé l'app, la variable est absente →
+                bloc non-cliquable « En cours de validation » (aucun lien 404).
+                Au moment de la publication (ou du test fermé), définir la
+                variable puis redéployer : le lien devient actif SANS autre
+                changement ni resoumission de modèle WhatsApp. */}
+            {process.env.NEXT_PUBLIC_PLAY_STORE_URL ? (
+              <a
+                href={process.env.NEXT_PUBLIC_PLAY_STORE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 sm:py-3 rounded-lg sm:rounded-xl border border-slate-200 hover:border-[#0b2f73]/30 hover:bg-[#0b2f73]/5 transition-all duration-200 group"
+              >
+                <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
+                  <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-emerald-100 flex items-center justify-center flex-shrink-0">
+                    <PlatformIcon platform="google-play" size={16} className="text-emerald-600" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs sm:text-sm font-semibold text-[#0b2f73] truncate">
+                      {PLATFORM_LABELS["google-play"]}
+                    </p>
+                    <p className="text-[10px] sm:text-xs text-slate-500">Télécharger depuis Google Play</p>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <p className="text-xs sm:text-sm font-semibold text-[#0b2f73] truncate">
-                    {PLATFORM_LABELS["google-play"]}
-                  </p>
-                  <p className="text-[10px] sm:text-xs text-slate-500">En cours de validation</p>
+                <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-400 group-hover:text-[#f5b335] transition-all flex-shrink-0" />
+              </a>
+            ) : (
+              <div className="flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 sm:py-3 rounded-lg sm:rounded-xl border border-slate-200 opacity-60">
+                <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
+                  <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-emerald-100 flex items-center justify-center flex-shrink-0">
+                    <PlatformIcon platform="google-play" size={16} className="text-emerald-600" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs sm:text-sm font-semibold text-[#0b2f73] truncate">
+                      {PLATFORM_LABELS["google-play"]}
+                    </p>
+                    <p className="text-[10px] sm:text-xs text-slate-500">En cours de validation</p>
+                  </div>
                 </div>
+                <AlertCircle className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-400 flex-shrink-0" />
               </div>
-              <AlertCircle className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-400 flex-shrink-0" />
-            </div>
+            )}
           </div>
         </div>
 

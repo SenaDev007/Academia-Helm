@@ -331,20 +331,17 @@ export class ParentAccountNotificationService {
     }
 
     // ⭐ 2026-12-22 — modèle `compte_parent_identifiants` (Meta :
-    // identifiants_parent_v2). Le message déroule les 5 étapes d'installation
-    // de l'application mobile (lien Play Store, bouton jaune « Sélectionner
-    // mon école », sélection de l'école par son NOM RÉEL, profil
-    // Parent/Élève, connexion avec les identifiants) puis « Cordialement, Le
-    // secrétariat » avec le contact du secrétariat résolu DYNAMIQUEMENT par
-    // le service central (CONTACT_AWARE_MODULES inclut « students » — même
-    // chaîne que bulletin_disponible). school_name (nom réel de la base) et
-    // contacts école sont injectés automatiquement par le service central.
-    // ⚠ Lien Play Store : variable d'environnement WHATSAPP_PLAY_STORE_URL
-    //   (Railway) — modifiable SANS resoumettre le modèle tant que Google
-    //   Play n'a pas validé l'app officielle (lien de test fermé provisoire).
-    const playStoreUrl =
-      this.configService.get<string>('WHATSAPP_PLAY_STORE_URL')
-      || 'https://play.google.com/store/apps/details?id=com.yehiortech.academiahelm';
+    // compte_parent_bienvenue_v2 — bienvenue + 5 étapes d'installation de
+    // l'application mobile + bouton rapide « Recevoir mes identifiants »).
+    // ⚠ CONFORMITÉ META : Meta REFUSE les identifiants/mots de passe en clair
+    //   dans un modèle (6 rejets automatiques prouvés le 22/12). Le parent
+    //   clique donc le bouton rapide → fenêtre de service 24 h ouverte → le
+    //   webhook répond en message LIBRE avec identifiant + mot de passe
+    //   régénéré (WhatsappCloudWebhookController.sendParentCredentialsOnDemand).
+    //   L'email du même envoi porte toujours les identifiants complets.
+    // school_name (nom réel de la base) et contacts du secrétariat sont
+    // injectés automatiquement par le service central (CONTACT_AWARE_MODULES
+    // inclut « students » — même chaîne que bulletin_disponible).
     const cloud = await this.whatsappCloudService.send({
       tenantId: params.tenantId,
       module: 'students',
@@ -353,9 +350,6 @@ export class ParentAccountNotificationService {
       variables: {
         parent_name: params.parentName || 'Monsieur/Madame',
         eleve: params.studentName || 'votre enfant',
-        identifiant: params.credentials.identifier,
-        mot_de_passe: params.credentials.password || 'contactez l\'administration',
-        lien_telechargement: playStoreUrl,
       },
       recipientName: params.parentName,
       recipientType: 'PARENT',

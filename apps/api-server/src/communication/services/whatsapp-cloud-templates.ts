@@ -604,7 +604,7 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
     //    redirection /dl (web) : PLAY_STORE_URL lu à l'exécution.
     buttonUrl: "https://academiahelm.com/dl",
     buttonText: "Télécharger l'application",
-    example: ["ADANDE Paul", "Fatou ADANDE", "CSP Mon Avenir Plus NDali", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    example: ["ADANDE Paul", "Fatou ADANDE", "CSP Mon Avenir Plus NDali", "https://wa.me/2290194172725", "+229 01 94 17 27 25"],
     metaCreationPayload: {
       name: "compte_parent_bienvenue_v3",
       language: 'fr',
@@ -614,7 +614,7 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
         {
           type: 'BODY',
           text: "Bonjour Mme/M. *{{1}}*,\n \nLe compte parent de votre enfant *{{2}}* a été créé chez *{{3}}*.\n \nPour vous connecter sur l'application mobile :\n• Téléchargez l'application Academia Helm avec le bouton « Télécharger l'application » ci-dessous\n• Ouvrez l'application, puis appuyez sur le bouton jaune « Sélectionner mon école »\n• Sur la page « Sélectionner votre école », sélectionnez votre école dans la liste\n• Sur la page « Accéder à votre portail », sélectionnez le profil Parent/Élève\n• Sur la page de connexion, saisissez vos identifiants\n \nPour toute question, contactez le secrétariat de l'école :\n \n\nWhatsApp de l'école : {{4}}\nAppeler l'école : {{5}}\n\nCordialement,\nLe secrétariat",
-          example: { body_text: [["ADANDE Paul", "Fatou ADANDE", "CSP Mon Avenir Plus NDali", "https://wa.me/2290195280086", "+229 01 95 28 00 86"]] },
+          example: { body_text: [["ADANDE Paul", "Fatou ADANDE", "CSP Mon Avenir Plus NDali", "https://wa.me/2290194172725", "+229 01 94 17 27 25"]] },
         },
         { type: 'FOOTER', text: STANDARD_FOOTER },
         {

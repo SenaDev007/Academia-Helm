@@ -5,6 +5,7 @@ import { parse } from '@babel/parser';
 const filesTs = [
   '/home/z/my-project/Academia-Helm/apps/api-server/src/communication/services/whatsapp-contact-resolver.service.ts',
   '/home/z/my-project/Academia-Helm/apps/api-server/src/common/utils/app-links.ts',
+  '/home/z/my-project/Academia-Helm/apps/api-server/src/communication/services/whatsapp-cloud-templates.ts',
   '/home/z/my-project/Academia-Helm/apps/api-server/src/communication/whatsapp-cloud-webhook.controller.ts',
   '/home/z/my-project/Academia-Helm/apps/api-server/src/students/services/parent-account-notification.service.ts',
   '/home/z/my-project/Academia-Helm/apps/api-server/src/communication/services/whatsapp-cloud.service.ts',

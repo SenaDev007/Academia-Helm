@@ -19254,3 +19254,18 @@ lien Play Store de l'application Academia Helm.
   n'est pas APPROVED (bascule auto déjà en place) ; le BOUTON v3 /dl redirige désormais vers le Play Store.
   À définir côté Railway si besoin : PLAY_STORE_URL (service API + service web).
 - VERSION : API 1.0.166 → 1.0.167. Tests : scripts/syntax-check-resolver.mjs (7 fichiers OK) + test-contact-resolver.
+
+### Suite 23/12 — soumission Meta du modèle compte_parent_bienvenue_v3 (id 1183769164159049)
+- ÉTAT META RÉEL (WABA 2379627572877752, 33 modèles) : compte_parent_bienvenue_v2 = APPROVED (corps figé
+  « https://academiahelm.com/downloads » — c'est ce que recevaient les parents) ; compte_parent_bienvenue_v3 =
+  ABSENT de Meta (400) → la bascule automatique v2→v3 ne pouvait JAMAIS se déclencher.
+- SOUMISSION RÉELLE via POST /settings/whatsapp/create-template (credentials direction) : v3 soumise →
+  id 1183769164159049, statut PENDING. Composants : header « Compte parent créé », corps v3 SANS URL en dur
+  (référence au bouton), bouton URL FIXE https://academiahelm.com/dl (→ redirige vers le lien Play Store à
+  l'exécution), QUICK_REPLY « Recevoir mes identifiants ». Exemples Meta avec le numéro du SECRÉTARIAT
+  (+229 01 94 17 27 25) — plus AUCUN numéro promoteur dans le modèle.
+- POST /settings/whatsapp/sync-templates exécuté → la v3 est présente dans le registre DB (PENDING).
+  Dès APPROVED : bascule auto resolveParentWelcomeTemplateKey → les parents reçoivent le bouton
+  « Télécharger l'application » → /dl → lien Play Store officiel (ou PLAY_STORE_URL Railway).
+- Registre code aligné (apps/api-server/src/communication/services/whatsapp-cloud-templates.ts) : exemples v3
+  sans promoteur. Syntax check 8 fichiers OK ; tests resolver 13/13 PASS.

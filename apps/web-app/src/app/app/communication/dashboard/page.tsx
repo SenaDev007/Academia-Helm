@@ -9,7 +9,6 @@ import {
   TrendingUp,
   Users,
   Clock,
-  Smartphone,
   Mail,
   Zap,
   BarChart3,
@@ -21,6 +20,9 @@ import {
   XCircle,
   MousePointer,
 } from 'lucide-react';
+// ⭐ 2026-12-22 (demande promoteur) — icône WhatsApp OFFICIELLE sur la carte
+// « Réponses WhatsApp » (fill currentColor : vert au repos, blanc au hover).
+import { WhatsAppIcon } from '@/components/finance/OfficialIcons';
 import { ModuleContentArea } from '@/components/modules/blueprint';
 import { useEmailLogStats } from '@/hooks/useEmailLogs';
 
@@ -262,7 +264,7 @@ export default function CommunicationDashboardPage() {
           >
             <div className="flex items-center gap-4">
               <div className="w-14 h-14 rounded-2xl bg-emerald-50 flex items-center justify-center group-hover:bg-emerald-500 transition-colors relative">
-                <Smartphone className="w-7 h-7 text-emerald-500 group-hover:text-white transition-colors" />
+                <WhatsAppIcon className="w-7 h-7 text-emerald-500 group-hover:text-white transition-colors" fill="currentColor" />
               </div>
               <div>
                 <h3 className="font-black text-slate-900 text-lg flex items-center gap-2">

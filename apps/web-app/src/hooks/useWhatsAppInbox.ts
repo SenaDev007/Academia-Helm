@@ -54,6 +54,12 @@ export interface WhatsAppInboxMessage {
   status: string | null; // OUT : SENT | DELIVERED | READ | FAILED
   errorMessage: string | null;
   logId: string | null;
+  /** ⭐ 2026-12-22 — Citation : wamid du message auquel le parent a répondu. */
+  quotedWamid: string | null;
+  /** ⭐ 2026-12-22 — Contenu du message cité (corps du template rendu). */
+  quotedBody: string | null;
+  /** ⭐ 2026-12-22 — Date d'envoi du message cité. */
+  quotedSentAt: string | null;
   isAutoReply: boolean;
   sentByName: string | null;
   createdAt: string;

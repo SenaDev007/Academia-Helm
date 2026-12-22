@@ -40,7 +40,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   MessageSquare,
-  Smartphone,
   Search,
   ArrowLeft,
   Send,
@@ -55,6 +54,9 @@ import {
   Loader2,
   MousePointerClick,
 } from 'lucide-react';
+// ⭐ 2026-12-22 (demande promoteur) — icône WhatsApp OFFICIELLE (remplace
+// l'icône de téléphone Smartphone de l'en-tête de la boîte de réception).
+import { WhatsAppIcon } from '@/components/finance/OfficialIcons';
 import { useAppSession } from '@/contexts/AppSessionContext';
 import {
   useWhatsAppInboxConversations,
@@ -569,7 +571,8 @@ export default function WhatsAppInboxPanel({
       <div className="flex flex-wrap items-center justify-between gap-4 bg-slate-900 p-5 md:p-6 rounded-[2rem] text-white shadow-2xl shadow-slate-200 shrink-0">
         <div className="flex items-center gap-4 md:gap-6">
           <div className="w-12 h-12 md:w-14 md:h-14 rounded-2xl bg-emerald-500/20 flex items-center justify-center">
-            <Smartphone className="w-6 h-6 text-emerald-300" />
+            {/* ⭐ 2026-12-22 (demande promoteur) — icône WhatsApp OFFICIELLE */}
+            <WhatsAppIcon className="w-7 h-7" />
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
@@ -756,6 +759,12 @@ function MessageBubble({ msg }: { msg: WhatsAppInboxMessage }) {
     || msg.body.startsWith('[réaction')
     || msg.body.startsWith('[message ')
     || msg.body.startsWith('[template]');
+  // ⭐ 2026-12-22 — Citation façon WhatsApp natif : quand le parent a répondu
+  //  à un message précis de l'école (bulletin API, réponse, auto-réponse),
+  //  le message sortant cité est affiché EN HAUT DE SA BULLE (bloc compact
+  //  bordure gauche) — le secrétariat voit immédiatement de quoi le parent
+  //  parle. La bulle est résolue côté backend (quotedBody/quotedSentAt).
+  const hasQuote = !!msg.quotedBody;
   return (
     <div className={`flex ${isOut ? 'justify-end' : 'justify-start'} my-1`}>
       <div
@@ -763,6 +772,23 @@ function MessageBubble({ msg }: { msg: WhatsAppInboxMessage }) {
           isOut ? 'bg-emerald-600 text-white rounded-br-sm' : 'bg-white border border-slate-200 text-slate-800 rounded-bl-sm'
         }`}
       >
+        {/* ⭐ 2026-12-22 — Bulle citée (message de l'école auquel le parent a répondu) */}
+        {hasQuote && (
+          <div
+            className={`rounded-lg border-l-[3px] px-2.5 py-1.5 mb-2 ${
+              isOut
+                ? 'bg-emerald-700/40 border-emerald-200'
+                : 'bg-slate-100 border-emerald-500'
+            }`}
+          >
+            <p className={`text-[10px] font-bold ${isOut ? 'text-emerald-100' : 'text-emerald-700'}`}>
+              L&apos;école · {msg.quotedSentAt ? formatTime(msg.quotedSentAt) : ''}
+            </p>
+            <p className={`text-xs line-clamp-3 whitespace-pre-wrap break-words ${isOut ? 'text-emerald-50' : 'text-slate-600'}`}>
+              {msg.quotedBody}
+            </p>
+          </div>
+        )}
         {/* Type : réponse de bouton rapide / interactif */}
         {!isOut && msg.type === 'button' && (
           <div className="flex items-center gap-1.5 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-1 mb-1.5 w-fit">

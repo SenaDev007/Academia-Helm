@@ -35,8 +35,11 @@ import {
   Menu, ShieldAlert, Gauge, ScrollText, XCircle, Shield, VolumeX, UserMinus,
   Link2, ExternalLink, CalendarClock, ChevronRight, ShieldCheck, ShieldX, KeyRound, LogOut,
   GraduationCap, BookOpen, Heart, UserCheck, Building2, CalendarDays,
-  Smartphone,
 } from 'lucide-react';
+// ⭐ 2026-12-22 (demande promoteur) — icône WhatsApp OFFICIELLE pour la
+// section « Réponses WhatsApp » (l'icône de téléphone Smartphone fausse
+// l'identité : le parent comme le staff doivent reconnaître WhatsApp).
+import { WhatsAppIcon } from '@/components/finance/OfficialIcons';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 import { useAppSession } from '@/contexts/AppSessionContext';
@@ -5871,7 +5874,7 @@ export default function WhatsAppChat({ currentUserId, readOnly = false, heightCl
         {/* 13 section icons — ⭐ Batch 205 : + onglet Facturation */}
         {([
           { id: 'discussions', icon: <MessageSquare className="w-5 h-5" />, label: 'Discussions' },
-          { id: 'whatsapp-inbox', icon: <Smartphone className="w-5 h-5" />, label: 'Réponses WhatsApp' },
+          { id: 'whatsapp-inbox', icon: <WhatsAppIcon className="w-5 h-5" />, label: 'Réponses WhatsApp' },
           { id: 'communautes', icon: <Users className="w-5 h-5" />, label: 'Communautés' },
           { id: 'annonces', icon: <Bell className="w-5 h-5" />, label: 'Annonces' },
           { id: 'canaux', icon: <Rss className="w-5 h-5" />, label: 'Canaux' },
@@ -6013,7 +6016,7 @@ export default function WhatsAppChat({ currentUserId, readOnly = false, heightCl
         <div className="md:hidden flex items-center gap-1 px-2 py-2 overflow-x-auto border-b border-slate-100 bg-gradient-to-r from-[var(--hc-rail)] to-[var(--hc-rail-2)] no-scrollbar">
           {([
             { id: 'discussions', icon: <MessageSquare className="w-4 h-4" />, label: 'Discussions' },
-            { id: 'whatsapp-inbox', icon: <Smartphone className="w-4 h-4" />, label: 'Réponses WhatsApp' },
+            { id: 'whatsapp-inbox', icon: <WhatsAppIcon className="w-4 h-4" />, label: 'Réponses WhatsApp' },
             { id: 'communautes', icon: <Users className="w-4 h-4" />, label: 'Communautés' },
             { id: 'annonces', icon: <Bell className="w-4 h-4" />, label: 'Annonces' },
             { id: 'canaux', icon: <Rss className="w-4 h-4" />, label: 'Canaux' },
@@ -12366,7 +12369,7 @@ function AnalyticsSection({ currentUserId }: { conversations?: ChatConversation[
             </div>
             <div className="grid grid-cols-2 gap-1.5">
               <a href="/app/communication/whatsapp-inbox" className="px-2 py-1.5 text-[11px] font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg flex items-center gap-1.5">
-                <Smartphone className="w-3 h-3" /> Réponses WhatsApp
+                <WhatsAppIcon className="w-3 h-3" /> Réponses WhatsApp
               </a>
               <a href="/app/communication/dashboard" className="px-2 py-1.5 text-[11px] font-medium text-[var(--hc-primary)] hover:bg-[var(--hc-primary-a10)] rounded-lg flex items-center gap-1.5">
                 <BarChart3 className="w-3 h-3" /> Tableau de bord

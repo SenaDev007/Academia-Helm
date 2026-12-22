@@ -1142,7 +1142,16 @@ html {
 /* ⭐ PERFORMANCE (chantier GTMetrix) — Fade d'apparition de l'application
    en CSS pur. Remplace le motion.div framer-motion du layout client
    (~35 Ko gz retirés du chunk partagé de toutes les vues /app/*).
-   Respecte prefers-reduced-motion (pas d'animation du tout). */
+   Respecte prefers-reduced-motion (pas d'animation du tout).
+
+   ⭐ FIX 2026-12-22 (rédélivré) — FADE D'OPACITÉ PUR, SANS transform : un
+   ancêtre animé avec transform (même translateY(0) résiduel du fill-mode
+   both) devient le CONTAINING BLOCK de tous les descendants position:fixed
+   → modals d'envoi groupé / WhatsApp API ancrés au conteneur de page
+   scrollable au lieu du viewport (apparaissaient TOUT EN BAS, obligés de
+   scroller). Ce fix vaut pour TOUS les modules et TOUS les onglets.
+   Corrigé à la SOURCE ici plutôt que modal par modal (f92d40013 perdu lors
+   d'une réinitialisation du dépôt, réappliqué dans cette session). */
 .app-fade-in {
   animation: appFadeIn 0.32s ease-out both;
 }
@@ -1150,11 +1159,9 @@ html {
 @keyframes appFadeIn {
   from {
     opacity: 0;
-    transform: translateY(4px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 
@@ -1167,7 +1174,12 @@ html {
 /* ⭐ PERFORMANCE (chantier GTMetrix) — Transition de page du shell promoteur
    (PilotageLayout) en CSS pur. Remplace AnimatePresence + motion.div
    (framer-motion ~35 Ko gz retirés du chunk initial du shell).
-   La key React force le remontage à chaque route → l'animation se rejoue. */
+   La key React force le remontage à chaque route → l'animation se rejoue.
+
+   ⭐ FIX 2026-12-22 (rédélivré) — fade d'OPACITÉ pur (même mécanisme que
+   .app-fade-in ci-dessus) : ce conteneur est un ancêtre de TOUTES les pages
+   du shell promoteur, y compris ses modals position:fixed. Sans transform,
+   plus de containing block parasite → modals toujours centrés au viewport. */
 .page-transition-in {
   animation: pageTransitionIn 0.28s ease-out both;
 }
@@ -1175,11 +1187,9 @@ html {
 @keyframes pageTransitionIn {
   from {
     opacity: 0;
-    transform: translateY(10px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 

@@ -19073,3 +19073,14 @@ auquel le parent a répondu » + icône WhatsApp officielle (web+mobile).
    - Vercel web 1.0.126 déployé au même push (bulle citée + icônes
      officielles + fix modals) ; APK mobile 1.0.118+126 à builder par le
      promoteur (aucun changement natif).
+   - VALIDATION RÉELLE 1.0.164 (conversation prod da157d89 — Mme ASSOUMANOU) :
+     fil passé de 11 à 15 messages — 4 bulles template « Nous vous
+     transmettons le bulletin… » (2×21/12 06:02-06:03, 2×22/12 06:50-06:52)
+     matérialisées À LEUR PLACE CHRONOLOGIQUE, sans doublon avec les 2
+     réponses école existantes (text OUT). 0 message IN avec citation encore
+     (aucune réponse parent depuis le déploiement — la citation se remplira
+     à la prochaine réponse, quand Meta livrera msg.context.id).
+   - API finale : /health → 1.0.164 / commit bb7ac16 ; dépôt propre, 6
+     commits poussés (4e5ca09cf backend citation, 6f764bf79 web,
+     20089b99a mobile, 9b966c8b8 docs, c31628b05 backfill ouverture,
+     bb7ac16b3 docs).

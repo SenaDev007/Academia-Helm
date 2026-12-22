@@ -22,6 +22,7 @@ mkdir -p "$B/src/communication/services" "$B/src/database" "$B/src/common/contex
 cp "$SRC/communication/services/whatsapp-contact-resolver.service.ts" "$B/src/communication/services/resolver.ts"
 cp "$SRC/students/services/parent-account-notification.service.ts" "$B/src/students/services/parent-account-notification.service.ts"
 cp "$SRC/common/utils/app-links.ts" "$B/src/common/utils/app-links.ts"
+cp "$SRC/communication/services/whatsapp-cloud-templates.ts" "$B/src/communication/services/whatsapp-cloud-templates.ts"
 
 # ── Stubs de dépendances (mêmes chemins relatifs que les imports réels) ──
 # Les classes sont indexées [key: string]: any : la DB et les services

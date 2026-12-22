@@ -864,7 +864,17 @@ export function buildCloudSendComponents(
     return { type: 'text', text: value };
   });
   components.push({ type: 'body', parameters });
-  if (def.buttonUrl) {
+  // ⭐ FIX #132018 (2026-12-23, retour promoteur — « identifiants parents :
+  //    (#132018) There's an issue with the parameters in your template ») :
+  //    le composant `button` n'est envoyé QUE si le bouton URL du modèle
+  //    APPROUVÉ porte une VARIABLE ({{1}}). Les modèles à bouton URL FIXE
+  //    (compte_parent_bienvenue_v3 → https://academiahelm.com/dl,
+  //    hasVariable:false) ne doivent recevoir AUCUN paramètre de bouton :
+  //    Meta rejette #132018 sinon — tout envoi réel échouait. Les modèles
+  //    historiques (v2, décisions… « /s/{{1}} ») gardent le paramètre
+  //    sous-domaine. Index 0 = le 1er bouton (URL) ; les QUICK_REPLY ne
+  //    prennent jamais de paramètre.
+  if (def.buttonUrl && /\{\{\s*\d+\s*\}\}/.test(def.buttonUrl)) {
     const sub = schoolSubdomain || variables.school_subdomain || '';
     components.push({
       type: 'button',

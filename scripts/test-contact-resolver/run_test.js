@@ -23,6 +23,8 @@ const { ParentAccountNotificationService } =
   require('./build/dist/students/services/parent-account-notification.service.js');
 const { resolvePlayStoreUrl } =
   require('./build/dist/common/utils/app-links.js');
+const { WHATSAPP_CLOUD_TEMPLATES, buildCloudSendComponents, getCloudTemplate } =
+  require('./build/dist/communication/services/whatsapp-cloud-templates.js');
 
 /* ── Données réelles du tenant (diag prod 23/12) ── */
 const TENANT = 'e0aaa032-bf95-494a-8dfb-7ea62d9fcdeb';
@@ -263,6 +265,47 @@ const src = (r) => (r ? r.source : 'null');
   expect('école SaaS : rôle *_SEC reçoit l\'élève secondaire (Narcisse)', name(secOnlyForSec), 'Narcisse Boris DOUGLA KOSSI');
   const secOnlyForPri = await resolver.resolve({ tenantId: TENANT, module: 'students', schoolLevelId: LEVELS.PRI.id });
   expect('école SaaS : rôle *_SEC JAMAIS pour un élève primaire (null → numéro école)', name(secOnlyForPri), 'null');
+
+  console.log('── F. Payload SEND Cloud : fix Meta #132018 (bouton URL sans variable) ──');
+  // L'envoi RÉEL du 23/12 18:47 (Mariam BARASSOUNON / Soulémou ADAMOU) a échoué
+  // #132018 : le builder envoyait un paramètre de bouton pour la v3 dont le
+  // bouton URL est FIXE (https://academiahelm.com/dl, hasVariable:false).
+  const v3 = getCloudTemplate('compte_parent_identifiants_v3');
+  const compsV3 = buildCloudSendComponents(v3, {
+    parent_name: 'Mariam BARASSOUNON', eleve: 'Soulémou ADAMOU',
+    school_name: "CSP Mon Avenir Plus N'Dali",
+    school_whatsapp_link: 'https://wa.me/2290197593162', school_phone_number: '+2290197593162',
+  }, 'cspeb');
+  const hasButtonV3 = compsV3.some((c) => c.type === 'button');
+  expect('v3 (bouton URL FIXE /dl) → AUCUN composant button (#132018 réglé)', String(hasButtonV3), 'false');
+  const bodyV3 = compsV3.find((c) => c.type === 'body');
+  expect('  v3 → 5 paramètres de corps', String(bodyV3?.parameters?.length), '5');
+  expect('  v3 → aucun paramètre vide (#132018 aussi causé par les vides)',
+    String(bodyV3?.parameters?.every((p) => (p.text || '').length > 0)), 'true');
+  expect('  v3 → aucun composant header (header statique sans variable)', String(compsV3.some((c) => c.type === 'header')), 'false');
+
+  // Modèle historique à bouton VARIABLE : le paramètre sous-domaine reste requis.
+  const v2 = getCloudTemplate('compte_parent_identifiants');
+  const compsV2 = buildCloudSendComponents(v2, {
+    parent_name: 'Test', eleve: 'Élève Test', school_name: 'École',
+    school_whatsapp_link: 'https://wa.me/2290000000000', school_phone_number: '+229 00 00 00 00',
+  }, 'cspeb');
+  const btnV2 = compsV2.find((c) => c.type === 'button');
+  expect('v2 (bouton /s/{{1}}) → composant button CONSERVÉ (sous-domaine)', String(!!btnV2), 'true');
+  expect('  v2 → paramètre = sous-domaine', String(btnV2?.parameters?.[0]?.text), 'cspeb');
+  expect('  v2 → sub_type url, index 0', `${btnV2?.sub_type}/${btnV2?.index}`, 'url/0');
+
+  // Cohérence du registre ENTIER : bouton à variable → param requis ; bouton
+  // fixe → aucun param. (Règle Meta : jamais de paramètre sur un bouton fixe.)
+  let registryOk = true;
+  for (const t of WHATSAPP_CLOUD_TEMPLATES) {
+    if (!t.buttonUrl) continue; // modèle sans bouton
+    const isVariableButton = /\{\{\s*\d+\s*\}\}/.test(t.buttonUrl);
+    const comps = buildCloudSendComponents(t, {}, 'sub');
+    const hasBtn = comps.some((c) => c.type === 'button');
+    if (hasBtn !== isVariableButton) { registryOk = false; console.log('   ⚠ incohérence:', t.templateKey, t.buttonUrl); }
+  }
+  expect(`registre entier cohérent (${WHATSAPP_CLOUD_TEMPLATES.length} templates)`, String(registryOk), 'true');
 
   console.log(ok ? `\n=== ${n}/${n} TESTS PASSENT ===` : `\n=== ÉCHECS ===`);
   process.exit(ok ? 0 : 1);

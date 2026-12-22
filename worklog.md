@@ -19322,3 +19322,24 @@ lien Play Store de l'application Academia Helm.
   n'est pas publiée). Après redéploiement : /dl redirige vers la variable, sinon le lien officiel — JAMAIS
   /downloads ; /api/app-links expose la même valeur à la page /downloads.
 - VERSION : API 1.0.167 → 1.0.168.
+
+### 23/12 (soir, suite) — DÉCOUVERTE MAJEURE : Meta #132018 sur TOUT envoi réel v3 (API 1.0.169)
+- L'HISTORIQUE WhatsApp du tenant révèle l'envoi RÉEL du 23/12 18:47 (compte_parent_identifiants_v3 → Mariam
+  BARASSOUNON, mère de Soulémou ADAMOU) : ÉCHEC Meta « (#132018) There's an issue with the parameters in your
+  template ». Les parents ne recevaient DONC RIEN via la v3 — le test de la session précédente était passé par
+  l'endpoint test-template (builder maison correct) qui masquait le bug du flux réel.
+- CAUSE RACINE (buildCloudSendComponents, whatsapp-cloud-templates.ts) : le composant `button` (paramètre
+  sous-domaine) était envoyé pour TOUT modèle à buttonUrl — or le bouton v3 est à URL FIXE
+  (https://academiahelm.com/dl, hasVariable:false chez Meta) : Meta rejette #132018 dès qu'un paramètre est
+  fourni pour un bouton sans variable. Les 32 autres modèles (bouton /s/{{1}}) sont valides — le bug n'a pu
+  apparaître qu'avec la v3, première template à bouton fixe.
+- FIX : composant button envoyé UNIQUEMENT si buttonUrl porte {{N}} (regex) — v3 → body seul (5 paramètres) ;
+  historiques inchangés. TESTS ÉTENDUS (36/36) : payload v3 avec les VALEURS EXACTES de l'envoi échoué → plus
+  aucun composant button ; v2 → bouton conservé (sub_type url, index 0, sous-domaine) ; cohérence du registre
+  ENTIER (34 templates) : variable→param, fixe→aucun.
+- NOTE (avant fix, historique 18:47) : le contact du message était Sanni TABE (primaire) pour l'élève
+  Soulémou ADAMOU — le bug « figé primaire » observé en données réelles ; corrigé par 1.0.168 (niveau de
+  l'élève visé).
+- ⚠ ACTION : RENVOYER les identifiants à Mariam BARASSOUNON (parent de Soulémou ADAMOU) — son envoi de 18:47
+  a échoué #132018 ; avec 1.0.169 en ligne le renvoi part en v3 correcte.
+- VERSION : API 1.0.168 → 1.0.169.

@@ -18847,6 +18847,16 @@ model WhatsappInboxMessage {
   errorMessage   String?  @map("error_message")
   /// Lien vers whatsapp_logs pour les OUT (traçabilité crédits)
   logId          String?  @map("log_id")
+  /// ⭐ 2026-12-22 — wamid Meta du message auquel le parent a RÉPONDU
+  /// (msg.context.id du webhook). Quand le parent répond à un bulletin /
+  /// reçu envoyé par l'API, le message sortant CITÉ est résolu et affiché
+  /// dans le fil de discussion (comme WhatsApp natif).
+  quotedWamid    String?  @map("quoted_wamid")
+  /// ⭐ 2026-12-22 — Contenu du message cité résolu à l'ingestion
+  /// (corps du template rendu pour les envois API, texte pour l'école).
+  quotedBody     String?  @map("quoted_body")
+  /// ⭐ 2026-12-22 — Date d'envoi du message cité (affichage de la citation).
+  quotedSentAt   DateTime? @map("quoted_sent_at")
   /// Réponse automatique du numéro de l'école (1×/24 h, CDC §12.10)
   isAutoReply    Boolean  @default(false) @map("is_auto_reply")
   /// Nom du membre du staff qui a répondu (OUT manuel)

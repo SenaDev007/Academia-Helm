@@ -32,11 +32,21 @@
  *      1×/24 h (CDC §12.10) via sendAutoReply() : elle apparaît aussi dans
  *      le fil (isAutoReply=true) pour que le secrétariat voie l'accusé.
  *
+ *   5. CITATION DU MESSAGE SORTANT (⭐ 2026-12-22, demande promoteur) —
+ *      quand un parent répond à un message envoyé par l'API (bulletin, reçu,
+ *      notification…), Meta livre `context.id` = wamid du message auquel il
+ *      a répondu. Le message sortant CITÉ est résolu (inbox puis whatsapp_logs)
+ *      et affiché dans le fil de discussion comme WhatsApp natif (bulle citée).
+ *      De plus, les envois API récents (7 jours) adressés à ce numéro sont
+ *      matérialisés dans le fil (backfill OUT dédoublonné par providerId) :
+ *      le secrétariat voit immédiatement le bulletin envoyé et la réponse du
+ *      parent, sans aller fouiller l'historique des envois.
+ *
  * Tous les textes affichés à l'utilisateur sont en français.
  * ============================================================================
  */
 
-import { Injectable, Logger, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../database/prisma.service';
 import { WhatsAppCloudService } from './services/whatsapp-cloud.service';
@@ -59,8 +69,15 @@ export interface IngestResult {
   preview: string;
 }
 
+/** Message sortant cité résolu (affiché dans la bulle de réponse du parent). */
+export interface QuotedMessage {
+  wamid: string;
+  body: string;
+  sentAt: Date | null;
+}
+
 @Injectable()
-export class WhatsappInboxService {
+export class WhatsappInboxService implements OnModuleInit {
   private readonly logger = new Logger(WhatsappInboxService.name);
 
   /** Cache tenantId → { list, loadedAt } pour la résolution parent par numéro. */
@@ -74,6 +91,39 @@ export class WhatsappInboxService {
     private readonly gateway: ChatGateway,
   ) {}
 
+  /* ═══════════════════ 0. COLONNES DE CITATION (boot idempotent) ═══════════════════ */
+
+  /**
+   * ⭐ 2026-12-22 — Garantit la présence des colonnes de citation au boot.
+   *
+   * La sandbox de développement ne joignant plus Neon (port 5432 filtré), la
+   * migration SQL 20261222090000_add_whatsapp_inbox_quote ne peut pas être
+   * appliquée « à la main » comme celle de l'inbox. On la rejoue donc au boot
+   * de l'API (Railway a l'accès DB) : ALTER TABLE IF NOT EXISTS = idempotent,
+   * sans effet si la migration a déjà été appliquée par `prisma migrate deploy`.
+   */
+  onModuleInit(): void {
+    void this.ensureQuoteColumns();
+  }
+
+  private async ensureQuoteColumns(retries = 4): Promise<void> {
+    const stmts = [
+      'ALTER TABLE "whatsapp_inbox_messages" ADD COLUMN IF NOT EXISTS "quoted_wamid" TEXT',
+      'ALTER TABLE "whatsapp_inbox_messages" ADD COLUMN IF NOT EXISTS "quoted_body" TEXT',
+      'ALTER TABLE "whatsapp_inbox_messages" ADD COLUMN IF NOT EXISTS "quoted_sent_at" TIMESTAMPTZ(3)',
+    ];
+    for (let attempt = 1; attempt <= retries; attempt++) {
+      try {
+        for (const s of stmts) await this.prisma.$executeRawUnsafe(s);
+        this.logger.log('[WHATSAPP INBOX] colonnes de citation garanties (quoted_wamid / quoted_body / quoted_sent_at)');
+        return;
+      } catch (e: any) {
+        this.logger.warn(`ensureQuoteColumns tent. ${attempt}/${retries} : ${e?.message}`);
+        if (attempt < retries) await new Promise((r) => setTimeout(r, 4000 * attempt));
+      }
+    }
+    this.logger.error('ensureQuoteColumns : colonnes de citation NON garanties après tous les essais');
+  }
   /* ═══════════════════ 1. INGESTION (depuis le webhook Meta) ═══════════════════ */
 
   /**
@@ -97,6 +147,13 @@ export class WhatsappInboxService {
     if (!conversation) return null;
 
     // ── Message entrant idempotent (wamid unique) ──
+    // ⭐ 2026-12-22 — CITATION : si le parent a répondu à un message précis
+    //    (swipe-to-reply WhatsApp), Meta livre msg.context.id = wamid du
+    //    message sortant cité. On le résout AVANT la création (inbox puis
+    //    whatsapp_logs) et on le stocke sur le message entrant → le fil
+    //    affiche la bulle citée (comme WhatsApp natif), sans lookup à la
+    //    lecture (pas de N+1 dans listMessages).
+    const quoted = await this.resolveQuoted(tenantId, msg?.context?.id).catch(() => null);
     let created;
     try {
       created = await this.prisma.whatsappInboxMessage.create({
@@ -109,6 +166,9 @@ export class WhatsappInboxService {
           providerId: msg.id ?? null,
           buttonTitle: buttonTitle ?? null,
           status: null,
+          ...(quoted
+            ? { quotedWamid: quoted.wamid, quotedBody: quoted.body.slice(0, 4000), quotedSentAt: quoted.sentAt }
+            : {}),
         },
       });
     } catch (e: any) {
@@ -138,6 +198,21 @@ export class WhatsappInboxService {
         status: 'OPEN',
       },
     });
+
+    // ── ⭐ 2026-12-22 — Backfill des envois API récents de ce numéro ──
+    //    Les messages sortants envoyés par l'API (bulletins, reçus,
+    //    notifications — envois groupés compris) ne passaient PAS par la
+    //    boîte de réception : le fil ne montrait que les réponses du parent,
+    //    sans le message auquel il répondait. On matérialise ici les envois
+    //    récents (7 jours, dédoublonnés par providerId) DANS le fil, à leur
+    //    place chronologique, AVANT la notification temps réel — le
+    //    secrétariat ouvre la conversation et voit d'un coup d'œil le
+    //    bulletin envoyé puis la réponse du parent (demande promoteur).
+    await this.backfillOutbound({
+      tenantId,
+      conversationId: conversation.id,
+      phoneE164: e164,
+    }).catch((e) => this.logger.warn(`backfillOutbound(${e164}) : ${e?.message}`));
 
     // ── Résolution du parent (module RH) — enrichit la conversation si inconnue ──
     const guardian = await this.resolveGuardian(tenantId, e164);
@@ -230,6 +305,126 @@ export class WhatsappInboxService {
         return { type: 'unknown', body: `[message ${t}]`, buttonTitle: null };
     }
   }
+
+  /* ═══════════════════ 1-bis. CITATION + BACKFILL ENVOIS API ═══════════════════ */
+
+  /**
+   * ⭐ 2026-12-22 — Résout le message sortant cité par le parent.
+   *
+   * Meta livre `msg.context.id` = wamid du message auquel le parent a répondu.
+   * Sources (dans l'ordre) :
+   *   1. whatsapp_inbox_messages (direction OUT, providerId = wamid) — les
+   *      réponses de l'école et auto-réponses déjà dans le fil ;
+   *   2. whatsapp_logs (providerId = wamid) — TOUS les envois de l'API Cloud
+   *      passent par un WhatsAppLog dont `message` = corps du template RENDU
+   *      (le texte exact reçu par le parent). Couvre aussi les envois antérieurs
+   *      à l'existence de la boîte de réception (bulletins envoyés hier, etc.).
+   */
+  private async resolveQuoted(tenantId: string, quotedWamid?: string | null): Promise<QuotedMessage | null> {
+    const wamid = String(quotedWamid ?? '').trim();
+    if (!wamid) return null;
+
+    // 1. Message OUT déjà dans le fil (réponse école / auto-réponse)
+    const inInbox = await this.prisma.whatsappInboxMessage.findFirst({
+      where: { tenantId, providerId: wamid, direction: 'OUT' },
+      select: { body: true, createdAt: true },
+    });
+    if (inInbox) {
+      return { wamid, body: inInbox.body, sentAt: inInbox.createdAt };
+    }
+
+    // 2. Envoi API (template rendu) retrouvé par son wamid dans les logs
+    const log = await this.prisma.whatsappLog.findFirst({
+      where: { tenantId, providerId: wamid, provider: 'meta-cloud' },
+      select: { message: true, sentAt: true, createdAt: true, templateId: true },
+    });
+    if (log) {
+      const body = log.message?.replace(/^\[réponse automatique\]\s*/, '') || `[message WhatsApp ${wamid}]`;
+      return { wamid, body: body.slice(0, 4000), sentAt: log.sentAt ?? log.createdAt };
+    }
+
+    // wamid inconnu (envoi très ancien, purge…) — pas de citation affichée
+    this.logger.warn(`Citation ${wamid} introuvable (inbox + logs) pour le tenant ${tenantId}`);
+    return null;
+  }
+
+  /**
+   * ⭐ 2026-12-22 — Backfill : matérialise dans le fil les envois API récents.
+   *
+   * Recherche les logs meta-cloud du tenant adressés à ce numéro (suffixe des
+   * 8 derniers chiffres — Meta livre parfois le numéro sans le « 01 » mobile
+   * local, cf. webhook §resolveTenantForPhone), sur 7 jours, avec un wamid
+   * réel (providerId non null : l'envoi est parti) et un statut non échoué.
+   * Chacun devient un message OUT de la conversation, à sa date d'envoi
+   * (sentAt), dédoublonné par la contrainte UNIQUE provider_id
+   * (createMany skipDuplicates) : réponses école et auto-réponses déjà
+   * présentes ne sont jamais dupliquées.
+   */
+  private async backfillOutbound(params: {
+    tenantId: string;
+    conversationId: string;
+    phoneE164: string;
+  }): Promise<void> {
+    const { tenantId, conversationId, phoneE164 } = params;
+    const suffix = phoneE164.replace(/\D+/g, '').slice(-8);
+    if (!suffix) return;
+
+    const since = new Date(Date.now() - 7 * 24 * 3600 * 1000);
+    const logs = await this.prisma.whatsappLog.findMany({
+      where: {
+        tenantId,
+        provider: 'meta-cloud',
+        providerId: { not: null },
+        recipient: { endsWith: suffix, not: 'incoming' },
+        status: { in: ['ACCEPTED', 'SENT', 'DELIVERED', 'READ'] },
+        createdAt: { gte: since },
+      },
+      select: {
+        providerId: true,
+        message: true,
+        templateId: true,
+        status: true,
+        sentAt: true,
+        createdAt: true,
+        recipientName: true,
+      },
+      orderBy: { createdAt: 'asc' },
+      take: 50,
+    });
+    if (logs.length === 0) return;
+
+    // Dédoublonnage mémoire + filtrage des auto-réponses déjà dans le fil :
+    // un log sans templateId est une réponse libre (reply/auto) → déjà
+    // insérée par reply()/sendAutoReply() au même wamid → skipDuplicates
+    // protège, mais on évite de compter sur le moteur pour les évidents.
+    const rows = logs
+      .filter((l) => l.providerId && (l.templateId || l.message?.startsWith('[réponse automatique]')))
+      .map((l) => ({
+        tenantId,
+        conversationId,
+        direction: 'OUT' as const,
+        type: l.templateId ? 'template' : 'text',
+        body: (l.message || '[message WhatsApp]').slice(0, 4000),
+        providerId: l.providerId!,
+        status: l.status,
+        logId: null as string | null,
+        isAutoReply: false,
+        createdAt: l.sentAt ?? l.createdAt,
+      }));
+
+    if (rows.length > 0) {
+      const res = await this.prisma.whatsappInboxMessage.createMany({
+        data: rows,
+        skipDuplicates: true,
+      });
+      if (res.count > 0) {
+        this.logger.log(
+          `[WHATSAPP INBOX] backfill : ${res.count} envoi(s) API ajouté(s) au fil de ${phoneE164} (conversation ${conversationId})`,
+        );
+      }
+    }
+  }
+
 
   /* ═══════════════════ 2. RÉSOLUTION DU PARENT (module RH) ═══════════════════ */
 

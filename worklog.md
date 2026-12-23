@@ -19397,3 +19397,20 @@ lien Play Store de l'application Academia Helm.
 - LOGO « GUIDE DES PARENTS » (ancien logo affiché) : GET /tenants/:id/logo faisait findFirst(isActive) SANS orderBy → ligne arbitraire = PREMIÈRE version uploadée dès que plusieurs profils restaient actifs ; + cache 24 h qui servait l'ancien logo. Fixes : orderBy version desc (logo + getActiveProfile), cache 5 min, createNewVersion désactive TOUTES les versions actives (updateMany).
 - VERSIONS : API 1.0.169 → 1.0.170 ; mobile 1.0.120+128 → 1.0.121+129 (R8 conservé).
 - À VALIDER EN PROD (promoteur) : redéployer API (Railway) + web (Vercel) ; rebuild mobile ; la métrique « mois » des bulletins vient des dates de session réelles ; si un PDF stocké date d'avant la signature, regénérer/renvoyer depuis le module Examen pour rafraîchir le fichier du parent.
+
+### 23/12 (suite) — BUILD AAB 1.0.121+129 : ECHEC COMPILATION DART — regex dans raw string (corrigé, 1.0.121+129 inchangé)
+- Le promoteur a relancé `flutter build appbundle --release --obfuscate --no-tree-shake-icons` (Route A) : ECHEC kernel_snapshot_program —
+  4 erreurs dans 2 fichiers du fix portail parent :
+  · lib/features/parent/parent_results_screen.dart:78 et lib/features/school/students/students_tab_dossiers.dart:495
+  · Cause : `RegExp(r'…\u2019\'\']…')` — en Dart, une RAW STRING ne traite AUCUN échappement : le `'` de `\'`
+    TERMINAIT la chaîne, le reste de la ligne devenait une string interpolée et le `$` final (ancre regex) levait
+    « A '$' has special meaning inside a string ».
+- CORRECTIF : raw string DOUBLEMENT guillemetée `RegExp(r"…d[e\u2019']?\s*.*$")` — miroir EXACT du web
+  (/\s*[–—-]\s*mois\s+d[e\u2019']?\s*.*$/i, apps/web-app/src/app/app/parent/results/page.tsx:586) : classe
+  [e ’ '] = de / d' / d’ / d. Sémantique vérifiée par script (7/7 cas : « – mois de novembre 2026 »,
+  « – mois d'octobre 2026 », « — mois d’décembre 2026 », insensible à la casse, mois figé retiré puis trim).
+- GARDE-FOUS AJOUTÉS (scripts/) : scan_raw_strings.py (aucune autre raw string mal formée dans lib/ ni test/ —
+  0 occurrence) + check_dart_structure.py (strip commentaires/chaînes + équilibre ()[]{} sur les 4 fichiers
+  Dart du commit portail parent : 0 problème).
+- VERSION INCHANGÉE 1.0.121+129 (le build précédent n'est jamais sorti). COMMIT : à pousser.
+- ACTION PROMOTEUR : `git pull` puis relancer le build AAB (README-BUILD.md) — commande inchangée.

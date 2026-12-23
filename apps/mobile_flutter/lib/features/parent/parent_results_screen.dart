@@ -75,7 +75,14 @@ String _monthLabelOf(DateTime d) {
 String _stripStoredMonth(String? name) {
   if (name == null) return '';
   return name
-      .replaceAll(RegExp(r'\s*[–—-]\s*mois\s+d[e\u2019\'\']?\s*.*$', caseSensitive: false), '')
+      // Raw string DOUBLEMENT guillemetée : en Dart, une raw string r'...'
+      // ne peut PAS contenir de guillemet échappé (aucun échappement n'y est
+      // traité) — le guillemet fermait la chaîne et le '$' devenait une
+      // interpolation → erreur de compilation.
+      // Miroir exact du web : /\s*[–—-]\s*mois\s+d[e\u2019']?\s*.*$/i
+      .replaceAll(
+          RegExp(r"\s*[–—-]\s*mois\s+d[e\u2019']?\s*.*$", caseSensitive: false),
+          '')
       .trim();
 }
 

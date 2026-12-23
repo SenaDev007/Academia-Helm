@@ -491,8 +491,10 @@ class StudentsDossiersReportCard {
     final String code = (evaluationTypeCode ?? '').toUpperCase().trim();
     String name = (evaluationTypeName ?? '').trim();
     if (name.isNotEmpty) {
+      // Raw string DOUBLEMENT guillemetée (r'...' ne peut pas contenir \')
+      // — miroir exact du web : /\s*[–—-]\s*mois\s+d[e\u2019']?\s*.*$/i
       name = name.replaceAll(
-          RegExp(r'\s*[–—-]\s*mois\s+d[e\u2019\'\']?\s*.*$', caseSensitive: false),
+          RegExp(r"\s*[–—-]\s*mois\s+d[e\u2019']?\s*.*$", caseSensitive: false),
           '');
     }
     if (name.isEmpty && kEvalNamesDossier.containsKey(code)) {

@@ -137,7 +137,7 @@ export class StaffPrismaController {
   @Post('bulk-generate-credentials')
   async bulkGenerateCredentials(
     @GetTenant() tenant: any,
-    @Body() body: { staffIds?: string[]; onlyWithoutAccount?: boolean },
+    @Body() body: { staffIds?: string[]; onlyWithoutAccount?: boolean; channel?: 'email' | 'whatsapp' },
     @Req() req: any,
     @Query('tenantId') tenantIdFallback?: string,
   ) {
@@ -587,6 +587,40 @@ export class StaffPrismaController {
 
     if (!result.success) {
       throw new BadRequestException(result.message || 'Erreur lors de la génération des identifiants');
+    }
+    return result;
+  }
+
+  /**
+   * ⭐ 2026-12-24 (demande promoteur) — POST /api/hr/staff/:id/generate-credentials-whatsapp
+   *
+   * IDENTIFIANTS DU PERSONNEL PAR WHATSAPP API (module RH > Administration —
+   * bouton unitaire, miroir du bouton email « Identifiants ») :
+   *   1. génération/régénération des identifiants + email complet (canal de
+   *      référence inchangé — le mot de passe en clair n'y circule QUE là) ;
+   *   2. ANNONCE WhatsApp par le modèle Meta approuvé compte_personnel_bienvenue_v1
+   *      (Meta interdit les identifiants dans un modèle — 6 rejets prouvés le
+   *      22/12) : le personnel clique « Recevoir mes identifiants » → fenêtre
+   *      24 h ouverte → le webhook répond en message LIBRE avec identifiant +
+   *      mot de passe régénéré (sendStaffCredentialsOnDemand).
+   * Pré-requis : téléphone renseigné sur la fiche RH (sinon erreur explicite).
+   */
+  @Post(':id/generate-credentials-whatsapp')
+  async generateCredentialsWhatsApp(
+    @GetTenant() tenant: any,
+    @Param('id') staffId: string,
+    @Req() req: any,
+    @Query('tenantId') tenantIdFallback?: string,
+  ) {
+    const tid = tenant?.id ?? tenantIdFallback;
+    if (!tid) {
+      throw new BadRequestException('Tenant ID requis pour cette opération');
+    }
+    const triggeredByUserId = req?.user?.id;
+    const result = await this.staffService.sendCredentialsByWhatsApp(tid, staffId, triggeredByUserId);
+
+    if (!result.success) {
+      throw new BadRequestException(result.message || 'Erreur lors de l\'envoi WhatsApp des identifiants');
     }
     return result;
   }

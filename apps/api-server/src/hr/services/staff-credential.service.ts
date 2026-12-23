@@ -25,6 +25,10 @@ import { PrismaService } from '../../database/prisma.service';
 // ⭐ 2026-11-26 — double identité : e-mail du NIVEAU du personnel.
 import { resolveEmailLevelCategory } from '../../common/utils/level-category.helper';
 import { EmailService } from '../../communication/services/email.service';
+// ⭐ 2026-12-24 (demande promoteur) — canal WhatsApp API pour les identifiants
+// du personnel (module RH > Administration — individuel + groupé) : même
+// chaîne CDC que bulletin_disponible / compte_parent_bienvenue_v2.
+import { WhatsAppCloudService } from '../../communication/services/whatsapp-cloud.service';
 import { UserRole, ROLE_PORTAL_MAP, Portal } from '../../common/enums/user-role.enum';
 import { ADMIN_ROLE_TO_USER_ROLE, resolveUserRoleWithLevel, resolveAggregatedUserRole } from '../../common/constants/admin-roles';
 import { renderCredentialEmail, TenantBranding } from '../recruitment-email-templates';
@@ -181,6 +185,8 @@ export class StaffCredentialService {
     private readonly prisma: PrismaService,
     private readonly emailService: EmailService,
     private readonly config: ConfigService,
+    // ⭐ 2026-12-24 — envoi des identifiants par WhatsApp API Cloud (Meta).
+    private readonly whatsappCloudService: WhatsAppCloudService,
   ) {}
 
   /**
@@ -483,49 +489,11 @@ export class StaffCredentialService {
       //    ⭐ Priorité : staff_admin_assignments > refineUserRole(roleType, position)
       //    ⭐⭐ On utilise resolveUserRoleWithLevel pour produire un UserRole
       //        niveau-spécifique (ex: SECRETAIRE_COMPTABLE_MAT_PRI).
-      let userRole: UserRole;
-      // ⭐ FIX CUMULS (2026-09-06) : agrégation de toutes les affectations actives
-      const adminAssignments = await this.prisma.staffAdminAssignment.findMany({
-        where: { staffId, tenantId, isActive: true },
-        orderBy: { startDate: 'desc' },
-      });
-      if (adminAssignments.length > 0) {
-        const resolvedRole = resolveAggregatedUserRole(
-          adminAssignments.map((a) => ({ adminRole: a.adminRole, schoolLevelCode: a.schoolLevelCode })),
-        );
-        userRole = resolvedRole as UserRole;
-        this.logger.log(`[generateOrRegenerate] Role from admin assignments (aggregated): ${adminAssignments.map((a) => `${a.adminRole}@${a.schoolLevelCode}`).join(' + ')} → ${userRole}`);
-      } else {
-        userRole = refineUserRole(staff.roleType, staff.position);
-        this.logger.log(`[generateOrRegenerate] Role from refineUserRole: roleType=${staff.roleType}, position=${staff.position} → ${userRole}`);
-      }
-      const portal = ROLE_PORTAL_MAP[userRole] || Portal.ECOLE;
-      const isTeacher = staff.roleType === 'TEACHER';
-      const username = isTeacher
-        ? (staff.tenantMatricule || staff.globalMatricule || staff.employeeNumber || normalizedEmail)
-        : normalizedEmail;
-
-      // 4b. Vérifier si ce personnel a AUSSI un profil enseignant
-      // (même s'il est ADMIN/COMPTABLE/DIRECTOR, il peut être habilité à enseigner)
-      const teacherProfile = !isTeacher
-        ? await this.prisma.teacher.findFirst({
-            where: {
-              tenantId,
-              email: normalizedEmail,
-              status: 'active',
-            },
-          })
-        : null;
-      // ⭐ LOT 215 — accès Portail Enseignant : le staff EST enseignant
-      //    (roleType=TEACHER → identifiant = matricule) OU possède un profil
-      //    Teacher actif (cumul admin + enseignement). Dans les deux cas, quand
-      //    son rôle plateforme est administratif (portail ÉCOLE), l'email doit
-      //    donner LES DEUX identifiants : email (portail école) + matricule
-      //    (portail enseignant) — même mot de passe.
-      const hasTeacherPortalAccess = isTeacher || !!teacherProfile;
-      const teacherMatricule = isTeacher
-        ? (staff.tenantMatricule || staff.globalMatricule || staff.employeeNumber || '')
-        : (teacherProfile?.matricule || '');
+      //    ⭐ 2026-12-24 — logique EXTRAITE dans resolveStaffPlatformRole()
+      //        (partagée avec l'envoi WhatsApp des identifiants — UNE source
+      //        de vérité pour le rôle/identifiant de connexion).
+      const { userRole, portal, isTeacher, username, hasTeacherPortalAccess, teacherMatricule } =
+        await this.resolveStaffPlatformRole(staffId, tenantId, staff, normalizedEmail, '[generateOrRegenerate]');
 
       // ⭐ LOT 215 — identifiant principal selon le PORTAIL du rôle plateforme :
       //    - Portail ÉCOLE (rôle administratif, y compris double casquette)
@@ -1082,6 +1050,220 @@ export class StaffCredentialService {
 
     const relevant = checks.filter((c) => c.relevant);
     return { ok: relevant.length > 0 && relevant.every((c) => c.ok), checks };
+  }
+
+  /**
+   * ⭐ 2026-12-24 — résolution du rôle plateforme d'un staff (identique pour
+   * l'email et le WhatsApp — UNE source de vérité). Extraite de
+   * generateOrRegenerateCredentials sans changement de comportement :
+   *   - Priorité : staff_admin_assignments AGRÉGÉES (FIX CUMULS 2026-09-06)
+   *     > refineUserRole(roleType, position) ;
+   *   - accès Portail Enseignant détecté (roleType=TEACHER OU profil Teacher
+   *     actif — LOT 215) → matricule enseignant résolu.
+   */
+  private async resolveStaffPlatformRole(
+    staffId: string,
+    tenantId: string,
+    staff: {
+      roleType?: string | null;
+      position?: string | null;
+      tenantMatricule?: string | null;
+      globalMatricule?: string | null;
+      employeeNumber?: string | null;
+    },
+    normalizedEmail: string,
+    logTag = '[resolveStaffPlatformRole]',
+  ): Promise<{
+    userRole: UserRole;
+    portal: Portal;
+    isTeacher: boolean;
+    username: string;
+    hasTeacherPortalAccess: boolean;
+    teacherMatricule: string;
+  }> {
+    let userRole: UserRole;
+    // ⭐ FIX CUMULS (2026-09-06) : agrégation de toutes les affectations actives
+    const adminAssignments = await this.prisma.staffAdminAssignment.findMany({
+      where: { staffId, tenantId, isActive: true },
+      orderBy: { startDate: 'desc' },
+    });
+    if (adminAssignments.length > 0) {
+      const resolvedRole = resolveAggregatedUserRole(
+        adminAssignments.map((a) => ({ adminRole: a.adminRole, schoolLevelCode: a.schoolLevelCode })),
+      );
+      userRole = resolvedRole as UserRole;
+      this.logger.log(`${logTag} Role from admin assignments (aggregated): ${adminAssignments.map((a) => `${a.adminRole}@${a.schoolLevelCode}`).join(' + ')} → ${userRole}`);
+    } else {
+      userRole = refineUserRole(staff.roleType || '', staff.position || undefined);
+      this.logger.log(`${logTag} Role from refineUserRole: roleType=${staff.roleType}, position=${staff.position} → ${userRole}`);
+    }
+    const portal = ROLE_PORTAL_MAP[userRole] || Portal.ECOLE;
+    const isTeacher = staff.roleType === 'TEACHER';
+    const username = isTeacher
+      ? (staff.tenantMatricule || staff.globalMatricule || staff.employeeNumber || normalizedEmail)
+      : normalizedEmail;
+
+    // Vérifier si ce personnel a AUSSI un profil enseignant (même s'il est
+    // ADMIN/COMPTABLE/DIRECTOR, il peut être habilité à enseigner).
+    const teacherProfile = !isTeacher
+      ? await this.prisma.teacher.findFirst({
+          where: { tenantId, email: normalizedEmail, status: 'active' },
+        })
+      : null;
+    // ⭐ LOT 215 — accès Portail Enseignant : le staff EST enseignant
+    //    (roleType=TEACHER → identifiant = matricule) OU possède un profil
+    //    Teacher actif (cumul admin + enseignement).
+    const hasTeacherPortalAccess = isTeacher || !!teacherProfile;
+    const teacherMatricule = isTeacher
+      ? (staff.tenantMatricule || staff.globalMatricule || staff.employeeNumber || '')
+      : (teacherProfile?.matricule || '');
+    return { userRole, portal, isTeacher, username, hasTeacherPortalAccess, teacherMatricule };
+  }
+
+  /**
+   * ⭐ 2026-12-24 (demande promoteur) — IDENTIFIANTS DU PERSONNEL PAR WHATSAPP
+   * API (module RH > Administration — bouton unitaire + envoi groupé) : miroir
+   * exact du flux parents (ParentAccountNotificationService) :
+   *   1. generateOrRegenerateCredentials() : compte créé/mis à jour + EMAIL
+   *      avec les identifiants complets (canal de référence, inchangé) ;
+   *   2. WhatsAppCloudService.send() : modèle Meta compte_personnel_bienvenue_v1
+   *      (annonce + étapes + bouton rapide « Recevoir mes identifiants ») —
+   *      Meta INTERDIT les mots de passe en clair dans un modèle (6 rejets
+   *      automatiques prouvés le 22/12) : le personnel clique le bouton →
+   *      fenêtre de service 24 h ouverte → le webhook répond en message LIBRE
+   *      avec identifiant + mot de passe RÉGÉNÉRÉ
+   *      (WhatsappCloudWebhookController.sendStaffCredentialsOnDemand).
+   *
+   * Pré-requis : fiche ACTIVE/PENDING_SIGNATURE, email renseigné (le compte de
+   * connexion est adossé à l'email) et téléphone renseigné.
+   */
+  async sendCredentialsByWhatsApp(
+    staffId: string,
+    tenantId: string,
+    triggeredByUserId?: string,
+  ): Promise<{
+    success: boolean;
+    message: string;
+    userId?: string;
+    username?: string;
+    email?: string;
+    emailSent?: boolean;
+    emailError?: string;
+    whatsappSent?: boolean;
+    whatsappStatus?: string;
+    whatsappError?: string;
+    error?: string;
+  }> {
+    try {
+      // 1. Fiche + garde-fous (statut, email, téléphone).
+      const staff = await this.prisma.staff.findFirst({
+        where: { id: staffId, tenantId },
+        select: {
+          id: true, firstName: true, lastName: true, email: true, phone: true,
+          roleType: true, position: true, status: true,
+          tenantMatricule: true, globalMatricule: true, employeeNumber: true,
+        },
+      });
+      if (!staff) {
+        return { success: false, message: 'Personnel introuvable', error: 'Personnel introuvable' };
+      }
+      if (!['ACTIVE', 'PENDING_SIGNATURE'].includes(staff.status || '')) {
+        return {
+          success: false,
+          message: `Le personnel doit avoir un statut ACTIVE ou PENDING_SIGNATURE (actuel: ${staff.status || 'inconnu'})`,
+          error: `Statut invalide: ${staff.status}`,
+        };
+      }
+      if (!staff.email || !staff.email.trim()) {
+        return {
+          success: false,
+          message: 'Aucune adresse email renseignée pour ce personnel — le compte de connexion est adossé à l\'email. Renseignez d\'abord son email.',
+          error: 'Email manquant',
+        };
+      }
+      const phone = (staff.phone || '').trim();
+      if (!phone) {
+        return {
+          success: false,
+          message: `Aucun téléphone renseigné pour ${staff.firstName || ''} ${staff.lastName || ''} — renseignez son numéro sur la fiche RH pour l'envoi WhatsApp (l'envoi email reste disponible).`,
+          error: 'Téléphone manquant',
+        };
+      }
+
+      // 2. Génération/régénération des identifiants + EMAIL (canal de
+      //    référence — l'email porte les identifiants complets, exactement
+      //    comme le flux parents).
+      const cred = await this.generateOrRegenerateCredentials(staffId, tenantId, triggeredByUserId);
+      if (!cred.success) {
+        return {
+          success: false,
+          message: cred.message,
+          emailSent: false,
+          whatsappSent: false,
+          error: cred.error,
+        };
+      }
+
+      // 3. Libellé du rôle (même résolution que l'email — source de vérité
+      //    unique resolveStaffPlatformRole).
+      const normalizedEmail = staff.email.trim().toLowerCase();
+      const { userRole } = await this.resolveStaffPlatformRole(
+        staffId, tenantId, staff, normalizedEmail, '[sendCredentialsByWhatsApp]',
+      );
+      const roleLabel = ROLE_LABELS[userRole] || userRole;
+
+      // 4. Envoi du modèle WhatsApp (annonce SANS identifiants — conforme Meta).
+      //    Crédits du plan WhatsApp de l'école, consentement/journal traçés
+      //    (Paramètres → WhatsApp → Historique) — même chaîne que les parents.
+      const staffName = `${staff.firstName || ''} ${staff.lastName || ''}`.trim();
+      const cloud = await this.whatsappCloudService.send({
+        tenantId,
+        module: 'hr',
+        templateKey: 'compte_personnel_identifiants',
+        to: phone,
+        variables: {
+          staff_name: staffName || 'Mme/M.',
+          role_label: roleLabel,
+        },
+        recipientName: staffName,
+        recipientType: 'STAFF',
+        recipientId: staffId,
+        relatedEntityId: staffId,
+        relatedEntityType: 'Staff',
+        triggeredBy: 'STAFF',
+        triggeredByUserId,
+      });
+
+      const whatsappSent = cloud.success;
+      const parts = [cred.message];
+      if (whatsappSent) {
+        parts.push('annonce WhatsApp envoyée (le bouton « Recevoir mes identifiants » du message lui remettra ses accès dans la conversation)');
+      } else if (cloud.status === 'DISABLED') {
+        parts.push('WhatsApp Cloud désactivé — annonce non envoyée');
+      } else {
+        parts.push(`annonce WhatsApp NON envoyée (${cloud.error || cloud.status})`);
+      }
+
+      return {
+        success: true,
+        message: parts.join(' — '),
+        userId: cred.userId,
+        username: cred.username,
+        email: cred.email,
+        emailSent: cred.emailSent,
+        emailError: cred.emailError,
+        whatsappSent,
+        whatsappStatus: cloud.status,
+        whatsappError: cloud.error,
+      };
+    } catch (error: any) {
+      this.logger.error(`Error sending credentials by WhatsApp for staff ${staffId}: ${error?.message}`);
+      return {
+        success: false,
+        message: error?.message || 'Erreur lors de l\'envoi WhatsApp des identifiants',
+        error: error?.message,
+      };
+    }
   }
 
   /**

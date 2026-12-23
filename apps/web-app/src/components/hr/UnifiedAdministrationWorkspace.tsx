@@ -43,6 +43,10 @@
  *   PUT    /api/hr/staff/:staffId                      → mettre à jour un staff
  *                                                        (schoolLevelId, assignedLanguages)
  *   POST   /api/hr/staff/:staffId/generate-credentials → envoyer identifiants
+ *   POST   /api/hr/staff/:staffId/generate-credentials-whatsapp → identifiants
+ *          par WhatsApp API (annonce Meta + email complet) ⭐ 2026-12-24
+ *   POST   /api/hr/staff/bulk-generate-credentials → envoi groupé
+ *          { channel: 'email' | 'whatsapp' } ⭐ 2026-12-24
  *   POST   /api/settings/signature/generate            → générer signature officielle
  *
  * Remplace :
@@ -84,6 +88,9 @@ import {
   teachingPostesForLevel,
   OTHER_POSTE_VALUE,
 } from '@/lib/pedagogy/subject-catalogue';
+// ⭐ 2026-12-24 (demande promoteur) — identifiants du personnel par WhatsApp API :
+//    icône officielle WhatsApp (même palette que le module Finance).
+import { WhatsAppIcon } from '@/components/finance/OfficialIcons';
 
 // ── Palette Academia Helm ───────────────────────────────────────────────────
 const PRIMARY = '#1A2BA6'; // Royal Blue
@@ -184,6 +191,12 @@ interface CredentialResponse {
   teacherMatricule?: string;
   loginVerified?: boolean;
   verification?: string[];
+  // ⭐ 2026-12-24 — canal WhatsApp (generate-credentials-whatsapp) : statut de
+  //    l'annonce Meta (compte_personnel_bienvenue_v1) — l'email du même envoi
+  //    porte toujours les identifiants complets.
+  whatsappSent?: boolean;
+  whatsappStatus?: string;
+  whatsappError?: string;
 }
 
 /** ⭐ LOT 223 — Réponse de GET /api/hr/staff/:id/credentials-status
@@ -1015,6 +1028,76 @@ export default function UnifiedAdministrationWorkspace() {
     }
   };
 
+  // ── ⭐ 2026-12-24 (demande promoteur) — IDENTIFIANTS PAR WHATSAPP API ─────
+  //    Miroir du bouton email « Identifiants » : génération/régénération des
+  //    identifiants + email complet (canal de référence) + ANNONCE WhatsApp
+  //    par le modèle Meta compte_personnel_bienvenue_v1 (annonce + étapes +
+  //    bouton rapide « Recevoir mes identifiants » — Meta interdit les mots de
+  //    passe en clair dans un modèle : le personnel clique et les reçoit dans
+  //    la conversation, mot de passe régénéré). Pré-requis : téléphone sur la
+  //    fiche RH. Backend : POST /api/hr/staff/:id/generate-credentials-whatsapp.
+  const [sendingWhatsAppCredentials, setSendingWhatsAppCredentials] = useState<string | null>(null);
+  const [sendingTeacherWhatsApp, setSendingTeacherWhatsApp] = useState<string | null>(null);
+
+  const handleSendCredentialsWhatsApp = async (staffId: string, staffName: string) => {
+    if (!staffId) { setError('Aucun staff lié à cette affectation.'); return; }
+    // ⭐ Même avertissement LOT 220 que l'email avant un renvoi qui fait
+    //    tourner le mot de passe (l'ancien cesse de fonctionner).
+    const hasAccount = !!staffList.find((s) => s.id === staffId)?.hasUserAccount;
+    if (hasAccount) {
+      if (!window.confirm(
+        `⚠️ ${staffName} a DÉJÀ des identifiants.\n\n` +
+        `Un NOUVEAU mot de passe va être généré : l'ancien cessera immédiatement de fonctionner.\n\n` +
+        `L'email d'identifiants complet repart + une annonce WhatsApp sera envoyée sur son numéro (bouton « Recevoir mes identifiants » pour les recevoir directement dans la conversation).\n\n` +
+        `Continuer ?`,
+      )) {
+        return;
+      }
+    } else if (!window.confirm(
+      `Envoyer les identifiants de ${staffName} par WhatsApp (API) ?\n\n` +
+      `L'email d'identifiants complet repart + une annonce WhatsApp sera envoyée sur son numéro (bouton « Recevoir mes identifiants » pour les recevoir directement dans la conversation).`,
+    )) {
+      return;
+    }
+    setSendingWhatsAppCredentials(staffId);
+    setSendingTeacherWhatsApp(staffId);
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await authedFetch<CredentialResponse>(`/api/hr/staff/${staffId}/generate-credentials-whatsapp`, { method: 'POST' });
+      if (res?.whatsappSent === false && res?.emailSent === false) {
+        // Les deux canaux en échec — les identifiants existent mais rien n'est parti.
+        setError(`Annonce WhatsApp et email NON envoyés à ${staffName}. Cause : ${res?.whatsappError || res?.emailError || res?.message || 'cause inconnue'}.`);
+        toast({
+          variant: 'error',
+          title: 'Identifiants non envoyés',
+          description: res?.whatsappError || res?.emailError || res?.message || 'Les deux canaux ont échoué.',
+        });
+      } else if (res?.whatsappSent === false) {
+        setSuccess(res.message || `Identifiants générés — email parti mais annonce WhatsApp NON envoyée à ${staffName}.`);
+        toast({
+          variant: 'warning',
+          title: 'Email parti — annonce WhatsApp non envoyée',
+          description: res?.whatsappError || res?.whatsappStatus || 'Le service WhatsApp Cloud a refusé l\'envoi (vérifiez le plan WhatsApp et le numéro).',
+        });
+      } else {
+        setSuccess(res.message || `Annonce WhatsApp envoyée à ${staffName} — il pourra recevoir ses identifiants dans la conversation via le bouton « Recevoir mes identifiants ».`);
+        toast({
+          variant: 'success',
+          title: 'Identifiants envoyés par WhatsApp (API)',
+          description: `Annonce WhatsApp + email parti${res?.whatsappStatus ? ` (statut : ${res.whatsappStatus})` : ''}.`,
+        });
+      }
+      loadData(); // rafraîchit les badges « Sans identifiants »
+    } catch (err: any) {
+      setError(err.message || 'Erreur lors de l\'envoi WhatsApp des identifiants');
+      toast({ variant: 'error', title: 'Échec envoi WhatsApp', description: err?.message });
+    } finally {
+      setSendingWhatsAppCredentials(null);
+      setSendingTeacherWhatsApp(null);
+    }
+  };
+
   // ── ⭐ LOT 223 — DIAGNOSTIC DE CONNEXION (« Vérifier connexion ») ────────
   //    Un clic répond à « pourquoi X n'arrive pas à se connecter ? » :
   //    état de chaque chemin de connexion réel, dérive d'email RH ↔
@@ -1161,6 +1244,63 @@ export default function UnifiedAdministrationWorkspace() {
       toast({ variant: 'error', title: 'Échec de l\'envoi en masse', description: err?.message });
     } finally {
       setBulkSending(null);
+    }
+  };
+
+  // ── ⭐ 2026-12-24 (demande promoteur) — ENVOI D'IDENTIFIANTS EN MASSE PAR
+  //    WHATSAPP API : même sélection que le canal email (« sans identifiants »
+  //    ou tout le personnel du niveau) mais chaque fiche reçoit l'ANNONCE
+  //    WhatsApp (modèle Meta compte_personnel_bienvenue_v1 + bouton « Recevoir
+  //    mes identifiants ») EN PLUS de l'email complet. Les fiches sans
+  //    téléphone sont comptées à part (skipped) — jamais d'échec masqué.
+  //    Backend : POST /api/hr/staff/bulk-generate-credentials { channel: 'whatsapp' }.
+  const [bulkWhatsAppSending, setBulkWhatsAppSending] = useState<'without' | 'all' | null>(null);
+  const handleBulkCredentialsWhatsApp = async (mode: 'without' | 'all') => {
+    const targets = mode === 'without' ? bulkTargets.without : bulkTargets.all;
+    if (targets.length === 0) return;
+    const withoutPhone = targets.filter((s) => !s.phone).length;
+    const label = mode === 'without'
+      ? `${targets.length} membre(s) du personnel SANS identifiants`
+      : `tout le personnel du niveau (${targets.length} membre(s))`;
+    if (!window.confirm(
+      `Envoyer les identifiants de connexion par WhatsApp (API) à ${label} ?\n\n` +
+      `Chaque membre reçoit : l'email d'identifiants complet + une annonce WhatsApp (API Cloud, modèle Meta « Compte créé ») avec un bouton « Recevoir mes identifiants » pour les recevoir directement dans la conversation.\n\n` +
+      `${withoutPhone > 0 ? `⚠️ ${withoutPhone} fiche(s) n'ont pas de téléphone renseigné — elles seront IGNORÉES (l'email reste possible fiche par fiche).\n\n` : ''}` +
+      (mode === 'all'
+        ? `⚠️ Les membres qui ont DÉJÀ des identifiants recevront un NOUVEAU mot de passe qui remplacera l'ancien — prévenez-les d'utiliser les accès du DERNIER email/WhatsApp reçu.`
+        : ''),
+    )) {
+      return;
+    }
+    setBulkWhatsAppSending(mode);
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await authedFetch<any>('/api/hr/staff/bulk-generate-credentials', {
+        method: 'POST',
+        body: { staffIds: targets.map((s) => s.id), channel: 'whatsapp' },
+      });
+      const summary = res?.summary || {};
+      const parts = [
+        `${summary.sent ?? 0} envoi(s) effectué(s)`,
+        summary.whatsappSent ? `${summary.whatsappSent} annonce(s) WhatsApp` : null,
+        summary.whatsappFailed ? `${summary.whatsappFailed} annonce(s) WhatsApp NON partie(s)` : null,
+        summary.skippedNoPhone ? `${summary.skippedNoPhone} sans téléphone (ignoré(s))` : null,
+        summary.failed ? `${summary.failed} échec(s)` : null,
+        summary.emailsFailed ? `${summary.emailsFailed} email(s) NON parti(s)` : null,
+      ].filter(Boolean).join(' · ');
+      setSuccess(`Identifiants en masse par WhatsApp (API) — ${parts}.`);
+      toast({
+        variant: (summary.failed || summary.whatsappFailed || summary.emailsFailed) ? 'warning' : 'success',
+        title: 'Envoi en masse par WhatsApp (API)',
+        description: parts,
+      });
+      loadData(); // rafraîchit les badges « Sans identifiants »
+    } catch (err: any) {
+      setError(err.message || 'Erreur lors de l\'envoi en masse WhatsApp des identifiants');
+      toast({ variant: 'error', title: 'Échec de l\'envoi en masse WhatsApp', description: err?.message });
+    } finally {
+      setBulkWhatsAppSending(null);
     }
   };
 
@@ -1810,6 +1950,33 @@ export default function UnifiedAdministrationWorkspace() {
                   {bulkSending === 'all' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Users className="w-3 h-3" />}
                   Tout le personnel du niveau ({bulkTargets.all.length})
                 </Button>
+                {/* ⭐ 2026-12-24 (demande promoteur) — MÊME ENVOI EN MASSE PAR
+                    WHATSAPP API (annonce Meta + email complet) : les identifiants
+                    arrivent aussi directement dans la conversation WhatsApp via
+                    le bouton « Recevoir mes identifiants ». */}
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={bulkWhatsAppSending !== null || bulkTargets.without.length === 0}
+                  onClick={() => handleBulkCredentialsWhatsApp('without')}
+                  className="text-xs bg-[#25D366] hover:bg-[#1ebe5b] text-white"
+                  title="Annonce WhatsApp (API) aux membres du niveau sans identifiants + email complet — bouton « Recevoir mes identifiants » dans la conversation"
+                >
+                  {bulkWhatsAppSending === 'without' ? <Loader2 className="w-3 h-3 animate-spin" /> : <WhatsAppIcon className="w-3 h-3" fill="currentColor" />}
+                  WhatsApp aux {bulkTargets.without.length} sans identifiants
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={bulkWhatsAppSending !== null || bulkTargets.all.length === 0}
+                  onClick={() => handleBulkCredentialsWhatsApp('all')}
+                  className="text-xs border-[#25D366] text-[#128C4B] hover:bg-[#25D366]/10"
+                  title="Annonce WhatsApp (API) à tout le personnel du niveau + email complet — bouton « Recevoir mes identifiants » dans la conversation"
+                >
+                  {bulkWhatsAppSending === 'all' ? <Loader2 className="w-3 h-3 animate-spin" /> : <WhatsAppIcon className="w-3 h-3" fill="currentColor" />}
+                  WhatsApp — tout le niveau ({bulkTargets.all.length})
+                </Button>
               </div>
             </div>
           )}
@@ -2081,6 +2248,24 @@ export default function UnifiedAdministrationWorkspace() {
                                         )}
                                         <span className="hidden md:inline">Identifiants</span>
                                       </button>
+                                      {/* ⭐ 2026-12-24 (demande promoteur) — IDENTIFIANTS PAR
+                                          WHATSAPP API : génération + email complet + annonce
+                                          Meta (bouton « Recevoir mes identifiants » dans la
+                                          conversation). Pré-requis : téléphone sur la fiche. */}
+                                      <button
+                                        type="button"
+                                        onClick={() => a.staffId && handleSendCredentialsWhatsApp(a.staffId, staffName)}
+                                        disabled={!a.staffId || sendingWhatsAppCredentials === a.staffId}
+                                        className="text-[10px] md:text-xs text-[#128C4B] hover:bg-[#25D366]/10 px-2 py-1 rounded flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
+                                        title="Envoyer les identifiants par WhatsApp (API) + email — le membre clique « Recevoir mes identifiants » pour les recevoir dans la conversation"
+                                      >
+                                        {sendingWhatsAppCredentials === a.staffId ? (
+                                          <Loader2 className="w-3 h-3 animate-spin" />
+                                        ) : (
+                                          <WhatsAppIcon className="w-3 h-3" fill="currentColor" />
+                                        )}
+                                        <span className="hidden md:inline">WhatsApp</span>
+                                      </button>
                                       {/* ⭐ LOT 223 — diagnostic de connexion (lecture seule) :
                                           répond à « pourquoi ce titulaire n'arrive pas à se
                                           connecter ? » sans deviner ni régénérer le mot de passe. */}
@@ -2329,6 +2514,23 @@ export default function UnifiedAdministrationWorkspace() {
                                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                                     ) : (
                                       <Mail className="w-3.5 h-3.5" />
+                                    )}
+                                  </button>
+                                  {/* ⭐ 2026-12-24 (demande promoteur) — IDENTIFIANTS PAR
+                                      WHATSAPP API : génération + email complet + annonce Meta
+                                      (bouton « Recevoir mes identifiants » dans la conversation).
+                                      Pré-requis : téléphone sur la fiche RH. */}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSendCredentialsWhatsApp(staff.id, `${staff.firstName} ${staff.lastName}`)}
+                                    disabled={sendingTeacherWhatsApp === staff.id}
+                                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-[#128C4B] hover:bg-[#25D366]/10 border border-[#25D366]/60 transition-all disabled:opacity-40"
+                                    title="Envoyer les identifiants par WhatsApp (API) + email — le membre clique « Recevoir mes identifiants » pour les recevoir dans la conversation"
+                                  >
+                                    {sendingTeacherWhatsApp === staff.id ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <WhatsAppIcon className="w-3.5 h-3.5" fill="currentColor" />
                                     )}
                                   </button>
                                   {/* ⭐ LOT 223 — diagnostic de connexion (lecture seule) :

@@ -2304,6 +2304,33 @@ export class StaffPrismaService {
   }
 
   /**
+   * ⭐ 2026-12-24 (demande promoteur) — IDENTIFIANTS DU PERSONNEL PAR WHATSAPP
+   * API (délégué à StaffCredentialService.sendCredentialsByWhatsApp) :
+   * génération + email complet + annonce WhatsApp (modèle Meta approuvé
+   * compte_personnel_bienvenue_v1). Bouton unitaire + envoi groupé du module
+   * RH > Administration — miroir du flux parents du module Élèves.
+   */
+  async sendCredentialsByWhatsApp(
+    tenantId: string,
+    staffId: string,
+    triggeredByUserId?: string,
+  ): Promise<{
+    success: boolean;
+    message: string;
+    userId?: string;
+    username?: string;
+    email?: string;
+    emailSent?: boolean;
+    emailError?: string;
+    whatsappSent?: boolean;
+    whatsappStatus?: string;
+    whatsappError?: string;
+    error?: string;
+  }> {
+    return this.credentialService.sendCredentialsByWhatsApp(staffId, tenantId, triggeredByUserId);
+  }
+
+  /**
    * ⭐ LOT 223 — DIAGNOSTIC DE CONNEXION D'UN PERSONNEL (LECTURE SEULE).
    *
    * Répond en un appel à la question de la direction :
@@ -2526,13 +2553,22 @@ export class StaffPrismaService {
    * convention que bulkProvisionParentAccounts — éviter de saturer la file
    * d'envoi d'emails). Le résumé distingue les emails réellement envoyés des
    * emails échoués (honnêteté UI déjà établie pour l'envoi unitaire).
+   *
+   * ⭐ 2026-12-24 (demande promoteur) — CANAL WHATSAPP : `channel: 'whatsapp'`
+   *    → chaque fiche passe par sendCredentialsByWhatsApp (génération + email
+   *    des identifiants complets + ANNONCE WhatsApp par modèle Meta approuvé
+   *    compte_personnel_bienvenue_v1 — bouton rapide « Recevoir mes
+   *    identifiants » ; miroir exact du flux parents du module Élèves). Les
+   *    fiches sans téléphone sont rapportées individuellement (skipped) au
+   *    lieu d'échouer en masse.
    */
   async bulkGenerateCredentials(
     tenantId: string,
-    body: { staffIds?: string[]; onlyWithoutAccount?: boolean },
+    body: { staffIds?: string[]; onlyWithoutAccount?: boolean; channel?: 'email' | 'whatsapp' },
     triggeredByUserId?: string,
   ) {
     const MAX_TARGETS = 200;
+    const channel = body.channel === 'whatsapp' ? 'whatsapp' : 'email';
 
     // 1. Résoudre les fiches cibles
     let targets: any[] = [];
@@ -2546,7 +2582,7 @@ export class StaffPrismaService {
           id: { in: body.staffIds },
           status: { not: 'ONBOARDING_DRAFT' },
         },
-        select: { id: true, firstName: true, lastName: true, email: true, status: true },
+        select: { id: true, firstName: true, lastName: true, email: true, phone: true, status: true },
       });
     } else {
       targets = await this.prisma.staff.findMany({
@@ -2555,7 +2591,7 @@ export class StaffPrismaService {
           status: { in: ['ACTIVE', 'PENDING_SIGNATURE'] },
           roleType: { not: 'PROMOTEUR' },
         },
-        select: { id: true, firstName: true, lastName: true, email: true, status: true },
+        select: { id: true, firstName: true, lastName: true, email: true, phone: true, status: true },
         orderBy: { lastName: 'asc' },
       });
       if (targets.length > MAX_TARGETS) targets = targets.slice(0, MAX_TARGETS);
@@ -2587,13 +2623,54 @@ export class StaffPrismaService {
 
     // 4. Envoi en pool de concurrence 3
     const results: any[] = [];
-    const summary = { total: queue.length, sent: 0, failed: 0, emailsSent: 0, emailsFailed: 0, skippedAlreadyHavingAccount: body.onlyWithoutAccount ? targets.length - queue.length : 0 };
+    const summary = {
+      total: queue.length, sent: 0, failed: 0,
+      emailsSent: 0, emailsFailed: 0,
+      // ⭐ canal WhatsApp (2026-12-24) — comptes dédiés + skips sans téléphone
+      channel: channel as 'email' | 'whatsapp',
+      whatsappSent: 0, whatsappFailed: 0, skippedNoPhone: 0,
+      skippedAlreadyHavingAccount: body.onlyWithoutAccount ? targets.length - queue.length : 0,
+    };
     const workers = Array.from({ length: Math.min(3, queue.length) }, async () => {
       for (;;) {
         const staff = queue.shift();
         if (!staff) return;
         const name = `${staff.firstName || ''} ${staff.lastName || ''}`.trim() || staff.id;
         try {
+          // ⭐ 2026-12-24 — CANAL WHATSAPP : génération + email + annonce Meta.
+          //    Les fiches sans téléphone sont « skipped » (comptées à part) au
+          //    lieu de consommer une génération de mot de passe inutile.
+          if (channel === 'whatsapp') {
+            const phone = (staff.phone || '').trim();
+            if (!phone) {
+              summary.skippedNoPhone++;
+              results.push({
+                staffId: staff.id, name, success: false, skipped: true,
+                message: 'Aucun téléphone sur la fiche RH — envoi WhatsApp impossible (l\'envoi email reste disponible fiche par fiche)',
+              });
+              continue;
+            }
+            const res = await this.credentialService.sendCredentialsByWhatsApp(
+              staff.id, tenantId, triggeredByUserId,
+            );
+            if (res?.success) {
+              summary.sent++;
+              if (res.emailSent) summary.emailsSent++; else summary.emailsFailed++;
+              if (res.whatsappSent) summary.whatsappSent++; else summary.whatsappFailed++;
+              results.push({
+                staffId: staff.id, name, success: true,
+                message: res.message || null, email: res.email || staff.email || null,
+                emailSent: !!res.emailSent, emailError: res.emailError || null,
+                whatsappSent: !!res.whatsappSent, whatsappStatus: res.whatsappStatus || null,
+                whatsappError: res.whatsappError || null,
+              });
+            } else {
+              summary.failed++;
+              results.push({ staffId: staff.id, name, success: false, message: res?.message || 'Envoi WhatsApp impossible' });
+            }
+            continue;
+          }
+          // ── Canal EMAIL (comportement historique inchangé) ──
           const res = await this.credentialService.generateOrRegenerateCredentials(
             staff.id, tenantId, triggeredByUserId,
           );
@@ -2619,7 +2696,7 @@ export class StaffPrismaService {
 
     return {
       success: true,
-      message: `${summary.sent} envoi(s) d'identifiants effectué(s), ${summary.failed} échec(s)`,
+      message: `${summary.sent} envoi(s) d'identifiants effectué(s) (canal ${channel === 'whatsapp' ? 'WhatsApp + email' : 'email'}), ${summary.failed} échec(s)`,
       results,
       summary,
     };

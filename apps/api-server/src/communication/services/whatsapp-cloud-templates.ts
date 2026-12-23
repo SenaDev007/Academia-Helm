@@ -629,6 +629,64 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
     },
   },
   {
+    // ⭐ 2026-12-24 (demande promoteur) — IDENTIFIANTS DU PERSONNEL PAR WHATSAPP
+    //    (module RH > Administration : bouton unitaire + envoi groupé, miroir
+    //    exact du flux compte_parent_bienvenue_v2/v3 du module Élèves).
+    //
+    //    ⚠ CONFORMITÉ META (prouvé le 22/12 — 6 rejets automatiques <15 s) :
+    //    Meta REFUSE tout modèle contenant des identifiants/mots de passe en
+    //    clair. Le corps annonce donc SEULEMENT la création du compte + les
+    //    étapes de connexion + le bouton rapide « Recevoir mes identifiants » :
+    //    le personnel clique → fenêtre de service 24 h ouverte → le webhook
+    //    (WhatsappCloudWebhookController.sendStaffCredentialsOnDemand) répond
+    //    en message LIBRE avec identifiant (matricule enseignant ou email) +
+    //    mot de passe RÉGÉNÉRÉ (consentement explicite du titulaire du numéro).
+    //    L'email du même envoi porte toujours les identifiants complets
+    //    (StaffCredentialService.sendCredentialsByWhatsApp).
+    //
+    //    Variables POSITIONNELLES {{1}}..{{N}} (snake_case rejeté par Meta).
+    //    Bloc contact école injecté automatiquement (module « hr » dans
+    //    CONTACT_AWARE_MODULES). school_name = nom RÉEL de la base.
+    templateKey: "compte_personnel_identifiants",
+    metaName: "compte_personnel_bienvenue_v1",
+    language: 'fr',
+    category: 'UTILITY',
+    creditCost: 1,
+    bodyText: "Bonjour Mme/M. *{{1}}*,\n \nVotre compte *{{2}}* a été créé chez *{{3}}*.\n \nPour vous connecter à la plateforme :\n• Ouvrez l'application mobile Academia Helm ou le site web de l'école (bouton « Consulter le site » ci-dessous)\n• Sur la page de connexion, sélectionnez votre profil puis saisissez vos identifiants\n• Si vous ne les avez pas encore, appuyez sur le bouton « Recevoir mes identifiants » ci-dessous : ils vous seront envoyés ici même\n \nPour toute question, contactez le secrétariat de l'école :\n \n\nWhatsApp de l'école : {{4}}\nAppeler l'école : {{5}}\n\nCordialement,\nLa Direction",
+    bodyVariables: ["staff_name", "role_label", "school_name", "school_whatsapp_link", "school_phone_number"],
+    variableNames: ["staff_name", "role_label", "school_name", "school_whatsapp_link", "school_phone_number"],
+    headerType: 'TEXT',
+    headerDocLabel: "Compte créé",
+    footerText: STANDARD_FOOTER,
+    buttonUrl: "https://app.academiahelm.com/s/{{1}}",
+    buttonText: "Consulter le site",
+    example: ["ADANDE Paul", "Enseignant", "CSP Mon Avenir Plus NDali", "https://wa.me/2290195280086", "+229 01 95 28 00 86"],
+    // Payload de création : boutons mixtes URL + QUICK_REPLY (miroir exact du
+    // payload approuvé compte_parent_bienvenue_v2 — buildMetaPayload standard
+    // ne gère que le bouton URL unique → payload écrit à la main).
+    metaCreationPayload: {
+      name: "compte_personnel_bienvenue_v1",
+      language: 'fr',
+      category: 'UTILITY',
+      components: [
+        { type: 'HEADER', format: 'TEXT', text: "Compte créé" },
+        {
+          type: 'BODY',
+          text: "Bonjour Mme/M. *{{1}}*,\n \nVotre compte *{{2}}* a été créé chez *{{3}}*.\n \nPour vous connecter à la plateforme :\n• Ouvrez l'application mobile Academia Helm ou le site web de l'école (bouton « Consulter le site » ci-dessous)\n• Sur la page de connexion, sélectionnez votre profil puis saisissez vos identifiants\n• Si vous ne les avez pas encore, appuyez sur le bouton « Recevoir mes identifiants » ci-dessous : ils vous seront envoyés ici même\n \nPour toute question, contactez le secrétariat de l'école :\n \n\nWhatsApp de l'école : {{4}}\nAppeler l'école : {{5}}\n\nCordialement,\nLa Direction",
+          example: { body_text: [["ADANDE Paul", "Enseignant", "CSP Mon Avenir Plus NDali", "https://wa.me/2290195280086", "+229 01 95 28 00 86"]] },
+        },
+        { type: 'FOOTER', text: STANDARD_FOOTER },
+        {
+          type: 'BUTTONS',
+          buttons: [
+            { type: 'URL', text: 'Consulter le site', url: 'https://app.academiahelm.com/s/{{1}}', example: ['cspeb'] },
+            { type: 'QUICK_REPLY', text: 'Recevoir mes identifiants' },
+          ],
+        },
+      ],
+    },
+  },
+  {
     templateKey: "decision_conge",
     metaName: "decision_conge_v2",
     language: 'fr',

@@ -42,7 +42,13 @@ import { Public } from '../auth/decorators/public.decorator';
 // ⭐ 2026-12-22 (retour promoteur) — lien Play Store du promoteur lu À
 //    L'EXÉCUTION (variables Railway) dans le message libre d'identifiants.
 import { resolvePlayStoreUrl } from '../common/utils/app-links';
-import { createHmac, timingSafeEqual } from 'crypto';
+import { createHmac, randomInt, timingSafeEqual } from 'crypto';
+// ⭐ 2026-12-24 (demande promoteur) — identifiants du personnel à la demande
+//    (bouton « Recevoir mes identifiants » du modèle compte_personnel_bienvenue_v1) :
+//    le clic ouvre la fenêtre de service 24 h → mot de passe RÉGÉNÉRÉ (bcrypt)
+//    + identifiant renvoyés en message LIBRE (conforme Meta — jamais de mot de
+//    passe en clair dans un modèle).
+import * as bcrypt from 'bcryptjs';
 
 /**
  * ⭐ 2026-12-22 — bouton rapide « Recevoir mes identifiants » du modèle
@@ -636,8 +642,18 @@ export class WhatsappCloudWebhookController {
     const resolved = guardian || guardianAlt;
 
     if (!resolved) {
+      // ⭐ 2026-12-24 (demande promoteur) — CE NUMÉRO EST PEUT-ÊTRE CELUI D'UN
+      //    MEMBRE DU PERSONNEL : le modèle compte_personnel_bienvenue_v1 (module
+      //    RH) porte le MÊME bouton rapide. Essai de résolution staff (suffixe
+      //    8 chiffres, même robustesse que les guardians) avant le repli
+      //    « aucun compte trouvé ».
+      const staffServed = await this.sendStaffCredentialsOnDemand(tenantId, fromDigits, e164).catch((e: any) => {
+        this.logger.warn(`sendStaffCredentialsOnDemand(${tenantId || '?'}, ${e164}) : ${e?.message}`);
+        return false;
+      });
+      if (staffServed) return;
       const notice =
-        `Nous n'avons pas trouvé de compte parent lié à ce numéro. Merci de vous présenter au secrétariat ou de contacter l'école pour vérifier votre fiche.`;
+        `Nous n'avons pas trouvé de compte lié à ce numéro. Merci de vous présenter au secrétariat ou de contacter l'école pour vérifier votre fiche.`;
       this.logger.warn(`[WHATSAPP IN] clic identifiants ${e164} (tenant ${tenantId}) : aucun responsable trouvé`);
       await this.inbox.sendAutoReply(tenantId, e164, notice).catch((e) =>
         this.logger.warn(`sendAutoReply (aucun responsable) ${e164} : ${e?.message}`),
@@ -717,6 +733,178 @@ export class WhatsappCloudWebhookController {
     this.logger.log(
       `[WHATSAPP IN] identifiants envoyés à la demande → ${e164} (guardian ${resolved.id}, tenant ${tenantId})`,
     );
+  }
+
+  /**
+   * ⭐ 2026-12-24 (demande promoteur) — IDENTIFIANTS DU PERSONNEL À LA DEMANDE
+   * (bouton rapide « Recevoir mes identifiants » du modèle
+   * compte_personnel_bienvenue_v1 — module RH > Administration).
+   *
+   * Meta interdit les mots de passe en clair dans un modèle (rejets automatiques
+   * prouvés le 22/12 — même règle que les parents). Le membre du personnel
+   * clique donc le bouton rapide : son message de clic ouvre la fenêtre de
+   * service 24 h et CETTE méthode répond en message LIBRE avec :
+   *   - l'identifiant de connexion (matricule pour un enseignant, sinon email) ;
+   *   - le mot de passe RÉGÉNÉRÉ (bcrypt — politique forte : majuscule +
+   *     minuscule + chiffres, copiable depuis la conversation WhatsApp).
+   *
+   * Robustesse numéro : même règle des SUFFIXES 8 chiffres que le flux parent
+   * (Meta livre parfois 22995722234 alors que la base porte 2290195722234).
+   * Sécurité : le mot de passe n'est régénéré QUE si le compte User du staff
+   * appartient au tenant résolu (jamais de bascule cross-tenant depuis le
+   * webhook — c'est une action administrative explicite dans le module RH).
+   *
+   * @returns true si le numéro a été servi comme membre du personnel (un staff
+   *          a été trouvé — le repli « aucun compte trouvé » est court-circuité).
+   */
+  private async sendStaffCredentialsOnDemand(tenantId: string, fromDigits: string, e164: string): Promise<boolean> {
+    if (!tenantId) return false;
+
+    // 1. Résoudre le staff par numéro WhatsApp (suffixe 8 chiffres) + repli
+    //    sans indicatif pays (exactement comme la résolution des guardians).
+    const digitsOnly = (fromDigits || '').replace(/\D+/g, '');
+    const suffix = digitsOnly.slice(-8);
+    const phoneMatch = suffix.length === 8 ? { endsWith: suffix } : e164;
+    let staff = await this.prisma.staff.findFirst({
+      where: {
+        tenantId,
+        phone: phoneMatch,
+        status: { in: ['ACTIVE', 'PENDING_SIGNATURE'] },
+        roleType: { not: 'PROMOTEUR' },
+      },
+      select: {
+        id: true, firstName: true, lastName: true, email: true, phone: true,
+        roleType: true, tenantMatricule: true, globalMatricule: true, employeeNumber: true,
+      },
+    });
+    if (!staff) {
+      const localNumber = digitsOnly.startsWith('229') && digitsOnly.length > 8
+        ? digitsOnly.slice(3)
+        : digitsOnly;
+      if (localNumber.length >= 8) {
+        staff = await this.prisma.staff.findFirst({
+          where: {
+            tenantId,
+            phone: { endsWith: localNumber.slice(-8) },
+            status: { in: ['ACTIVE', 'PENDING_SIGNATURE'] },
+            roleType: { not: 'PROMOTEUR' },
+          },
+          select: {
+            id: true, firstName: true, lastName: true, email: true, phone: true,
+            roleType: true, tenantMatricule: true, globalMatricule: true, employeeNumber: true,
+          },
+        });
+      }
+    }
+    if (!staff) return false;
+
+    this.logger.log(
+      `[WHATSAPP IN] clic identifiants ${e164} (tenant ${tenantId}) : membre du personnel reconnu — ${staff.firstName} ${staff.lastName} (${staff.id})`,
+    );
+
+    // 2. Compte User du staff (adossé à l'email de la fiche RH).
+    const normalizedEmail = (staff.email || '').trim().toLowerCase();
+    if (!normalizedEmail) {
+      const notice = `Votre fiche ne porte pas d'adresse email — contactez l'administration pour créer votre compte de connexion.`;
+      await this.inbox.sendAutoReply(tenantId, e164, notice).catch(() => undefined);
+      return true;
+    }
+    const user = await this.prisma.user.findFirst({
+      where: { email: normalizedEmail },
+      select: { id: true, tenantId: true, status: true, role: true },
+    });
+    if (!user || (user.tenantId && user.tenantId !== tenantId) || user.role === 'PARENT') {
+      // Compte inexistant, rattaché à un AUTRE établissement, ou collision
+      // d'email avec un compte parent (architecture multi-écoles) : on ne
+      // touche à RIEN — action administrative requise dans le module RH.
+      const notice = `Aucun compte de connexion actif trouvé pour ce numéro. Contactez l'administration de l'école pour vérifier votre compte.`;
+      await this.inbox.sendAutoReply(tenantId, e164, notice).catch(() => undefined);
+      await this.prisma.whatsappLog.create({
+        data: {
+          tenantId,
+          category: 'COMMUNICATION',
+          module: 'hr',
+          recipient: e164,
+          recipientType: 'STAFF',
+          recipientId: staff.id,
+          message: `[identifiants à la demande] ${notice}`,
+          status: 'SENT',
+          provider: 'meta-cloud',
+          sentAt: new Date(),
+        },
+      }).catch(() => undefined);
+      return true;
+    }
+
+    // 3. Mot de passe RÉGÉNÉRÉ (politique forte — 12 caractères, au moins une
+    //    majuscule, une minuscule et un chiffre ; copiable depuis WhatsApp).
+    //    Alphabet sans caractères ambigus (0/O, 1/l/I) pour la lecture.
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+    const pick = (chars: string) => chars[randomInt(chars.length)];
+    let password = Array.from({ length: 12 }, () => pick(alphabet)).join('');
+    if (!/[A-Z]/.test(password)) password = pick('ABCDEFGHJKLMNPQRSTUVWXYZ') + password.slice(1);
+    if (!/[a-z]/.test(password)) password = password.slice(0, 6) + pick('abcdefghijkmnopqrstuvwxyz') + password.slice(7);
+    if (!/[0-9]/.test(password)) password = password.slice(0, 9) + pick('23456789') + password.slice(10);
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: { passwordHash: await bcrypt.hash(password, 10), status: 'active' },
+    });
+    this.logger.log(`🔐 Mot de passe staff régénéré (clic WhatsApp) : user ${user.id} (${normalizedEmail})`);
+
+    // 4. Message libre avec les identifiants (fenêtre 24 h ouverte par le clic).
+    const branding = await this.cloud.resolveBranding(tenantId);
+    const schoolName = branding.schoolName || "l'établissement";
+    const staffName = `${staff.firstName || ''} ${staff.lastName || ''}`.trim();
+    const isTeacher = staff.roleType === 'TEACHER';
+    const identifier = isTeacher
+      ? (staff.tenantMatricule || staff.globalMatricule || staff.employeeNumber || normalizedEmail)
+      : normalizedEmail;
+    const subdomain = (branding.schoolSubdomain || '').trim();
+    const loginUrl = subdomain
+      ? `https://${subdomain}.academiahelm.com/login`
+      : 'https://academiahelm.com/login';
+
+    const message = [
+      `Bonjour ${staffName ? `Mme/M. *${staffName}*` : ''},`,
+      '',
+      `Voici vos identifiants de connexion chez *${schoolName}* :`,
+      '',
+      `Identifiant : *${identifier}*`,
+      `Mot de passe : *${password}*`,
+      '',
+      `Connectez-vous sur le site de l'école : ${loginUrl}`,
+      `Ou dans l'application mobile Academia Helm (profil École${isTeacher ? ' / Enseignant' : ''}).`,
+      '',
+      'Pour la sécurité de votre compte, changez ce mot de passe après votre première connexion.',
+      '',
+      'Cordialement,',
+      'La Direction',
+    ].join('\n');
+
+    // 5. Envoi libre + fil Helm Connect + journal.
+    await this.inbox.sendAutoReply(tenantId, e164, message).catch((e) =>
+      this.logger.warn(`sendAutoReply (identifiants staff) ${e164} : ${e?.message}`),
+    );
+    await this.prisma.whatsappLog.create({
+      data: {
+        tenantId,
+        category: 'COMMUNICATION',
+        module: 'hr',
+        recipient: e164,
+        recipientType: 'STAFF',
+        recipientId: staff.id,
+        message: `[identifiants à la demande] ${message}`,
+        status: 'SENT',
+        provider: 'meta-cloud',
+        sentAt: new Date(),
+      },
+    }).catch((e) =>
+      this.logger.warn(`journal identifiants staff ${e164} (tenant ${tenantId || '?'}) : ${e?.message}`),
+    );
+    this.logger.log(
+      `[WHATSAPP IN] identifiants du personnel envoyés à la demande → ${e164} (staff ${staff.id}, tenant ${tenantId})`,
+    );
+    return true;
   }
 
   /**

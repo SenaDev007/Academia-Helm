@@ -644,15 +644,28 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
     //    L'email du même envoi porte toujours les identifiants complets
     //    (StaffCredentialService.sendCredentialsByWhatsApp).
     //
+    //    ⚠ 24/12 — SOUMISSION RÉELLE : v1 REJETÉE INSTANTANÉMENT par Meta
+    //    (INCORRECT_CATEGORY) à cause de la balle « appuyez sur le bouton
+    //    « Recevoir mes identifiants » … ils vous seront envoyés ici même » :
+    //    la PROMESSE d'envoi d'identifiants dans le corps est reclassée
+    //    AUTHENTICATION (même filtre que identifiants_connexion_v3). Corps
+    //    réeligné sur le parent APPROUVÉ compte_parent_bienvenue_v3 :
+    //    « identifiants » cité UNE seule fois, aucune promesse d'envoi — le
+    //    bouton QUICK_REPLY reste en place (envoi à la demande via webhook).
+    //    Recréation même nom bloquée par Meta 2388023 (nom réservé ~24 h après
+    //    suppression) → nom v2 SOUMIS et metaName BASCULÉ (procédure _v2 du
+    //    dépôt). Payload soumis depuis le sandbox via le compte propriétaire
+    //    CSP (PARAMETRES:write) : scripts/submit_staff_whatsapp_template_v2.py.
+    //
     //    Variables POSITIONNELLES {{1}}..{{N}} (snake_case rejeté par Meta).
     //    Bloc contact école injecté automatiquement (module « hr » dans
     //    CONTACT_AWARE_MODULES). school_name = nom RÉEL de la base.
     templateKey: "compte_personnel_identifiants",
-    metaName: "compte_personnel_bienvenue_v1",
+    metaName: "compte_personnel_bienvenue_v2",
     language: 'fr',
     category: 'UTILITY',
     creditCost: 1,
-    bodyText: "Bonjour Mme/M. *{{1}}*,\n \nVotre compte *{{2}}* a été créé chez *{{3}}*.\n \nPour vous connecter à la plateforme :\n• Ouvrez l'application mobile Academia Helm ou le site web de l'école (bouton « Consulter le site » ci-dessous)\n• Sur la page de connexion, sélectionnez votre profil puis saisissez vos identifiants\n• Si vous ne les avez pas encore, appuyez sur le bouton « Recevoir mes identifiants » ci-dessous : ils vous seront envoyés ici même\n \nPour toute question, contactez le secrétariat de l'école :\n \n\nWhatsApp de l'école : {{4}}\nAppeler l'école : {{5}}\n\nCordialement,\nLa Direction",
+    bodyText: "Bonjour Mme/M. *{{1}}*,\n \nVotre compte *{{2}}* a été créé chez *{{3}}*.\n \nPour vous connecter à la plateforme :\n• Ouvrez l'application mobile Academia Helm ou le site web de l'école (bouton « Consulter le site » ci-dessous)\n• Sur la page de connexion, sélectionnez votre profil puis saisissez vos identifiants\n \nPour toute question, contactez le secrétariat de l'école :\n \n\nWhatsApp de l'école : {{4}}\nAppeler l'école : {{5}}\n\nCordialement,\nLa Direction",
     bodyVariables: ["staff_name", "role_label", "school_name", "school_whatsapp_link", "school_phone_number"],
     variableNames: ["staff_name", "role_label", "school_name", "school_whatsapp_link", "school_phone_number"],
     headerType: 'TEXT',
@@ -665,14 +678,14 @@ export const WHATSAPP_CLOUD_TEMPLATES: CloudTemplateDef[] = [
     // payload approuvé compte_parent_bienvenue_v2 — buildMetaPayload standard
     // ne gère que le bouton URL unique → payload écrit à la main).
     metaCreationPayload: {
-      name: "compte_personnel_bienvenue_v1",
+      name: "compte_personnel_bienvenue_v2",
       language: 'fr',
       category: 'UTILITY',
       components: [
         { type: 'HEADER', format: 'TEXT', text: "Compte créé" },
         {
           type: 'BODY',
-          text: "Bonjour Mme/M. *{{1}}*,\n \nVotre compte *{{2}}* a été créé chez *{{3}}*.\n \nPour vous connecter à la plateforme :\n• Ouvrez l'application mobile Academia Helm ou le site web de l'école (bouton « Consulter le site » ci-dessous)\n• Sur la page de connexion, sélectionnez votre profil puis saisissez vos identifiants\n• Si vous ne les avez pas encore, appuyez sur le bouton « Recevoir mes identifiants » ci-dessous : ils vous seront envoyés ici même\n \nPour toute question, contactez le secrétariat de l'école :\n \n\nWhatsApp de l'école : {{4}}\nAppeler l'école : {{5}}\n\nCordialement,\nLa Direction",
+          text: "Bonjour Mme/M. *{{1}}*,\n \nVotre compte *{{2}}* a été créé chez *{{3}}*.\n \nPour vous connecter à la plateforme :\n• Ouvrez l'application mobile Academia Helm ou le site web de l'école (bouton « Consulter le site » ci-dessous)\n• Sur la page de connexion, sélectionnez votre profil puis saisissez vos identifiants\n \nPour toute question, contactez le secrétariat de l'école :\n \n\nWhatsApp de l'école : {{4}}\nAppeler l'école : {{5}}\n\nCordialement,\nLa Direction",
           example: { body_text: [["ADANDE Paul", "Enseignant", "CSP Mon Avenir Plus NDali", "https://wa.me/2290195280086", "+229 01 95 28 00 86"]] },
         },
         { type: 'FOOTER', text: STANDARD_FOOTER },

@@ -44,7 +44,7 @@ import { Public } from '../auth/decorators/public.decorator';
 import { resolvePlayStoreUrl } from '../common/utils/app-links';
 import { createHmac, randomInt, timingSafeEqual } from 'crypto';
 // ⭐ 2026-12-24 (demande promoteur) — identifiants du personnel à la demande
-//    (bouton « Recevoir mes identifiants » du modèle compte_personnel_bienvenue_v1) :
+//    (bouton « Recevoir mes identifiants » du modèle compte_personnel_bienvenue_v2) :
 //    le clic ouvre la fenêtre de service 24 h → mot de passe RÉGÉNÉRÉ (bcrypt)
 //    + identifiant renvoyés en message LIBRE (conforme Meta — jamais de mot de
 //    passe en clair dans un modèle).
@@ -643,7 +643,7 @@ export class WhatsappCloudWebhookController {
 
     if (!resolved) {
       // ⭐ 2026-12-24 (demande promoteur) — CE NUMÉRO EST PEUT-ÊTRE CELUI D'UN
-      //    MEMBRE DU PERSONNEL : le modèle compte_personnel_bienvenue_v1 (module
+      //    MEMBRE DU PERSONNEL : le modèle compte_personnel_bienvenue_v2 (module
       //    RH) porte le MÊME bouton rapide. Essai de résolution staff (suffixe
       //    8 chiffres, même robustesse que les guardians) avant le repli
       //    « aucun compte trouvé ».
@@ -738,7 +738,7 @@ export class WhatsappCloudWebhookController {
   /**
    * ⭐ 2026-12-24 (demande promoteur) — IDENTIFIANTS DU PERSONNEL À LA DEMANDE
    * (bouton rapide « Recevoir mes identifiants » du modèle
-   * compte_personnel_bienvenue_v1 — module RH > Administration).
+   * compte_personnel_bienvenue_v2 — module RH > Administration).
    *
    * Meta interdit les mots de passe en clair dans un modèle (rejets automatiques
    * prouvés le 22/12 — même règle que les parents). Le membre du personnel

@@ -1126,7 +1126,7 @@ export class StaffCredentialService {
    * exact du flux parents (ParentAccountNotificationService) :
    *   1. generateOrRegenerateCredentials() : compte créé/mis à jour + EMAIL
    *      avec les identifiants complets (canal de référence, inchangé) ;
-   *   2. WhatsAppCloudService.send() : modèle Meta compte_personnel_bienvenue_v1
+   *   2. WhatsAppCloudService.send() : modèle Meta compte_personnel_bienvenue_v2
    *      (annonce + étapes + bouton rapide « Recevoir mes identifiants ») —
    *      Meta INTERDIT les mots de passe en clair dans un modèle (6 rejets
    *      automatiques prouvés le 22/12) : le personnel clique le bouton →

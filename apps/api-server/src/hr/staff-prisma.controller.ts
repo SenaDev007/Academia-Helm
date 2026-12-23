@@ -598,7 +598,7 @@ export class StaffPrismaController {
    * bouton unitaire, miroir du bouton email « Identifiants ») :
    *   1. génération/régénération des identifiants + email complet (canal de
    *      référence inchangé — le mot de passe en clair n'y circule QUE là) ;
-   *   2. ANNONCE WhatsApp par le modèle Meta approuvé compte_personnel_bienvenue_v1
+   *   2. ANNONCE WhatsApp par le modèle Meta approuvé compte_personnel_bienvenue_v2
    *      (Meta interdit les identifiants dans un modèle — 6 rejets prouvés le
    *      22/12) : le personnel clique « Recevoir mes identifiants » → fenêtre
    *      24 h ouverte → le webhook répond en message LIBRE avec identifiant +

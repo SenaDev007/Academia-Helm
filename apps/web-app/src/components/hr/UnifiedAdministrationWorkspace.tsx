@@ -192,7 +192,7 @@ interface CredentialResponse {
   loginVerified?: boolean;
   verification?: string[];
   // ⭐ 2026-12-24 — canal WhatsApp (generate-credentials-whatsapp) : statut de
-  //    l'annonce Meta (compte_personnel_bienvenue_v1) — l'email du même envoi
+  //    l'annonce Meta (compte_personnel_bienvenue_v2) — l'email du même envoi
   //    porte toujours les identifiants complets.
   whatsappSent?: boolean;
   whatsappStatus?: string;
@@ -1031,7 +1031,7 @@ export default function UnifiedAdministrationWorkspace() {
   // ── ⭐ 2026-12-24 (demande promoteur) — IDENTIFIANTS PAR WHATSAPP API ─────
   //    Miroir du bouton email « Identifiants » : génération/régénération des
   //    identifiants + email complet (canal de référence) + ANNONCE WhatsApp
-  //    par le modèle Meta compte_personnel_bienvenue_v1 (annonce + étapes +
+  //    par le modèle Meta compte_personnel_bienvenue_v2 (annonce + étapes +
   //    bouton rapide « Recevoir mes identifiants » — Meta interdit les mots de
   //    passe en clair dans un modèle : le personnel clique et les reçoit dans
   //    la conversation, mot de passe régénéré). Pré-requis : téléphone sur la
@@ -1250,7 +1250,7 @@ export default function UnifiedAdministrationWorkspace() {
   // ── ⭐ 2026-12-24 (demande promoteur) — ENVOI D'IDENTIFIANTS EN MASSE PAR
   //    WHATSAPP API : même sélection que le canal email (« sans identifiants »
   //    ou tout le personnel du niveau) mais chaque fiche reçoit l'ANNONCE
-  //    WhatsApp (modèle Meta compte_personnel_bienvenue_v1 + bouton « Recevoir
+  //    WhatsApp (modèle Meta compte_personnel_bienvenue_v2 + bouton « Recevoir
   //    mes identifiants ») EN PLUS de l'email complet. Les fiches sans
   //    téléphone sont comptées à part (skipped) — jamais d'échec masqué.
   //    Backend : POST /api/hr/staff/bulk-generate-credentials { channel: 'whatsapp' }.

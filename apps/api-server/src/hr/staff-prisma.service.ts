@@ -2307,7 +2307,7 @@ export class StaffPrismaService {
    * ⭐ 2026-12-24 (demande promoteur) — IDENTIFIANTS DU PERSONNEL PAR WHATSAPP
    * API (délégué à StaffCredentialService.sendCredentialsByWhatsApp) :
    * génération + email complet + annonce WhatsApp (modèle Meta approuvé
-   * compte_personnel_bienvenue_v1). Bouton unitaire + envoi groupé du module
+   * compte_personnel_bienvenue_v2). Bouton unitaire + envoi groupé du module
    * RH > Administration — miroir du flux parents du module Élèves.
    */
   async sendCredentialsByWhatsApp(
@@ -2557,7 +2557,7 @@ export class StaffPrismaService {
    * ⭐ 2026-12-24 (demande promoteur) — CANAL WHATSAPP : `channel: 'whatsapp'`
    *    → chaque fiche passe par sendCredentialsByWhatsApp (génération + email
    *    des identifiants complets + ANNONCE WhatsApp par modèle Meta approuvé
-   *    compte_personnel_bienvenue_v1 — bouton rapide « Recevoir mes
+   *    compte_personnel_bienvenue_v2 — bouton rapide « Recevoir mes
    *    identifiants » ; miroir exact du flux parents du module Élèves). Les
    *    fiches sans téléphone sont rapportées individuellement (skipped) au
    *    lieu d'échouer en masse.

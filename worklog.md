@@ -19355,3 +19355,30 @@ lien Play Store de l'application Academia Helm.
   même variable sur le service API si le message libre d'identifiants doit porter le lien test.
 - TEST RÉEL v3 DELIVERED sur le numéro personnel autorisé (19:12, valeurs secrétariat secondaire — Narcisse)
   en complément du test primaire de la veille : les deux rendus niveau sont confirmés chez Meta.
+
+### 23/12 (nuit) — MOBILE FLUTTER : Play Console « Optimisation du code DEX inférieure au seuil » (fix R8)
+- Message Play Console sur la mise en production (version 127 / 1.0.119) : « Obscurcissement 1 % < seuil 25 %,
+  à corriger d'ici févr. 2027 » + action recommandée « affichage bord à bord pas disponible pour tous ».
+- CAUSE RACINE (DEX 1 %) : R8 JAMAIS ACTIVÉ — `minifyEnabled false` + `shrinkResources false` dans
+  apps/mobile_flutter/android/app/build.gradle (défaut historique de Flutter : R8 est opt-in, contrairement
+  à la croyance « flutter build » l'active). Tout le DEX (AndroidX + plugins) partait non obfusqué ; le 1 %
+  mesuré venait d'une librairie pré-obfusquée embarquée.
+- FIX build.gradle release : `minifyEnabled true` + `shrinkResources true` + `proguardFiles`
+  (proguard-android-optimize.txt + proguard-rules.pro). NOUVEAU fichier android/app/proguard-rules.pro :
+  keeps io.flutter (JNI nommage exact, doublon volontaire des règles auto-injectées par le plugin Gradle
+  Flutter quand minify=true), keep com.yehiortech.academiahelm.MainActivity (canaux app/deeplink +
+  app/storage), keep + dontwarn com.google.android.play.core (in_app_update, historique réflexion Play Core).
+  Les plugins embarquent leurs consumer rules (AndroidX, biometric, security, sqflite) — rien d'autre à
+  garder. Section dépannage R8 (Missing class → -dontwarn ; crash réflexion → -keep via mapping.txt) au
+  README-BUILD.md.
+- DART obfusqué aussi : commande AAB canonique → `flutter build appbundle --release --obfuscate
+  --no-tree-shake-icons --split-debug-info=build\dart-symbols` (symboles à archiver PAR VERSION pour
+  `flutter symbolize` ; --no-tree-shake-icons = garde contre le refus Flutter d'associer obfuscation et
+  tree-shaking des icônes ; coût ~1 Mo). La libapp.so n'est plus rétro-ingénierable.
+- BORD À BORD : AVIS INFORMATIF, rien à corriger — l'app coche déjà les deux cases (opt-in explicite
+  SystemUiMode.edgeToEdge de main.dart du 16/12 + SafeArea/MediaQuery dans les 51 écrans/shells navy).
+  Ne PAS tenter windowOptOutEdgeToEdgeEnforcement (ignoré depuis targetSdk 36). Note conservée au
+  README-BUILD.md.
+- VERSION : 1.0.119+127 → 1.0.120+128 (pubspec). ACTION PROMOTEUR : rebuild AAB sur la machine de build
+  (Route A, README-BUILD.md) puis téléversement — la métrique Play doit passer ≥ 25 % (typique 40-80 %).
+  Conserver build\dart-symbols de CE build pour les stack traces.

@@ -23,6 +23,18 @@ en conformité stricte avec `apps/web-app`.
 > / `flutter.versionName` depuis `local.properties` (généré par l'outil
 > Flutter à partir du pubspec).
 
+> ⭐ **Message Play Console « L'affichage de bord à bord ne sera peut-être
+> pas disponible pour tous les utilisateurs » (action recommandée) :** ce
+> message générique est affiché à TOUTES les apps ciblant Android 15+ (API
+> 35/36) — l'edge-to-edge est forcé par le système sur Android 15+, et les
+> utilisateurs d'Android ≤ 14 ne le voient que si l'app l'active elle-même.
+> **Academia Helm coche déjà les deux cases** : opt-in explicite
+> `SystemUiMode.edgeToEdge` dans `lib/main.dart` (correctif 2026-12-16 du
+> retour « barre d'état invisible sur fond navy »), `SafeArea` /
+> `MediaQuery.padding` dans les 51 écrans et les shells navy. C'est un avis
+> informatif, PAS un défaut de conformité : rien à corriger, ne pas
+> tenter `windowOptOutEdgeToEdgeEnforcement` (ignoré depuis targetSdk 36).
+
 ## Prérequis de versions (chaîne Android)
 
 | Outil | Version |
@@ -104,8 +116,42 @@ en conformité stricte avec `apps/web-app`.
 
 ```powershell
 cd apps\mobile_flutter
-flutter build appbundle --release
+flutter build appbundle --release --obfuscate --no-tree-shake-icons --split-debug-info=build\dart-symbols
 ```
+
+⭐ **Depuis 1.0.120+128 (2026-12-23)**, la commande embarque l'obfuscation du
+code Dart :
+
+| Option | Rôle |
+|---|---|
+| `--obfuscate` | Obfusque les symboles **Dart** (libapp.so) — noms de classes/fonctions illisibles dans le snapshot. La protection métier (moteur finance, sessions) n'est plus rétro-ingénierable depuis l'AAB. |
+| `--split-debug-info=build\dart-symbols` | Range les fichiers de symboles hors de l'AAB. **Conserver le dossier correspondant à chaque version publiée** (archiver par version, ex. `dart-symbols-1.0.120+128`) : c'est la SEULE façon de re-lire une stack trace Dart obfusquée (`flutter symbolize -d <dossier> -s <trace>`). |
+| `--no-tree-shake-icons` | Requis par sécurité : certaines versions de Flutter refusent d'associer l'obfuscation au tree-shaking des icônes Material (échec `--obfuscate and --tree-shake-icons are not supported at the same time`). Coût : ~1 Mo de plus dans l'AAB. |
+
+⭐ **Obfuscation DEX (R8) — active depuis 1.0.120+128.** La partie
+Java/Kotlin (AndroidX, plugins) est désormais shrink + obfusquée + optimisée
+par R8 : `minifyEnabled true` + `shrinkResources true` +
+`proguardFiles(proguard-android-optimize.txt, proguard-rules.pro)` dans
+`android/app/build.gradle`, règles maison dans
+`android/app/proguard-rules.pro`. Motivation : alerte Play Console
+« **Optimisation du code DEX inférieure à notre seuil — Obscurcissement
+1 % (< 25 %), à corriger d'ici févr. 2027** » (les builds ≤ 1.0.119+127
+partaient avec R8 désactivé, défaut historique de Flutter).
+
+> Après téléversement, la métrique Play Console (release → Rapport
+> préliminaire / Qualité de l'app → « Optimisation du code DEX ») doit
+> passer l'obfuscation au-dessus de 25 % (constat typique post-R8 :
+> 40–80 % selon les keep rules). Le fichier `mapping.txt` (inclut
+> automatiquement dans l'AAB) permet à Play de re-tracer les crashs natifs.
+
+**Dépannage R8** : en cas d'échec de build `Missing class …` (référence
+spéculative d'une librairie jamais appelée à l'exécution), ajouter la ligne
+`-dontwarn <classe.manquante>` dans `android/app/proguard-rules.pro`
+(section dédiée en bas du fichier), puis relancer. En cas de crash natif
+`ClassNotFoundException` / `NoSuchMethodError` après publication (rare —
+réflexion non couverte par les consumer rules), identifier la classe dans
+`build/app/outputs/mapping/release/mapping.txt` et ajouter un
+`-keep class …` correspondant, puis repousser une nouvelle version.
 
 Produit : `build\app\outputs\bundle\release\app-release.aab`
 (sans `keystore.properties` le build ÉCHOUE volontairement en quelques

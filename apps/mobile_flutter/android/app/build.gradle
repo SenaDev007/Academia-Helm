@@ -96,8 +96,26 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled false
-            shrinkResources false
+            // ⭐ 2026-12-23 — R8 ACTIVÉ (Play Console « Optimisation du code DEX
+            //    inférieure au seuil » : Obscurcissement 1 % < 25 %, échéance
+            //    févr. 2027). Flutter désactive R8 PAR DÉFAUT : sans
+            //    minifyEnabled, le DEX (Java/Kotlin d'AndroidX + plugins)
+            //    partait entièrement non obfusqué. Avec ces trois lignes :
+            //      • minifyEnabled       → R8 shrink + obfuscate + optimize ;
+            //      • shrinkResources     → élagage des ressources inutilisées ;
+            //      • proguardFiles       → règles système « optimize » + notre
+            //        proguard-rules.pro (règles Flutter + pont natif, cf. le
+            //        fichier pour le détail ; le plugin Gradle Flutter ajoute
+            //        automatiquement ses propres règles quand minify=true).
+            //    Risque maîtrisé : tous les plugins (local_auth, share_plus,
+            //    file_picker, flutter_secure_storage, in_app_update, sqflite…)
+            //    embarquent leurs consumer rules AndroidX ; les règles maison
+            //    couvrent le pont MainActivity. En cas d'erreur R8 au build
+            //    (« Missing class ») : ajouter le -dontwarn correspondant
+            //    dans proguard-rules.pro — procédure au README-BUILD.md.
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
             if (keystorePropertiesFile.exists()) {
                 signingConfig signingConfigs.release
             } else {

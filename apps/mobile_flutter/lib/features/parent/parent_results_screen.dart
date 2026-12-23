@@ -67,6 +67,18 @@ String _monthLabelOf(DateTime d) {
 /// enrichedEvalLabel(code, name, [{evaluationDate, endDate}]).
 /// ⭐ 2026-12-18 — le mois vient de la DATE DE FIN (endDate) quand elle est
 /// connue : une évaluation du mois de novembre peut démarrer le 30 octobre.
+/// ⭐ 2026-12-23 — [stripStoredMonth] : le evaluationTypeName STOCKÉ sur le
+/// bulletin porte un mois figé à la génération (ancienne règle) — on le
+/// retire avant recomposition pour que le mois affiché vienne UNIQUEMENT
+/// des bornes de session de l'évaluation (evaluationStartDate/EndDate
+/// renvoyées par /parent/results — même source que le module Examen).
+String _stripStoredMonth(String? name) {
+  if (name == null) return '';
+  return name
+      .replaceAll(RegExp(r'\s*[–—-]\s*mois\s+d[e\u2019\'\']?\s*.*$', caseSensitive: false), '')
+      .trim();
+}
+
 String _enrichedEvalLabel(
   String? code,
   String? name,
@@ -946,6 +958,22 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
             'Les bulletins de cette piste seront publiés par l\'école après les compositions.',
       );
     }
+    // ⭐ 2026-12-23 — RÉCAP TRIMESTRIEL D'ABORD : par trimestre, le bulletin
+    //    trimestriel (type QUARTERLY) précède les bulletins d'évaluations
+    //    (EM1, EM2, EC…) — parité avec l'onglet « Bulletin trimestriel » du
+    //    module Examen & Notes ; le récap des notes trimestrielles est donc
+    //    visible au parent + son PDF téléchargeable, quel que soit le niveau
+    //    (maternelle, primaire, secondaire).
+    bulletins.sort((Map<String, dynamic> a, Map<String, dynamic> b) {
+      final int qa = ((a['quarterNumber'] ?? 0) as num).toInt();
+      final int qb = ((b['quarterNumber'] ?? 0) as num).toInt();
+      if (qa != qb) return qa - qb;
+      final bool ta = (a['type'] ?? '').toString() == 'QUARTERLY';
+      final bool tb = (b['type'] ?? '').toString() == 'QUARTERLY';
+      if (ta != tb) return ta ? -1 : 1;
+      return ((a['evaluationTypeCode'] ?? '') as String)
+          .compareTo((b['evaluationTypeCode'] ?? '') as String);
+    });
     return Column(
       children: <Widget>[
         for (int i = 0; i < bulletins.length; i++)
@@ -962,7 +990,14 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
 
   Widget _bulletinCard(Map<String, dynamic> rc) {
     final String quarter = (rc['quarterName'] ?? 'Bulletin').toString();
-    final String evalType = (rc['evaluationTypeName'] ?? '').toString();
+    // ⭐ 2026-12-23 — libellé RECALCULÉ (mois réel = date de FIN de session,
+    //    miroir module Examen) : le nom stocké peut porter un mois obsolète.
+    final String evalType = _enrichedEvalLabel(
+      (rc['evaluationTypeCode'] ?? '').toString(),
+      _stripStoredMonth((rc['evaluationTypeName'] ?? '').toString()),
+      (rc['evaluationStartDate'] ?? rc['evaluationDate'] ?? '').toString(),
+      (rc['evaluationEndDate'] ?? '').toString(),
+    );
     final num? avg = rc['overallAverage'] is num ? rc['overallAverage'] as num : null;
     final num? rank = rc['rank'] is num ? rc['rank'] as num : null;
     final String type = (rc['type'] ?? '').toString();
@@ -971,6 +1006,7 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
             .whereType<Map<String, dynamic>>()
             .toList();
     final String filePath = (rc['filePath'] ?? '').toString();
+    final bool trimestriel = type == 'QUARTERLY';
 
     return HelmCard(
       child: Column(
@@ -992,7 +1028,7 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
                       ),
                     ),
                     Text(
-                      '${type == 'QUARTERLY' ? 'Bulletin trimestriel' : (type.isEmpty ? 'Bulletin' : type)}'
+                      '${trimestriel ? 'Bulletin trimestriel — récapitulatif des notes du trimestre' : (type.isEmpty ? 'Bulletin' : type)}'
                       '${(rc['publishedAt'] ?? '').toString().isNotEmpty ? ' · Publié le ${fmtDateLong(rc['publishedAt']?.toString())}' : ''}'
                       '${rc['status'] == 'PARENT_SENT' && (rc['sentToParentAt'] ?? '').toString().isNotEmpty ? ' · Reçu le ${fmtDateLong(rc['sentToParentAt']?.toString())}' : ''}',
                       style: TextStyle(
@@ -1084,7 +1120,9 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
                     _td(
                       flex: 2,
                       child: Text(
-                        _fmtNum(items[i]['rank']),
+                        // ⭐ 2026-12-23 — rang matière : computedRank (calculé
+                        //    côté API dans la classe) sinon rank stocké.
+                        _fmtNum(items[i]['computedRank'] ?? items[i]['rank']),
                         style: TextStyle(
                           fontSize: 10.5,
                           color: HelmPalette.graphite500.withValues(alpha: 0.95),
@@ -1115,7 +1153,10 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
           if (filePath.isNotEmpty) ...<Widget>[
             const SizedBox(height: 12),
             GradientButton(
-              label: 'Partager le PDF du bulletin',
+              // ⭐ 2026-12-23 — « Télécharger le PDF » (fin du « Partager le
+              //    bulletin » qui ne faisait rien) : le fichier est SAUVEGARDÉ
+              //    dans Téléchargements publics + toast immédiat.
+              label: 'Télécharger le PDF du bulletin',
               icon: Icons.picture_as_pdf_outlined,
               onPressed: () => _shareBulletinPdf(filePath, quarter),
               height: 42,
@@ -1128,8 +1169,15 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
 
   /// ⭐ 2026-12-13 — le bulletin PDF est ENREGISTRÉ dans Téléchargements
   /// publics (plus de feuille de partage).
+  /// ⭐ 2026-12-23 — TOAST IMMÉDIAT « téléchargement en cours » (retour
+  /// promoteur : rien ne se passait visiblement pendant le fetch).
   Future<void> _shareBulletinPdf(String url, String quarter) async {
     if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text('Téléchargement du bulletin « $quarter » en cours…'),
+      backgroundColor: HelmPalette.navySite,
+      duration: const Duration(seconds: 3),
+    ));
     await ExportService.downloadAndShare(
       context,
       null,

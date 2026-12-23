@@ -66,6 +66,11 @@ export class IdentityProfileService {
 
     const profile = await this.prisma.tenantIdentityProfile.findFirst({
       where: { tenantId, isActive: true },
+      // ⭐ 2026-12-23 — résolution DÉTERMINISTE : si plusieurs profils sont
+      //    actifs (dérive historique), la version la plus HAUTE gagne — fin
+      //    du retour arbitraire (pratique : première version uploadée =
+      //    ancien logo affiché dans le guide des parents et les documents).
+      orderBy: { version: 'desc' },
     });
 
     if (!profile) {
@@ -162,6 +167,18 @@ export class IdentityProfileService {
             },
           });
         }
+        // ⭐ 2026-12-23 — ACTIVER = UN SEUL profil actif : les anciennes
+        //    versions encore isActive (dérive historique — la désactivation
+        //    ne visait que la DERNIÈRE version) sont toutes désactivées ici,
+        //    sinon findFirst(isActive) restait ambigu (ancien logo servi).
+        await tx.tenantIdentityProfile.updateMany({
+          where: { tenantId, isActive: true, version: { lt: nextVersion } },
+          data: {
+            isActive: false,
+            deactivatedAt: now,
+            deactivatedBy: userId,
+          },
+        });
 
         // Tous les champs du formulaire sont persistés en base (schéma TenantIdentityProfile)
         const foundationDate =

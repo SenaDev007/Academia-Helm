@@ -252,8 +252,14 @@ export class TenantsController {
   @Get(':tenantId/logo')
   async getTenantLogo(@Param('tenantId') tenantId: string, @Res() res: any) {
     try {
+      // ⭐ 2026-12-23 — DERNIÈRE VERSION ACTIVE (bug « guide des parents » :
+      //    ancien logo affiché) : findFirst SANS orderBy revenait à la ligne
+      //    ARBITRAIRE (en pratique la plus ancienne = PREMIÈRE version du
+      //    logo uploadée) dès que plusieurs profils d'identité restaient
+      //    isActive=true. Résolution déterministe : version la plus haute.
       const profile = await this.prisma.tenantIdentityProfile.findFirst({
         where: { tenantId, isActive: true },
+        orderBy: { version: 'desc' },
         select: { logoUrl: true },
       });
 
@@ -274,7 +280,10 @@ export class TenantsController {
         const base64Data = matches[2];
         const buffer = Buffer.from(base64Data, 'base64');
         res.set('Content-Type', mimeType);
-        res.set('Cache-Control', 'public, max-age=86400'); // Cache 24h
+        // ⭐ 2026-12-23 — cache réduit 24 h → 5 min : un logo fraîchement
+        //    remplacé doit apparaître immédiatement (24 h servait l'ANCIEN
+        //    logo dans tous les documents/pages utilisant cet endpoint).
+        res.set('Cache-Control', 'public, max-age=300');
         return res.send(buffer);
       }
 

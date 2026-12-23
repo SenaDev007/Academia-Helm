@@ -195,7 +195,13 @@ class _WhatsappInboxViewState extends ConsumerState<WhatsappInboxView> {
       });
     }
     _repo ??= SettingsRepository(ref.read(apiClientProvider).dio);
+    // ⭐ 2026-12-23 — tenantId REQUIS par les endpoints @Public /whatsapp/inbox
+    //    (le backend lit req.user OU ?tenantId= — les appels mobiles directs
+    //    n'ont pas de req.user, d'où le faux « vérifiez la connexion »).
+    final String _tenantId =
+        ref.read(authControllerProvider).tenant?.id ?? '';
     final Map<String, dynamic>? res = await _repo!.whatsappInboxConversations(
+      tenantId: _tenantId,
       search: _search,
       status: _statusFilter,
       pageSize: 40,
@@ -643,11 +649,15 @@ class _WhatsappInboxThreadScreenState
       });
     }
     _repo ??= SettingsRepository(ref.read(apiClientProvider).dio);
+    final String _tenantId =
+        ref.read(authControllerProvider).tenant?.id ?? '';
     if (markRead && _conversationId != null) {
-      await _repo!.whatsappInboxMarkRead(_conversationId!);
+      await _repo!.whatsappInboxMarkRead(_conversationId!, tenantId: _tenantId);
     }
-    final Map<String, dynamic>? res =
-        await _repo!.whatsappInboxMessages(_conversationId ?? '', pageSize: 200);
+    final Map<String, dynamic>? res = await _repo!.whatsappInboxMessages(
+        _conversationId ?? '',
+        tenantId: _tenantId,
+        pageSize: 200);
     if (!mounted) return;
     if (res == null) {
       if (!silent) {
@@ -702,7 +712,9 @@ class _WhatsappInboxThreadScreenState
     final String senderName =
         '${user?.firstName ?? ''} ${user?.lastName ?? ''}'.trim();
     final Map<String, String> res =
-        await _repo!.whatsappInboxReply(_conversationId ?? '', text, senderName);
+        await _repo!.whatsappInboxReply(
+            _conversationId ?? '', text, senderName,
+            tenantId: ref.read(authControllerProvider).tenant?.id ?? '');
     if (!mounted) return;
     setState(() => _sending = false);
     if (res['ok'] == 'true') {

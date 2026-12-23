@@ -133,6 +133,36 @@ export class StudentDossierService {
       },
     });
 
+    // ⭐ 2026-12-23 — NIVEAU DE L'ÉLÈVE PAR ANNÉE (source : parcours réel).
+    //    La présentation « Résultats & bulletins » du dossier se déduisait du
+    //    schoolLevelId POSÉ SUR LE BULLETIN à la génération — en cas de dérive
+    //    de données (bulletin généré sous un autre niveau : maternelle au lieu
+    //    de primaire, cas remonté par le promoteur) TOUTE la section basculait
+    //    sur la mauvaise présentation (« bas du maternel, évaluation
+    //    qualitative » pour un enfant du primaire) et les notes semblaient
+    //    absentes. Le niveau de l'INSCRIPTION de l'élève pour l'année du
+    //    bulletin est désormais PRIORITAIRE sur celui du bulletin.
+    const studentEnrollmentsEarly = await this.prisma.studentEnrollment.findMany({
+      where: { studentId },
+      select: {
+        academicYearId: true,
+        schoolLevel: { select: { id: true, code: true, name: true, label: true } },
+        class: true,
+        academicClass: true,
+        academicYear: { select: { id: true, name: true, label: true, startDate: true } },
+        status: true,
+        enrollmentType: true,
+        enrollmentDate: true,
+      },
+      orderBy: { academicYear: { startDate: 'desc' } },
+    });
+    const levelByYear = new Map<string, { id: string; code: string; name: string; label: string }>();
+    for (const en of studentEnrollmentsEarly as any[]) {
+      if (en.academicYearId && en.schoolLevel && !levelByYear.has(en.academicYearId)) {
+        levelByYear.set(en.academicYearId, en.schoolLevel);
+      }
+    }
+
     // Récupérer les bulletins
     // ⭐ 1.0.10 FIX CRITIQUE : la relation `quarter` n'existe PLUS sur ReportCard
     //    (quarterId = ID générique academic_period/quarter, SANS FK) — l'ancien
@@ -162,6 +192,92 @@ export class StudentDossierService {
         },
       },
     });
+
+    // ⭐ 2026-12-23 — niveau PAR ANNÉE : remplacement du schoolLevel du
+    //    bulletin par celui de l'inscription de l'élève (quand il existe) —
+    //    fin du « primaire affiché maternel ». Le booleen isQualitative et le
+    //    rendu des deux vues (web StudentDossierContent + mobile) suivent.
+    for (const rc of reportCards as any[]) {
+      const fromEnrollment = levelByYear.get(rc.academicYearId);
+      if (fromEnrollment) {
+        rc.schoolLevel = fromEnrollment;
+        rc.studentLevelCode = fromEnrollment.code;
+        rc.studentLevelName = fromEnrollment.label || fromEnrollment.name;
+      } else {
+        rc.studentLevelCode = rc.schoolLevel?.code ?? null;
+        rc.studentLevelName = rc.schoolLevel?.label || rc.schoolLevel?.name || null;
+      }
+      rc.isQualitative =
+        (rc.schoolLevel?.code || '').toUpperCase() === 'MATERNELLE' &&
+        (rc.language || '').toUpperCase() !== 'EN';
+    }
+
+    // ⭐ 2026-12-23 — FIN DES BULLETINS EN DOUBLE (même règle que le portail
+    //    parent /parent/results) : groupe (type, période, type d'éval, langue),
+    //    meilleure ligne conservée (statut le plus avancé puis la plus récente).
+    const RC_STATUS_PRIORITY: Record<string, number> = {
+      PARENT_SENT: 6, TEACHER_SIGNED: 5, DIRECTOR_SIGNED: 4,
+      PUBLISHED: 3, VALIDATED: 2, DIRECTOR_SIGNED_DRAFT: 2, DRAFT: 1,
+    };
+    {
+      const kept = new Map<string, number>();
+      const unique: any[] = [];
+      for (const rc of reportCards as any[]) {
+        const key = `${rc.type || ''}|${rc.quarterId || ''}|${rc.evaluationTypeId || ''}|${rc.language || ''}`;
+        const score =
+          (RC_STATUS_PRIORITY[rc.status] ?? 0) * 1e12 +
+          new Date(rc.createdAt || 0).getTime();
+        const prevIdx = kept.get(key);
+        if (prevIdx === undefined) {
+          kept.set(key, unique.length);
+          unique.push(rc);
+        } else {
+          const prev = unique[prevIdx];
+          const prevScore =
+            (RC_STATUS_PRIORITY[prev.status] ?? 0) * 1e12 +
+            new Date(prev.createdAt || 0).getTime();
+          if (score > prevScore) unique[prevIdx] = rc;
+        }
+      }
+      reportCards.length = 0;
+      reportCards.push(...unique);
+    }
+
+    // ⭐ 2026-12-23 — bornes de SESSION de l'évaluation (min startDate /
+    //    max endDate) par bulletin : le libellé du type d'évaluation est
+    //    recalculé côté front (« Évaluation mensuelle 1 – mois d'octobre
+    //    2026 ») avec le MOIS DE FIN — même règle que le module Examen et le
+    //    portail parent (le nom stocké peut porter un mois obsolète).
+    {
+      const tenantIdEarly = reportCards[0]?.tenantId ?? tenantId;
+      const periodIds = [...new Set((reportCards as any[]).map((rc) => rc.quarterId).filter(Boolean))];
+      const evalTypeIds = [...new Set((reportCards as any[]).map((rc) => rc.evaluationTypeId).filter(Boolean))];
+      const bounds = new Map<string, { startDate: Date; endDate: Date }>();
+      if (periodIds.length > 0 && evalTypeIds.length > 0) {
+        const rows: any[] = await this.prisma.$queryRawUnsafe(
+          `SELECT e."periodId", e."evaluationTypeId",
+                  MIN(e."startDate") as "startDate", MAX(e."endDate") as "endDate"
+           FROM "evaluations" e
+           WHERE e."tenantId" = $1 AND e."academicYearId" = $2
+             AND e."periodId" = ANY($3::text[]) AND e."evaluationTypeId" = ANY($4::text[])
+           GROUP BY 1, 2`,
+          tenantIdEarly,
+          academicYearId || reportCards[0]?.academicYearId,
+          periodIds,
+          evalTypeIds,
+        ).catch(() => []);
+        for (const r of rows || []) {
+          bounds.set(`${r.periodId}|${r.evaluationTypeId}`, r);
+        }
+      }
+      for (const rc of reportCards as any[]) {
+        const b = rc.quarterId && rc.evaluationTypeId
+          ? bounds.get(`${rc.quarterId}|${rc.evaluationTypeId}`)
+          : null;
+        rc.evaluationStartDate = b?.startDate ?? null;
+        rc.evaluationEndDate = b?.endDate ?? null;
+      }
+    }
 
     // ⭐ 1.0.10 — résolution du NOM de période (AcademicPeriod ou Quarter)
     //    pour chaque bulletin (quarterId est un ID générique sans relation).
@@ -356,16 +472,10 @@ export class StudentDossierService {
     // PARCOURS RÉEL année par année — toutes les inscriptions de l'élève dans
     // l'établissement (année, niveau, classe officielle + section physique,
     // statut, dates, matricule local, type nouveau/ancien).
-    const enrollments = await this.prisma.studentEnrollment.findMany({
-      where: { studentId },
-      include: {
-        academicYear: true,
-        schoolLevel: true,
-        class: true,
-        academicClass: true,
-      },
-      orderBy: { academicYear: { startDate: 'desc' } },
-    });
+    // ⭐ 2026-12-23 — requête déjà exécutée EN AMONT (studentEnrollmentsEarly,
+    //    pour la résolution du niveau par année des bulletins) : réutilisation
+    //    sans double fetch — le include complet est préservé.
+    const enrollments = studentEnrollmentsEarly;
 
     // ⭐ 1.0.10 — ÉCOLE D'ORIGINE : l'admission convertie en dossier élève
     // porte previousSchool / previousLevel / changeReason (cursus hors

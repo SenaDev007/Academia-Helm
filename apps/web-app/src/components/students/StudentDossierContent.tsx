@@ -232,10 +232,50 @@ const mentionFromAverage = (avg: number | null | undefined): { label: string; cl
   return { label: 'Insuffisant', cls: 'text-rose-600' };
 };
 type CycleView = 'MATERNELLE' | 'PRIMAIRE' | 'SECONDAIRE';
+// ⭐ 2026-12-23 — le niveau effectif des bulletins est corrigé CÔTÉ API
+// (niveau de l'INSCRIPTION de l'élève pour l'année du bulletin, prioritaire
+// sur le schoolLevelId posé à la génération — fin du « primaire affiché
+// maternel ») ; cycleViewOf reste en repli local.
 const cycleViewOf = (rc: any): CycleView => {
   if (rc?.isQualitative) return 'MATERNELLE';
-  if ((rc?.schoolLevel?.code || rc?.cycleCode || '').toUpperCase() === 'SECONDAIRE') return 'SECONDAIRE';
+  if ((rc?.studentLevelCode || rc?.schoolLevel?.code || rc?.cycleCode || '').toUpperCase() === 'SECONDAIRE') return 'SECONDAIRE';
   return 'PRIMAIRE';
+};
+
+// ⭐ 2026-12-23 — libellé enrichi du bulletin : « Évaluation mensuelle 1 –
+// mois d'octobre 2026 » avec le MOIS PAR DATE DE FIN (règle promoteur
+// 2026-12-18, même moteur que le module Examen et le portail parent). Le
+// mois figé stocké dans evaluationTypeName (ancienne règle) est RETIRÉ
+// avant recomposition ; repli : nom de période.
+const EVAL_NAMES_DOSSIER: Record<string, string> = {
+  EM1: 'Évaluation mensuelle 1', EM2: 'Évaluation mensuelle 2',
+  EM3: 'Évaluation mensuelle 3', EM4: 'Évaluation mensuelle 4',
+  EC: 'Évaluation certificative', EP: 'Évaluation de passage',
+  INT1: 'Interrogation écrite 1', INT2: 'Interrogation écrite 2',
+  IE1: 'Interrogation écrite 1', IE2: 'Interrogation écrite 2',
+  DS1: 'Devoir surveillé 1', DS2: 'Devoir surveillé 2',
+  FCA: 'First CA', FIRST_CA: 'First CA', SCA: 'Second CA',
+  SECOND_CA: 'Second CA', EXAM: 'Examination', EXAMINATION: 'Examination',
+};
+const stripStoredMonthSuffix = (name?: string | null): string =>
+  (name || '')
+    .replace(/\s*[–—-]\s*mois\s+d[e\u2019']?\s*.*$/i, '')
+    .trim();
+const bulletinDisplayLabel = (rc: any): string => {
+  const code = String(rc?.evaluationTypeCode || '').toUpperCase();
+  let name = stripStoredMonthSuffix(rc?.evaluationTypeName);
+  if (!name && code && EVAL_NAMES_DOSSIER[code]) name = EVAL_NAMES_DOSSIER[code];
+  if (!name) return rc?.periodName || rc?.type || 'Période';
+  const effective =
+    rc?.evaluationEndDate || rc?.evaluationStartDate || null;
+  if (effective) {
+    const d = new Date(effective);
+    if (!Number.isNaN(d.getTime())) {
+      const mois = d.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+      return `${name} – mois de ${mois}`;
+    }
+  }
+  return name;
 };
 const CYCLE_BADGE: Record<CycleView, { label: string; cls: string }> = {
   MATERNELLE: { label: 'Maternelle — évaluation qualitative (TS / S / PS)', cls: 'bg-violet-50 text-violet-700 border-violet-200' },
@@ -684,7 +724,11 @@ export default function StudentDossierContent({ student, academicYear, onBack, c
                           return (
                             <div key={rc.id || i} className="p-3 bg-slate-50 rounded-lg border border-slate-100 flex flex-col gap-1.5">
                               <div className="flex items-center justify-between gap-2">
-                                <p className="text-xs font-bold text-slate-700">{rc.periodName || rc.type || 'Période'}</p>
+                                {/* ⭐ 2026-12-23 — libellé enrichi recalculé
+                                    (type d'évaluation + mois par date de fin),
+                                    fin des « Trimestre 1, Trimestre 1,
+                                    Trimestre 1 » identiques. */}
+                                <p className="text-xs font-bold text-slate-700">{bulletinDisplayLabel(rc)}</p>
                                 <span className={cn('text-[9px] font-bold px-1.5 py-0.5 rounded-full', s.color)}>{s.label}</span>
                               </div>
 

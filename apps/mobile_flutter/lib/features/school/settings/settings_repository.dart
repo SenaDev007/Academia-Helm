@@ -540,13 +540,22 @@ class SettingsRepository {
 
   /// GET /whatsapp/inbox/conversations — liste paginée des conversations.
   /// Retour { data[], total, totalPages, unreadTotal } ou null (échec).
+  /// ⭐ 2026-12-23 — [tenantId] REQUIS : les endpoints /whatsapp/inbox/* sont
+  ///   @Public côté API et lisent le tenant depuis req.user (ABSENT sur les
+  ///   appels @Public) OU depuis query ?tenantId= — le web l'injecte depuis
+  ///   son cookie (BFF) ; le mobile appelle l'API DIRECTE et devait donc
+  ///   passer le tenant explicitement (avant : BadRequest « tenantId is
+  ///   required » → « Impossible de charger les conversations — vérifiez la
+  ///   connexion » alors que la connexion était bonne).
   Future<Map<String, dynamic>?> whatsappInboxConversations({
+    required String tenantId,
     String? search,
     String? status,
     int page = 1,
     int pageSize = 25,
   }) async =>
       _asMap(await _getRaw('/whatsapp/inbox/conversations', query: <String, dynamic>{
+        'tenantId': tenantId,
         if (search != null && search.isNotEmpty) 'search': search,
         if (status != null && status.isNotEmpty) 'status': status,
         'page': '$page',
@@ -557,28 +566,42 @@ class SettingsRepository {
   /// conversation + fenêtre de réponse 24 h ({ open, expiresAt, remainingMs }).
   Future<Map<String, dynamic>?> whatsappInboxMessages(
       String conversationId,
-      {int page = 1, int pageSize = 100}) async =>
+      {required String tenantId,
+      int page = 1,
+      int pageSize = 100}) async =>
       _asMap(await _getRaw('/whatsapp/inbox/conversations/$conversationId/messages',
-          query: <String, dynamic>{'page': '$page', 'pageSize': '$pageSize'}));
+          query: <String, dynamic>{
+            'tenantId': tenantId,
+            'page': '$page',
+            'pageSize': '$pageSize',
+          }));
 
   /// GET /whatsapp/inbox/stats — compteur d'en-tête.
-  Future<Map<String, dynamic>?> whatsappInboxStats() async =>
-      _asMap(await _getRaw('/whatsapp/inbox/stats'));
+  Future<Map<String, dynamic>?> whatsappInboxStats(
+          {required String tenantId}) async =>
+      _asMap(await _getRaw('/whatsapp/inbox/stats',
+          query: <String, dynamic>{'tenantId': tenantId}));
 
   /// POST /whatsapp/inbox/conversations/:id/read — marquer la conversation lue.
-  Future<bool> whatsappInboxMarkRead(String conversationId) => _action(() =>
-      _dio.post<dynamic>('/whatsapp/inbox/conversations/$conversationId/read',
-          data: <String, dynamic>{}));
+  Future<bool> whatsappInboxMarkRead(String conversationId,
+          {required String tenantId}) =>
+      _action(() =>
+          _dio.post<dynamic>(
+              '/whatsapp/inbox/conversations/$conversationId/read',
+              queryParameters: <String, dynamic>{'tenantId': tenantId},
+              data: <String, dynamic>{}));
 
   /// POST /whatsapp/inbox/conversations/:id/reply — réponse écrite de l'école
   /// (fenêtre 24 h Meta). Retourne { ok, message? } : ok=true → wamid renvoyé ;
   /// sinon `message` contient l'erreur française à afficher (EXPIRED_WINDOW,
   /// erreur Meta, conversation introuvable…).
   Future<Map<String, String>> whatsappInboxReply(
-      String conversationId, String text, String? senderName) async {
+      String conversationId, String text, String? senderName,
+      {required String tenantId}) async {
     try {
       final Response<dynamic> res = await _dio
           .post<dynamic>('/whatsapp/inbox/conversations/$conversationId/reply',
+              queryParameters: <String, dynamic>{'tenantId': tenantId},
               data: <String, dynamic>{
                 'text': text,
                 if (senderName != null && senderName.isNotEmpty)

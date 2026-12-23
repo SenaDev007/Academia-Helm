@@ -99,6 +99,8 @@ interface ReportCard {
     average: number | null;
     coefficient: number | null;
     rank: number | null;
+    // ⭐ 2026-12-23 — rang matière calculé côté API dans la classe de l'élève.
+    computedRank?: number | null;
     comments: string | null;
     subjectName: string;
   }>;
@@ -563,6 +565,76 @@ function NotesTab({ studentId, academicYearId, child }: { studentId: string; aca
 
 // ─── Bulletins Tab ──────────────────────────────────────────────────────────
 
+// ─── Libellé enrichi des bulletins (2026-12-23) ─────────────────────────────
+// Le mois vient des bornes de session de l'évaluation (evaluationStartDate/
+// EndDate renvoyées par /parent/results — MOIS DE FIN, règle promoteur
+// 2026-12-18, même moteur que le module Examen « Bulletin général »). Le
+// mois figé stocké dans evaluationTypeName (ancienne règle) est retiré
+// avant recomposition.
+const EVAL_NAMES_PARENT: Record<string, string> = {
+  EM1: 'Évaluation mensuelle 1', EM2: 'Évaluation mensuelle 2',
+  EM3: 'Évaluation mensuelle 3', EM4: 'Évaluation mensuelle 4',
+  EC: 'Évaluation certificative', EP: 'Évaluation de passage',
+  INT1: 'Interrogation écrite 1', INT2: 'Interrogation écrite 2',
+  IE1: 'Interrogation écrite 1', IE2: 'Interrogation écrite 2',
+  DS1: 'Devoir surveillé 1', DS2: 'Devoir surveillé 2',
+  FCA: 'First CA', FIRST_CA: 'First CA', SCA: 'Second CA',
+  SECOND_CA: 'Second CA', EXAM: 'Examination', EXAMINATION: 'Examination',
+};
+const stripStoredMonthSuffix = (name?: string | null): string =>
+  (name || '')
+    .replace(/\s*[–—-]\s*mois\s+d[e\u2019']?\s*.*$/i, '')
+    .trim();
+const bulletinEvalLabel = (rc: any): string => {
+  const code = String(rc?.evaluationTypeCode || '').toUpperCase();
+  let name = stripStoredMonthSuffix(rc?.evaluationTypeName);
+  if (!name && code && EVAL_NAMES_PARENT[code]) name = EVAL_NAMES_PARENT[code];
+  if (!name) return '';
+  const effective = rc?.evaluationEndDate || rc?.evaluationStartDate || null;
+  if (effective) {
+    const d = new Date(effective);
+    if (!Number.isNaN(d.getTime())) {
+      const mois = d.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+      return `${name} – mois de ${mois}`;
+    }
+  }
+  return name;
+};
+
+// ⭐ 2026-12-23 — téléchargement RÉEL du PDF du bulletin (blob + nom de
+// fichier propre) avec TOAST immédiat de démarrage — le bouton ne se
+// contente plus d'ouvrir un lien : le fichier est téléchargé comme
+// l'utilisateur s'y attend, signatures du directeur et de l'enseignant
+// incluses (le filePath est le PDF généré par l'administration).
+const downloadBulletinPdf = async (rc: any) => {
+  const quarter = String(rc?.quarterName || 'bulletin').toLowerCase().replace(/\s+/g, '-');
+  const evalCode = String(rc?.evaluationTypeCode || '').toLowerCase();
+  const fileName = `bulletin-${quarter}${evalCode ? `-${evalCode}` : ''}.pdf`;
+  toast.info('Téléchargement du bulletin en cours…');
+  try {
+    const res = await fetch(rc.filePath, { credentials: 'include' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const blob = await res.blob();
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
+    toast.success('Bulletin téléchargé dans vos fichiers.');
+  } catch {
+    // Repli : ouverture directe si le blob échoue (CDN cross-origin…).
+    try {
+      window.open(rc.filePath, '_blank', 'noopener,noreferrer');
+      toast.warning('Ouverture du PDF dans un nouvel onglet.');
+    } catch {
+      toast.error('Téléchargement impossible — réessayez.');
+    }
+  }
+};
+
 function BulletinsTab({ studentId, academicYearId, child }: { studentId: string; academicYearId?: string; child?: Child }) {
   const [reportCards, setReportCards] = useState<ReportCard[]>([]);
   const [loading, setLoading] = useState(true);
@@ -571,8 +643,23 @@ function BulletinsTab({ studentId, academicYearId, child }: { studentId: string;
   const bilingualEnabled = (child as any)?.bilingualEnabled === true;
 
   const visibleCards = useMemo<ReportCard[]>(() => {
-    if (!bilingualEnabled || trackFilter === 'all') return reportCards;
-    return reportCards.filter((rc: any) => (rc.language || 'FR') === trackFilter);
+    const base: ReportCard[] = !bilingualEnabled || trackFilter === 'all'
+      ? reportCards
+      : reportCards.filter((rc: any) => (rc.language || 'FR') === trackFilter);
+    // ⭐ 2026-12-23 — RÉCAP TRIMESTRIEL D'ABORD : par trimestre, le bulletin
+    //    trimestriel (type QUARTERLY — récap des notes, comme l'onglet
+    //    « Bulletin trimestriel » du module Examen & Notes) précède les
+    //    bulletins d'évaluations (EM1, EM2, EC…) — quel que soit le niveau
+    //    (maternelle, primaire, secondaire).
+    return [...base].sort((a: any, b: any) => {
+      const qa = Number(a.quarterNumber ?? 0);
+      const qb = Number(b.quarterNumber ?? 0);
+      if (qa !== qb) return qa - qb;
+      const ta = a.type === 'QUARTERLY' ? 0 : 1;
+      const tb = b.type === 'QUARTERLY' ? 0 : 1;
+      if (ta !== tb) return ta - tb;
+      return String(a.evaluationTypeCode ?? '').localeCompare(String(b.evaluationTypeCode ?? ''));
+    });
   }, [reportCards, bilingualEnabled, trackFilter]);
 
   useEffect(() => {
@@ -679,7 +766,15 @@ function BulletinsTab({ studentId, academicYearId, child }: { studentId: string;
                       d'évaluation (EM1, EC, EP…) : le bulletin porte son
                       intitulé complet, exactement comme dans l'onglet du
                       directeur. */}
-                  {rc.quarterName || 'Bulletin'}{rc.evaluationTypeName ? ` — ${rc.evaluationTypeName}` : ''}
+                  {/* ⭐ 2026-12-23 — libellé recalculé (mois par date de FIN
+                      de session) : fin du « mois d'octobre » figé par la
+                      génération alors que l'évaluation s'est terminée en
+                      novembre. */}
+                  {rc.quarterName || 'Bulletin'}
+                  {(() => {
+                    const lbl = bulletinEvalLabel(rc);
+                    return lbl ? ` — ${lbl}` : '';
+                  })()}
                   {(rc as any).language === 'EN' && (
                     <span className="ml-2 px-2 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-bold uppercase align-middle">
                       Piste anglophone
@@ -687,7 +782,9 @@ function BulletinsTab({ studentId, academicYearId, child }: { studentId: string;
                   )}
                 </h3>
                 <p className="text-xs text-slate-500">
-                  {rc.type === 'QUARTERLY' ? 'Bulletin trimestriel' : rc.type}
+                  {rc.type === 'QUARTERLY'
+                    ? 'Bulletin trimestriel — récapitulatif des notes du trimestre'
+                    : rc.type}
                   {rc.publishedAt && ` · Publié le ${format(new Date(rc.publishedAt), 'd MMM yyyy', { locale: fr })}`}
                   {/* ⭐ 2026-11-23 — Workflow : « reçu le … » quand l'école a
                       envoyé le bulletin aux parents (statut PARENT_SENT). */}
@@ -706,19 +803,21 @@ function BulletinsTab({ studentId, academicYearId, child }: { studentId: string;
                     Rang: {rc.rank}
                   </span>
                 )}
-                {/* ⭐ Bouton PDF — le bulletin exactement comme généré par le
-                    directeur (filePath = archive publique posée à la
-                    génération/à l'envoi WhatsApp). */}
+                {/* ⭐ 2026-12-23 — « Télécharger le PDF » : téléchargement
+                    RÉEL du bulletin exactement généré par l'administration
+                    (signatures directeur + enseignant incluses — filePath est
+                    l'archive posée à la génération/à l'envoi WhatsApp) + TOAST
+                    immédiat « téléchargement en cours » (avant : lien brut
+                    target=_blank sans retour visible, lu « ne fait rien »). */}
                 {rc.filePath && (
-                  <a
-                    href={rc.filePath}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  <button
+                    type="button"
+                    onClick={() => downloadBulletinPdf(rc)}
                     className="px-3 py-1 rounded-lg bg-purple-600 text-white text-xs font-semibold flex items-center gap-1 hover:bg-purple-700"
                   >
                     <Download className="w-3 h-3" />
-                    PDF
-                  </a>
+                    Télécharger le PDF
+                  </button>
                 )}
               </div>
             </div>
@@ -743,7 +842,7 @@ function BulletinsTab({ studentId, academicYearId, child }: { studentId: string;
                         {item.average !== null ? Number(item.average).toFixed(2) : '—'}
                       </td>
                       <td className="text-center px-3 py-2 text-slate-500">{item.coefficient || '—'}</td>
-                      <td className="text-center px-3 py-2 text-slate-500">{item.rank || '—'}</td>
+                      <td className="text-center px-3 py-2 text-slate-500">{item.computedRank ?? item.rank || '—'}</td>
                       <td className="px-3 py-2 text-slate-600 text-xs">{item.comments || '—'}</td>
                     </tr>
                   ))}

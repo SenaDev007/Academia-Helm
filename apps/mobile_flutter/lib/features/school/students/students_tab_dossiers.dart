@@ -25,6 +25,7 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../core/export/export_service.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/format/name_format.dart';
+import '../../../shared/utils/eval_labels.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'students_models.dart';
 
@@ -32,6 +33,30 @@ import 'students_models.dart';
 // Formatteurs & helpers de parsing tolérants (copie locale — les helpers
 // privés de students_screen.dart / students_models.dart n'existent pas ici)
 // ─────────────────────────────────────────────────────────────────────────────
+
+/// ⭐ 2026-12-23 — noms complets des types d'évaluation (repli si le nom en
+/// base est vide) — miroir kEvalNamesFr de parent_results_screen.dart et de
+/// la lib evaluation-labels.ts du web.
+const Map<String, String> kEvalNamesDossier = <String, String>{
+  'EM1': 'Évaluation mensuelle 1',
+  'EM2': 'Évaluation mensuelle 2',
+  'EM3': 'Évaluation mensuelle 3',
+  'EM4': 'Évaluation mensuelle 4',
+  'EC': 'Évaluation certificative',
+  'EP': 'Évaluation de passage',
+  'INT1': 'Interrogation écrite 1',
+  'INT2': 'Interrogation écrite 2',
+  'IE1': 'Interrogation écrite 1',
+  'IE2': 'Interrogation écrite 2',
+  'DS1': 'Devoir surveillé 1',
+  'DS2': 'Devoir surveillé 2',
+  'FCA': 'First CA',
+  'FIRST_CA': 'First CA',
+  'SCA': 'Second CA',
+  'SECOND_CA': 'Second CA',
+  'EXAM': 'Examination',
+  'EXAMINATION': 'Examination',
+};
 final DateFormat _kDate = DateFormat('dd/MM/yyyy');
 final NumberFormat _kNum = NumberFormat.decimalPattern('fr');
 
@@ -390,6 +415,9 @@ class StudentsDossiersRcItem {
   final String? appreciation;
   final String? qualitativeCode;
   final String? rank;
+  // ⭐ 2026-12-23 — rang matière CALCULÉ par l'API dans la classe de l'élève
+  //  (computedRank) — les ReportCardItem.rank sont souvent NULL en base.
+  final String? computedRank;
   const StudentsDossiersRcItem({
     this.subject,
     this.average,
@@ -397,6 +425,7 @@ class StudentsDossiersRcItem {
     this.appreciation,
     this.qualitativeCode,
     this.rank,
+    this.computedRank,
   });
 
   factory StudentsDossiersRcItem.fromJson(Map<String, dynamic> json) {
@@ -404,12 +433,12 @@ class StudentsDossiersRcItem {
         ? json['subject'] as Map<String, dynamic>
         : const <String, dynamic>{};
     return StudentsDossiersRcItem(
-      subject: _s(sub['name']),
+      subject: _s(sub['name'] ?? json['subjectName']),
       average: _d(json['average']),
       coefficient: _d(json['coefficient'] ?? 1),
-      appreciation: _s(json['appreciation']),
+      appreciation: _s(json['appreciation'] ?? json['comments']),
       qualitativeCode: _s(json['qualitativeCode']),
-      rank: _s(json['rank']),
+      rank: _s(json['computedRank'] ?? json['rank']),
     );
   }
 }
@@ -426,6 +455,13 @@ class StudentsDossiersReportCard {
   final String? qualitativeOverall;
   final Map<String, int> qualitativeCounts;
   final String cycle; // MATERNELLE | PRIMAIRE | SECONDAIRE
+  // ⭐ 2026-12-23 — type d'évaluation du bulletin (EM1, EC…) + bornes de
+  //  session renvoyées par le dossier API : le libellé affiché est recalculé
+  //  (mois de FIN) au lieu du « Trimestre 1 » figé sur chaque bulletin.
+  final String? evaluationTypeName;
+  final String? evaluationTypeCode;
+  final String? evaluationStartDate;
+  final String? evaluationEndDate;
   final List<StudentsDossiersRcItem> items;
   const StudentsDossiersReportCard({
     required this.id,
@@ -439,11 +475,40 @@ class StudentsDossiersReportCard {
     this.qualitativeOverall,
     required this.qualitativeCounts,
     required this.cycle,
+    this.evaluationTypeName,
+    this.evaluationTypeCode,
+    this.evaluationStartDate,
+    this.evaluationEndDate,
     this.items = const <StudentsDossiersRcItem>[],
   });
 
-  String get periodLabel =>
-      (periodName?.isNotEmpty ?? false) ? periodName! : (type ?? 'Période');
+  /// ⭐ 2026-12-23 — libellé du bulletin : « Évaluation mensuelle 1 – mois
+  /// d'octobre 2026 » (mois par DATE DE FIN — règle promoteur 2026-12-18,
+  /// miroir du module Examen et du portail parent) ; repli : nom de période.
+  /// Le mois figé éventuellement stocké dans evaluationTypeName est RETIRÉ
+  /// (ancienne règle de calcul) avant recomposition.
+  String get periodLabel {
+    final String code = (evaluationTypeCode ?? '').toUpperCase().trim();
+    String name = (evaluationTypeName ?? '').trim();
+    if (name.isNotEmpty) {
+      name = name.replaceAll(
+          RegExp(r'\s*[–—-]\s*mois\s+d[e\u2019\'\']?\s*.*$', caseSensitive: false),
+          '');
+    }
+    if (name.isEmpty && kEvalNamesDossier.containsKey(code)) {
+      name = kEvalNamesDossier[code]!;
+    }
+    if (name.isEmpty) {
+      return (periodName?.isNotEmpty ?? false)
+          ? periodName!
+          : (type ?? 'Période');
+    }
+    final DateTime? d = evalEffectiveDateOf(
+      endDate: evaluationEndDate,
+      evaluationDate: evaluationStartDate,
+    );
+    return d != null ? '$name – ${evalMonthLabelOf(d)}' : name;
+  }
 
   factory StudentsDossiersReportCard.fromJson(Map<String, dynamic> json) {
     final Map<String, dynamic> level = json['schoolLevel'] is Map<String, dynamic>
@@ -474,6 +539,10 @@ class StudentsDossiersReportCard {
       rank: _s(json['rank']),
       isQualitative: json['isQualitative'] == true,
       qualitativeOverall: _s(json['qualitativeOverall']),
+      evaluationTypeName: _s(json['evaluationTypeName']),
+      evaluationTypeCode: _s(json['evaluationTypeCode']),
+      evaluationStartDate: _s(json['evaluationStartDate']),
+      evaluationEndDate: _s(json['evaluationEndDate']),
       qualitativeCounts: counts
           .map((String k, dynamic v) => MapEntry<String, int>(k, _i(v))),
       cycle: cycle,
@@ -2033,6 +2102,21 @@ class _StudentsDossiersDetailViewState
         duration: const Duration(milliseconds: 320),
         alignment: 0.02,
       );
+    } else {
+      // ⭐ 2026-12-23 — section pas encore montée (liste longue, images en
+      //  cours) : nouvelle tentative après le frame suivant, sinon le saut
+      //  échouait silencieusement et la fiche semblait « bloquée ».
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final BuildContext? retry = _sectionKeys[i].currentContext;
+        if (retry != null) {
+          Scrollable.ensureVisible(
+            retry,
+            duration: const Duration(milliseconds: 320),
+            alignment: 0.02,
+          );
+        }
+      });
     }
   }
 
@@ -3014,6 +3098,52 @@ class _StudentsDossiersDetailViewState
                       ],
                     ),
                   ),
+              ],
+            ),
+          ),
+
+          // ⭐ 2026-12-23 — PIED DE FICHE EXPLICITE (fin du « bloqué à
+          //  l'étape 7 ») : la fiche se termine TOUJOURS par un rappel du
+          //  téléchargement « Dossier complet » + un marqueur de fin — la
+          //  fin de la liste n'est plus ambiguë (l'utilisateur voyait la
+          //  dernière section sans savoir si le contenu s'arrêtait là).
+          const SizedBox(height: 6),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: HelmPalette.borderLight),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                TextButton.icon(
+                  onPressed: _downloadDossierPdf,
+                  icon: const Icon(Icons.picture_as_pdf_outlined,
+                      size: 16, color: Color(0xFF0D1F6E)),
+                  label: const Text(
+                    'Télécharger le dossier complet (PDF + documents joints)',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF0D1F6E),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Center(
+                  child: Text(
+                    '— Fin du dossier — ${student.firstName} ${student.lastName}',
+                    style: const TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.6,
+                      color: Color(0xFF94A3B8),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -4120,6 +4250,15 @@ class _ReportCardBox extends StatelessWidget {
                               const SizedBox(width: 8),
                               Text(
                                 'coef. ${rc.items[i].coefficient?.toStringAsFixed(0) ?? '1'}',
+                                style: const TextStyle(fontSize: 10, color: Color(0xFF64748B)),
+                              ),
+                            ],
+                            // ⭐ 2026-12-23 — rang matière (calculé côté API
+                            //  dans la classe ; repli : rank stocké).
+                            if ((rc.items[i].rank ?? '').isNotEmpty) ...<Widget>[
+                              const SizedBox(width: 8),
+                              Text(
+                                'rang ${rc.items[i].rank}',
                                 style: const TextStyle(fontSize: 10, color: Color(0xFF64748B)),
                               ),
                             ],

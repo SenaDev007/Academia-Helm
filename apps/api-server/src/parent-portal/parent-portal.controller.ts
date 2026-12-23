@@ -1266,12 +1266,14 @@ export class ParentPortalController {
       `SELECT rc."id", rc."type", rc."overallAverage", rc."rank", rc."status",
               rc."filePath", rc."publishedAt", rc."createdAt", rc."sentToParentAt",
               rc."evaluationTypeId", rc."evaluationTypeName", rc."evaluationTypeCode",
-              rc."language",
+              rc."language", rc."quarterId", rc."schoolLevelId",
+              sl."code" as "schoolLevelCode",
               COALESCE(ap."name", q."name") as "quarterName",
               COALESCE(ap."periodOrder", q."number") as "quarterNumber"
        FROM "report_cards" rc
        LEFT JOIN "academic_periods" ap ON ap."id" = rc."quarterId" AND ap."tenantId" = rc."tenantId"
        LEFT JOIN "quarters" q ON q."id" = rc."quarterId"
+       LEFT JOIN "school_levels" sl ON sl."id" = rc."schoolLevelId"
        WHERE rc."studentId" = $1 AND rc."tenantId" = $2
        AND rc."academicYearId" = $3
        AND rc."status" IN ('VALIDATED', 'PUBLISHED', 'PARENT_SENT')
@@ -1279,11 +1281,80 @@ export class ParentPortalController {
       studentId, tenantId, academicYearId,
     ).catch(() => []);
 
+    // ⭐ 2026-12-23 — FIN DES BULLETINS EN DOUBLE (« Trimestre 1, Trimestre
+    //    Trimestre 1… ») : la génération peut créer 2 lignes identiques
+    //    (double-clic validation + génération PDF concurrente) — on groupe
+    //    par (type, période, type d'évaluation, langue) et on garde la
+    //    meilleure ligne (statut le plus avancé, puis la plus récente).
+    const STATUS_PRIORITY: Record<string, number> = {
+      PARENT_SENT: 6, TEACHER_SIGNED: 5, DIRECTOR_SIGNED: 4,
+      PUBLISHED: 3, VALIDATED: 2, DIRECTOR_SIGNED_DRAFT: 2, DRAFT: 1,
+    };
+    const deduped: any[] = [];
+    const seen = new Map<string, number>();
+    for (const rc of reportCards || []) {
+      const key = `${rc.type || ''}|${rc.quarterId || ''}|${rc.evaluationTypeId || ''}|${rc.language || ''}`;
+      const score =
+        (STATUS_PRIORITY[rc.status] ?? 0) * 1e12 +
+        new Date(rc.createdAt || 0).getTime();
+      const prev = seen.get(key);
+      if (prev === undefined) {
+        seen.set(key, deduped.length);
+        deduped.push(rc);
+      } else if (score > (STATUS_PRIORITY[deduped[prev].status] ?? 0) * 1e12 + new Date(deduped[prev].createdAt || 0).getTime()) {
+        deduped[prev] = rc;
+      }
+    }
+
+    // ⭐ 2026-12-23 — MOIS RÉEL DE L'ÉVALUATION (règle promoteur 2026-12-18,
+    //    comme le module Examen « Bulletin général ») : le libellé affiché au
+    //    parent est recalculé côté front depuis les bornes de SESSION
+    //    (min startDate / max endDate) des évaluations du type pour la classe
+    //    de l'élève — le evaluationTypeName stocké peut porter un mois
+    //    obsolète (calculé à la génération avec l'ancienne règle).
+    const studentClass: any = await this.prisma.$queryRawUnsafe(
+      `SELECT "classId" FROM "class_students"
+       WHERE "studentId" = $1 AND "academicYearId" = $2 AND "tenantId" = $3
+       LIMIT 1`,
+      studentId, academicYearId, tenantId,
+    ).catch(() => []);
+    const classId: string | null = studentClass?.[0]?.classId || null;
+
+    const periodIds = [...new Set(deduped.map((rc) => rc.quarterId).filter(Boolean))];
+    const evalTypeIds = [...new Set(deduped.map((rc) => rc.evaluationTypeId).filter(Boolean))];
+    const evalBounds = new Map<string, { startDate: string; endDate: string }>();
+    if (periodIds.length > 0 && evalTypeIds.length > 0) {
+      const rows: any = await this.prisma.$queryRawUnsafe(
+        `SELECT e."periodId", e."evaluationTypeId",
+                MIN(e."startDate") as "startDate", MAX(e."endDate") as "endDate"
+         FROM "evaluations" e
+         WHERE e."tenantId" = $1 AND e."academicYearId" = $2
+           AND e."periodId" = ANY($3::text[]) AND e."evaluationTypeId" = ANY($4::text[])
+           ${classId ? 'AND e."classId" = $5' : ''}
+         GROUP BY 1, 2`,
+        classId ? [tenantId, academicYearId, periodIds, evalTypeIds, classId]
+                : [tenantId, academicYearId, periodIds, evalTypeIds],
+      ).catch(() => []);
+      for (const r of rows || []) {
+        evalBounds.set(`${r.periodId}|${r.evaluationTypeId}`, {
+          startDate: r.startDate,
+          endDate: r.endDate,
+        });
+      }
+    }
+    for (const rc of deduped) {
+      const b = rc.quarterId && rc.evaluationTypeId
+        ? evalBounds.get(`${rc.quarterId}|${rc.evaluationTypeId}`)
+        : null;
+      rc.evaluationStartDate = b?.startDate ?? null;
+      rc.evaluationEndDate = b?.endDate ?? null;
+    }
+
     // Enrichir avec les items par matière
     const enriched = await Promise.all(
-      (reportCards || []).map(async (rc: any) => {
+      deduped.map(async (rc: any) => {
         const items: any = await this.prisma.$queryRawUnsafe(
-          `SELECT rci."average", rci."coefficient", rci."rank", rci."comments",
+          `SELECT rci."subjectId", rci."average", rci."coefficient", rci."rank", rci."comments",
                   s."name" as "subjectName", s."language" as "subjectLanguage"
            FROM "report_card_items" rci
            LEFT JOIN "subjects" s ON s."id" = rci."subjectId"
@@ -1294,6 +1365,56 @@ export class ParentPortalController {
         return { ...rc, items: items || [] };
       }),
     );
+
+    // ⭐ 2026-12-23 — RANG PAR MATIÈRE (colonne « Rang » du portail parent) :
+    //    les ReportCardItem.rank sont souvent NULL (le moteur PDF secondaire
+    //    seul alimente secRank) — on calcule le rang de l'élève DANS SA CLASSE
+    //    pour chaque (période × type d'évaluation × matière) par moyenne
+    //    décroissante, source : les bulletins des élèves de la classe.
+    if (classId) {
+      const qIds = [...new Set(deduped.map((rc) => rc.quarterId).filter(Boolean))];
+      const etIds = [...new Set(deduped.map((rc) => rc.evaluationTypeId || '').filter((v) => v !== ''))];
+      const rankRows: any = await this.prisma.$queryRawUnsafe(
+        `WITH fam AS (
+           SELECT rc."id", rc."studentId", rc."quarterId",
+                  COALESCE(rc."evaluationTypeId",'') AS "etKey", rc."schoolLevelId"
+           FROM "report_cards" rc
+           JOIN "class_students" cs ON cs."studentId" = rc."studentId"
+            AND cs."classId" = $4 AND cs."academicYearId" = rc."academicYearId"
+           WHERE rc."tenantId" = $1 AND rc."academicYearId" = $2
+             AND rc."quarterId" = ANY($5::text[])
+             AND COALESCE(rc."evaluationTypeId",'') = ANY($6::text[])
+             AND rc."status" IN ('VALIDATED', 'PUBLISHED', 'PARENT_SENT',
+                                 'DIRECTOR_SIGNED', 'TEACHER_SIGNED', 'DRAFT')
+         )
+         SELECT fam."studentId", fam."quarterId", fam."etKey",
+                rci."subjectId",
+                rci."average",
+                RANK() OVER (
+                  PARTITION BY fam."quarterId", fam."etKey", rci."subjectId"
+                  ORDER BY rci."average" DESC
+                )::int AS "rank"
+         FROM fam
+         JOIN "report_card_items" rci ON rci."reportCardId" = fam."id"
+         JOIN "school_levels" sl ON sl."id" = fam."schoolLevelId"
+         WHERE UPPER(sl."code") <> 'MATERNELLE'`,
+        tenantId, academicYearId, studentId, classId, qIds,
+        etIds.length > 0 ? etIds : [''],
+      ).catch(() => []);
+      const rankMap = new Map<string, number>();
+      for (const r of rankRows || []) {
+        rankMap.set(`${r.quarterId}|${r.etKey}|${r.subjectId}`, r.rank);
+      }
+      for (const rc of enriched) {
+        if (rc.items?.length) {
+          const etKey = rc.evaluationTypeId || '';
+          rc.items = rc.items.map((it: any) => {
+            const r = rankMap.get(`${rc.quarterId}|${etKey}|${it.subjectId ?? ''}`);
+            return { ...it, computedRank: r ?? null };
+          });
+        }
+      }
+    }
 
     return enriched;
   }
@@ -1355,6 +1476,16 @@ export class ParentPortalController {
     //    academic_periods — la vraie source « trimestre » du module Examen,
     //    exactement comme l'onglet Registre des notes), avec repli sur le
     //    quarters legacy pour les anciennes lignes.
+    //
+    // ⭐ 2026-12-23 — FIN DU VIDE « AUCUNE NOTE DISPONIBLE » : le filtre
+    //    exclusif e.status='VALIDATED' masquait les notes VALIDÉES dont
+    //    l'ÉVALUATION n'a pas basculé (secondaire : INT1 saisie + notes
+    //    validées alors que l'évaluation reste OPEN_FOR_GRADING ; maternelle/
+    //    primaire : évaluations verrouillées LOCKED après génération des
+    //    bulletins ; écoles qui évaluent sans repasser par le bouton
+    //    « Valider »). La source de vérité devient celle du moteur de
+    //    bulletins (bulletins.service) : la NOTE (g.status='VALIDATED')
+    //    OU l'évaluation validée/verrouillée.
     const grades: any = await this.prisma.$queryRawUnsafe(
       `SELECT
          g.id AS grade_id,
@@ -1396,7 +1527,7 @@ export class ParentPortalController {
        WHERE g."studentId" = $1
          AND g."tenantId" = $2
          AND e."academicYearId" = $3
-         AND e.status = 'VALIDATED'
+         AND (e.status IN ('VALIDATED', 'LOCKED') OR g.status = 'VALIDATED')
        ORDER BY COALESCE(ap.periodOrder, q.number) ASC, et.code ASC, s.name ASC`,
       studentId, tenantId, academicYearId,
     ).catch(() => []);

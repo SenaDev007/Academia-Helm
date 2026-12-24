@@ -921,29 +921,37 @@ export class EmailService {
     // dispatcher le marquera SENT/FAILED au moment de l'envoi réel.
     if (this._centralEmailService) {
       try {
-        const outcome: 'sent' | 'queued' | 'deferred' | 'failed' =
-          await this._centralEmailService.deliverForCommunicationModule({
-            tenantId: request.tenantId,
-            module: request.module,
-            category: request.category,
-            to: request.to,
-            cc: request.cc,
-            bcc: request.bcc,
-            subject: request.subject,
-            html: htmlToSend,
-            text: request.text,
-            replyTo: replyTo || undefined,
-            attachments: request.attachments,
-            emailLogId: logId,
-            triggeredByUserId: request.triggeredByUserId,
-            // ⭐ 2026-11-26 — connexion Google du NIVEAU (double identité).
-            levelCategory: request.levelCategory,
-            // ⭐ 2026-12-02 (batch 207) — e-mail PLATEFORME → abonné (upgrade
-            // de plan, rappels d'abonnement…) : transport Resend, pas le SMTP
-            // de l'école. Décision promoteur : « C'est Academia HELM qui
-            // envoie le mail de upgrades aux écoles tenantes. »
-            platformOrigin: request.platformOrigin,
-          });
+        // ⭐ FIX 2026-12-24 — deliverForCommunicationModule remonte désormais
+        // l'erreur RÉELLE (error/errorCode) : école sans connexion configurée,
+        // connexion en erreur/expirée, destinataires invalides… Le message
+        // générique ci-dessous n'est qu'un repli.
+        const routed: {
+          outcome: 'sent' | 'queued' | 'deferred' | 'failed';
+          error?: string;
+          errorCode?: string;
+        } = await this._centralEmailService.deliverForCommunicationModule({
+          tenantId: request.tenantId,
+          module: request.module,
+          category: request.category,
+          to: request.to,
+          cc: request.cc,
+          bcc: request.bcc,
+          subject: request.subject,
+          html: htmlToSend,
+          text: request.text,
+          replyTo: replyTo || undefined,
+          attachments: request.attachments,
+          emailLogId: logId,
+          triggeredByUserId: request.triggeredByUserId,
+          // ⭐ 2026-11-26 — connexion Google du NIVEAU (double identité).
+          levelCategory: request.levelCategory,
+          // ⭐ 2026-12-02 (batch 207) — e-mail PLATEFORME → abonné (upgrade
+          // de plan, rappels d'abonnement…) : transport Resend, pas le SMTP
+          // de l'école. Décision promoteur : « C'est Academia HELM qui
+          // envoie le mail de upgrades aux écoles tenantes. »
+          platformOrigin: request.platformOrigin,
+        });
+        const outcome = routed?.outcome;
 
         if (outcome === 'sent') {
           await this._emailLogService.markAsSent(logId, 'central', undefined);
@@ -954,11 +962,15 @@ export class EmailService {
           // le dispatcher de la file le marquera à l'issue réelle.
           return { success: true, logId };
         }
-        // ⭐ 2026-12-02 — message adapté au transport : les e-mails
-        // platformOrigin partent par Resend (pas le SMTP de l'école).
-        const failMsg = request.platformOrigin
-          ? "Échec de l'envoi via la messagerie Academia Helm (Resend)."
-          : 'Envoi via le SMTP de l\'école échoué (voir Paramètres, onglet E-mail).';
+        // ⭐ FIX 2026-12-24 — la VRAIE cause prime sur le message générique :
+        // l'école doit savoir QUEL problème corriger (connexion absente,
+        // en erreur, expirée → Paramètres, onglet E-mail) au lieu d'un
+        // « SMTP de l'école échoué » indistinct.
+        const failMsg =
+          routed?.error ||
+          (request.platformOrigin
+            ? "Échec de l'envoi via la messagerie Academia Helm (Resend)."
+            : 'Envoi via le SMTP de l\'école échoué (voir Paramètres, onglet E-mail).');
         await this._emailLogService.markAsFailed(logId, failMsg);
         return { success: false, logId, error: failMsg };
       } catch (err: any) {

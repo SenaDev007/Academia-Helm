@@ -337,8 +337,13 @@ export class CentralEmailService {
    * pas l'école qui s'envoie l'e-mail via son propre SMTP. La catégorisation
    * métier (FINANCE…) et l'EmailLog du module Communication sont conservés.
    *
-   * @returns 'sent' | 'queued' | 'deferred' | 'failed' pour que l'appelant
-   * marque l'EmailLog (SENT / PENDING / FAILED) en conséquence.
+   * @returns { outcome, error?, errorCode? } — outcome : 'sent' | 'queued' |
+   * 'deferred' | 'failed'. ⭐ FIX 2026-12-24 — l'erreur RÉELLE du service
+   * central (SchoolEmailNotConfiguredError, connexion en erreur/expirée,
+   * destinataires invalides…) est désormais propagée à l'appelant : le
+   * message générique « SMTP de l'école échoué » masquait la vraie cause
+   * (ex. école sans aucune connexion configurée) et l'UI affichait un faux
+   * succès « Identifiants envoyés ».
    */
   async deliverForCommunicationModule(params: {
     tenantId: string;
@@ -363,7 +368,11 @@ export class CentralEmailService {
     levelCategory?: EmailLevelCategory181;
     /** ⭐ 2026-12-02 — e-mail PLATEFORME → abonné : transport Resend. */
     platformOrigin?: boolean;
-  }): Promise<'sent' | 'queued' | 'deferred' | 'failed'> {
+  }): Promise<{
+    outcome: 'sent' | 'queued' | 'deferred' | 'failed';
+    error?: string;
+    errorCode?: string;
+  }> {
     const isSystem = params.category === 'SYSTEM';
     // ⭐ 2026-12-02 — les notifications d'abonnement (upgrade, expiration,
     // renouvellement, suspension) sont des e-mails PLATEFORME → abonné :
@@ -387,9 +396,19 @@ export class CentralEmailService {
           replyTo: params.replyTo,
           attachments: params.attachments,
         });
-        return result.success ? 'sent' : 'failed';
-      } catch {
-        return 'failed';
+        return result.success
+          ? { outcome: 'sent' }
+          : {
+              outcome: 'failed',
+              error: "Échec de l'envoi via la messagerie plateforme.",
+              errorCode: 'PLATFORM_SEND_FAILED',
+            };
+      } catch (err: any) {
+        return {
+          outcome: 'failed',
+          error: err?.message || "Échec de l'envoi via la messagerie plateforme.",
+          errorCode: 'PLATFORM_SEND_THREW',
+        };
       }
     }
 
@@ -440,13 +459,21 @@ export class CentralEmailService {
 
     switch (result.status) {
       case 'envoye':
-        return 'sent';
+        return { outcome: 'sent' };
       case 'en_file':
-        return 'queued';
+        return { outcome: 'queued' };
       case 'reporte':
-        return 'deferred';
+        return { outcome: 'deferred' };
       default:
-        return 'failed';
+        // ⭐ FIX 2026-12-24 — remonter la VRAIE cause (école non configurée,
+        // connexion en erreur/expirée, aucun destinataire valide…) au lieu de
+        // la réduire à « failed » : l'UI peut ainsi afficher le bon conseil
+        // (Paramètres, onglet E-mail) au lieu d'un faux succès.
+        return {
+          outcome: 'failed',
+          error: result.error,
+          errorCode: result.errorCode,
+        };
     }
   }
 

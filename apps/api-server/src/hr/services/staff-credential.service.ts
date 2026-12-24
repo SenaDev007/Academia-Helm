@@ -363,10 +363,14 @@ export class StaffCredentialService {
       }
 
       // 8. Envoyer l'email avec les credentials
+      // ⭐ FIX 2026-12-24 — sendCredentialEmail ne throw JAMAIS (sendCategorized
+      //    retourne { success, error }) : on inspecte le RÉSULTAT au lieu des
+      //    exceptions — avant ce fix, emailSent était TOUJOURS true même si le
+      //    mail n'était jamais parti (faux succès « Identifiants envoyés »).
       let emailSent = false;
       let emailError: string | undefined;
       try {
-        await this.sendCredentialEmail({
+        const emailResult = await this.sendCredentialEmail({
           to: staff.email.trim().toLowerCase(),
           staffFirstName: staff.firstName || '',
           staffLastName: staff.lastName || '',
@@ -391,8 +395,11 @@ export class StaffCredentialService {
             ? `${loginUrl}/login?portal=teacher`.replace(/\/login\/login\?/, '/login?')
             : '',
         });
-        emailSent = true;
-        this.logger.log(`📧 Credential email sent to ${staff.email}`);
+        emailSent = emailResult.success;
+        emailError = emailResult.error;
+        if (emailSent) {
+          this.logger.log(`📧 Credential email sent to ${staff.email}`);
+        }
       } catch (emailErr: any) {
         emailError = emailErr?.message || 'Erreur inconnue lors de l\'envoi de l\'email';
         this.logger.error(`Failed to send credential email to ${staff.email}: ${emailError}`);
@@ -641,10 +648,19 @@ export class StaffCredentialService {
         //    de passe précédent reste valable.
         let emailSent = false;
         let emailError: string | undefined;
+        // ⭐ FIX 2026-12-24 — on inspecte le RÉSULTAT de sendCredentialEmail
+        //    (sendCategorized ne throw jamais) : le garde « email d'abord,
+        //    écriture ensuite » (LOT 215) redevient effectif — avant ce fix,
+        //    emailSent était toujours true et le mot de passe était écrasé
+        //    MÊME si l'email avait échoué (compte verrouillé, personne ne
+        //    connaît le nouveau mot de passe).
         try {
-          await this.sendCredentialEmail(credentialEmailParams);
-          emailSent = true;
-          this.logger.log(`📧 Credential email sent to ${normalizedEmail}${passwordUnchanged ? ' (identifiants inchangés — ré-envoi)' : ''}`);
+          const emailResult = await this.sendCredentialEmail(credentialEmailParams);
+          emailSent = emailResult.success;
+          emailError = emailResult.error;
+          if (emailSent) {
+            this.logger.log(`📧 Credential email sent to ${normalizedEmail}${passwordUnchanged ? ' (identifiants inchangés — ré-envoi)' : ''}`);
+          }
         } catch (emailErr: any) {
           emailError = emailErr?.message || 'Erreur inconnue lors de l\'envoi de l\'email';
           this.logger.error(`Failed to send credential email to ${normalizedEmail}: ${emailError} — mot de passe existant CONSERVÉ (aucune écriture)`);
@@ -655,9 +671,9 @@ export class StaffCredentialService {
             success: false,
             message:
               `L'email n'a PAS pu être envoyé à ${normalizedEmail}. ` +
-              (emailError ? `Cause : ${emailError}. ` : '') +
+              (emailError ? `Cause : ${emailError} ` : '') +
               'AUCUN changement n\'a été appliqué : le mot de passe actuel du compte reste valable. ' +
-              'Réessayez plus tard (le fournisseur d\'emails a peut-être atteint son quota quotidien).',
+              'Corrigez la cause puis réessayez.',
             userId: existingUser.id,
             username: mainIdentifier,
             email: normalizedEmail,
@@ -773,17 +789,22 @@ export class StaffCredentialService {
 
         // Email APRÈS la création (le compte doit exister) — échec non bloquant
         // mais message honnête (le mot de passe n'est connu de personne).
-        try {
-          await this.sendCredentialEmail(credentialEmailParams);
-          this.logger.log(`📧 Credential creation email sent to ${normalizedEmail}`);
-        } catch (emailErr: any) {
-          const emailError = emailErr?.message || 'Erreur inconnue lors de l\'envoi de l\'email';
+        // ⭐ FIX 2026-12-24 — inspecte le RÉSULTAT (pas seulement un throw) :
+        //    avant, un échec d'envoi était silencieusement converti en succès.
+        const emailResult = await this.sendCredentialEmail(credentialEmailParams).catch(
+          (emailErr: any): { success: boolean; error?: string } => ({
+            success: false,
+            error: emailErr?.message || 'Erreur inconnue lors de l\'envoi de l\'email',
+          }),
+        );
+        if (!emailResult.success) {
+          const emailError = emailResult.error || 'Erreur inconnue lors de l\'envoi de l\'email';
           this.logger.error(`Failed to send credential email to ${normalizedEmail}: ${emailError}`);
           return {
             success: true,
             message:
               `Identifiants générés avec succès, MAIS l'email n'a PAS pu être envoyé à ${normalizedEmail}. ` +
-              `Cause : ${emailError}. ` +
+              `Cause : ${emailError} ` +
               'Le mot de passe a été changé — la personne ne le connaît pas. Réessayez l\'envoi plus tard ' +
               '(le bouton reste utilisable : tant que la personne ne s\'est pas connectée, le MÊME mot de passe sera renvoyé).',
             userId,
@@ -793,6 +814,7 @@ export class StaffCredentialService {
             emailError,
           };
         }
+        this.logger.log(`📧 Credential creation email sent to ${normalizedEmail}`);
       }
 
       // ⭐ LOT 222 — SYNCHRONISATION DU MIROIR ENSEIGNANT (teachers.email) :
@@ -1402,7 +1424,7 @@ export class StaffCredentialService {
     hasTeacherPortal?: boolean;
     teacherMatricule?: string;
     teacherPortalUrl?: string;
-  }): Promise<void> {
+  }): Promise<{ success: boolean; error?: string }> {
     const {
       to,
       staffFirstName,
@@ -1508,7 +1530,12 @@ IMPORTANT : Ce mot de passe est temporaire. Veuillez le modifier dès votre prem
 — ${schoolName} — Academia Helm
 `;
 
-    await this.emailService.sendCategorized({
+    // ⭐ FIX 2026-12-24 — sendCategorized ne throw JAMAIS : l'issue réelle de
+    // l'envoi (échec SMTP école, école non configurée, connexion expirée…)
+    // est DANS le retour { success, error }. Avant ce fix, le résultat était
+    // ignoré → emailSent=true systématique côté appelant → l'UI affichait
+    // « Identifiants envoyés » alors que le mail n'était jamais parti.
+    const sendResult = await this.emailService.sendCategorized({
       tenantId: tenantId || 'unknown',
       category: 'ADMINISTRATIF',
       subCategory: isRegeneration
@@ -1530,6 +1557,15 @@ IMPORTANT : Ce mot de passe est temporaire. Veuillez le modifier dès votre prem
       // ⭐ 2026-11-26 — adresse d'envoi du NIVEAU du personnel (double identité).
       levelCategory: resolveEmailLevelCategory(schoolLevel),
     });
+    if (!sendResult?.success) {
+      this.logger.error(
+        `Credential email FAILED for ${to} — cause : ${sendResult?.error || 'inconnue'}`,
+      );
+    }
+    return {
+      success: !!sendResult?.success,
+      error: sendResult?.error,
+    };
   }
 
   /**

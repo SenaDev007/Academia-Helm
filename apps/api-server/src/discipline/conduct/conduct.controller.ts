@@ -388,11 +388,24 @@ export class ConductController {
     const baseline = conductSettings ? Number(conductSettings.conductReference) : 17;
 
     // 2. Récupérer TOUS les élèves inscrits dans cette classe pour cette année
+    //    ⭐ 2026-12-24 — FIX « conduite affichée dans le PDF mais pas dans l'UI » :
+    //    l'ancien filtre status='ACTIVE' ne couvrait qu'une fraction du roster réel
+    //    (ex. 1ère D de MAP : 1 ACTIVE / 6 RE_ENROLLED) → le batch renvoyait des
+    //    scores pour 1 élève sur 7 → dans l'UI du module Examen > Bulletins,
+    //    les 6 autres affichaient « — » et leur coefficient de conduite (1) était
+    //    exclu du total des coefficients + de la moyenne, ALORS QUE le PDF les
+    //    affichait (il résout la conduite par élève sans dépendre des
+    //    enrollments). Miroir du filtre large de directorSignAllBulletins
+    //    (bulletins.service.ts) : tous les statuts « présent dans la classe ».
     const enrollments = await this.prisma.studentEnrollment.findMany({
-      where: { classId, academicYearId, status: 'ACTIVE' },
+      where: {
+        classId,
+        academicYearId,
+        status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED'] },
+      },
       select: { studentId: true },
     }).catch(() => []);
-    const studentIds = enrollments.map(e => e.studentId);
+    const studentIds = [...new Set(enrollments.map(e => e.studentId))];
     if (studentIds.length === 0) return [];
 
     // ⭐ 2026-09-30 — FIX : le periodId envoyé par le frontend est un
@@ -437,8 +450,16 @@ export class ConductController {
       const sanctions = sanctionsByStudent.get(studentId);
       if (ledger) {
         // L'élève a un conduct_ledger → utiliser conductFinal
-        const conductScore = Number(ledger.conductFinal) || null;
+        let conductScore = Number(ledger.conductFinal) || null;
         const conductReference = Number(ledger.conductReference) || baseline;
+        // ⭐ 2026-12-24 — FALLBACK (miroir du moteur PDF, bulletins.controller
+        //    lignes ~3311-3332) : un ledger dont conductFinal est null/0 ne doit
+        //    PAS produire un score null côté UI (note « — », coef exclu des
+        //    totaux) alors que le PDF recalculerait baseline − sanctions du
+        //    trimestre. Même formule, même source → UI alignée sur le PDF.
+        if (conductScore === null) {
+          conductScore = Math.max(0, conductReference - (sanctions?.totalPoints || 0));
+        }
         const totalPointsDeducted = Number(ledger.totalPointsDeducted) || 0;
         const sanctionCount = sanctions?.count || 0;
         const totalHoursAttributed = sanctions?.totalHours || 0;

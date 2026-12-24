@@ -551,6 +551,13 @@ function BulletinsContent() {
   //    (isSecondaire est déclaré plus haut avec l'identité du niveau secondaire)
   const isSecondaryTrack = isSecondaire && scopeLang !== 'EN';
   const secondaryConsolidated = isSecondaryTrack && activeSubTab === 'trimestriel';
+  // ⭐ 2026-12-24 — FIX TDZ (« Cannot access 'a6' before initialization ») :
+  //    selectedClassName est lu dans le tableau de dépendances du useEffect
+  //    du récap trimestriel (ligne ~1443), évalué SYNCHRONEMENT au render.
+  //    Déclaré plus bas (~1867), il était lu avant son initialisation → crash
+  //    du module Bulletins dès le premier render. Déplacé ici, avant tous les
+  //    useEffect qui le référencent (deps + corps).
+  const selectedClassName = classes.find(c => c.id === selectedClassId)?.name || '';
 
   // ⭐ Anti-screenshot protection for teachers
   const isTeacher = ['TEACHER', 'TEACHER_RESP', 'ENSEIGNANT', 'PEDAGOGIC_COORDINATOR'].includes(user?.role || '');
@@ -1864,7 +1871,6 @@ function BulletinsContent() {
   //    (même exigence pour les reçus finance).
   //    (implémentation après les constantes de sélection ci-dessous)
 
-  const selectedClassName = classes.find(c => c.id === selectedClassId)?.name || '';
   const selectedPeriodName = periods.find(p => p.id === selectedPeriodId)?.name || '';
   const selectedEvalTypeName = evaluationTypes.find(t => t.id === selectedEvalTypeId)?.name || '';
   const selectedEvalTypeCode = evaluationTypes.find(t => t.id === selectedEvalTypeId)?.code || '';

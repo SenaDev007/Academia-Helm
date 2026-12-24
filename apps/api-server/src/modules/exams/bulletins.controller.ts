@@ -2042,20 +2042,40 @@ export class BulletinsController {
             // texte libre — conservé tel quel
           }
         }
+        const avgNum = it.average == null || isNaN(Number(it.average)) ? null : Number(it.average);
+        const coefNum = Number(it.coefficient ?? 1) || 1;
         return {
           name: it.subject?.name ?? 'Matière',
           // ⭐ subjectId : jointure avec les grades (CM/CP réels, ci-dessous).
           subjectId: it.subjectId ?? null,
           // ⭐ CONTRAT PDF : `score` (et non `average`) — bulletin-pdf.service
           //    lit s.score / s.cm / s.cp / s.qualitativeCode / s.isAbsent.
-          score: it.average == null ? null : Number(it.average),
+          score: avgNum,
           qualitativeCode: null,
           isAbsent: false,
           appreciation: appreciation || '',
           cm: cm == null ? null : Number(cm),
           cp: cp == null ? null : Number(cp),
-          coefficient: Number(it.coefficient ?? 1),
+          coefficient: coefNum,
           rank: it.rank ?? null,
+          // ⭐ 2026-12-24 — CONDUITE coefficient 1 (totaux PDF secondaire) : le
+          //    gabarit trimestriel lit s.secMoyenne / s.secCoef / s.secNoteCoef.
+          //    Sans ces champs, les lignes hydratées depuis la fiche persistée
+          //    (mobile) affichaient « — » partout avec coef 1 → « TOTAL DES
+          //    COEFFICIENTS » réduit (voire = 1, seulement la Conduite) et
+          //    « TOTAL DES MOYENNES » faux. secHasSlot: false = pas de
+          //    composantes INT/DS sur une fiche (les colonnes affichent « — »
+          //    et non « ABS »).
+          secMoyenne: avgNum,
+          secCoef: coefNum,
+          secNoteCoef: avgNum != null ? avgNum * coefNum : null,
+          secRank: it.rank ?? null,
+          secHasSlot: false,
+          secInt1: null,
+          secInt2: null,
+          secMoyInter: null,
+          secDs1: null,
+          secDs2: null,
         };
       })
       .sort((a: any, b: any) => String(a.name).localeCompare(String(b.name)));
@@ -3612,6 +3632,42 @@ export class BulletinsController {
           total: conductScore,
         };
         subjectsWithConduite = [...resolvedSubjects, conductSubject];
+      }
+    }
+
+    // ⭐ 2026-12-24 — COHÉRENCE TOTALE CONDUITE (coefficient 1) : recalcul de
+    //    la moyenne générale du payload depuis les lignes FINALES (matières +
+    //    Conduite coef 1). La page 1 du PDF recalcule déjà le rapport des
+    //    totaux rendus ; sans ce recalcul, la page 2 (« Moyenne trimestrielle
+    //    »), le message WhatsApp et la fiche persistée (ReportCard) pouvaient
+    //    afficher une moyenne SANS la conduite (payload front sans la ligne
+    //    Conduite : race au clic, ou hydratation mobile) — incohérente avec
+    //    le tableau de la page 1.
+    //    • Second cycle (4e → Term) : Σ(note coef) / Σ(coefficients), la
+    //      conduite coef 1 et sa note y entrent comme une matière.
+    //    • Premier cycle (6e/5e) : moyenne SIMPLE des moyennes rendues, la
+    //      conduite compte comme une matière (miroir du moteur web).
+    //    Piste EN : lignes sans secMoyenne (moyennes /100) → aucun recadrage.
+    if (isAnySecondary && Array.isArray(subjectsWithConduite) && subjectsWithConduite.length > 0) {
+      const mRows = subjectsWithConduite.filter(
+        (s: any) => typeof s?.secMoyenne === 'number' && !isNaN(s.secMoyenne),
+      );
+      if (mRows.length > 0) {
+        if (body.secJunior === true) {
+          body.generalAverage =
+            mRows.reduce((sum: number, s: any) => sum + (s.secMoyenne as number), 0) / mRows.length;
+        } else {
+          const cSumR = mRows.reduce(
+            (sum: number, s: any) => sum + (typeof s.secCoef === 'number' ? s.secCoef : 1), 0,
+          );
+          const nSumR = mRows.reduce(
+            (sum: number, s: any) => sum + (typeof s.secNoteCoef === 'number'
+              ? s.secNoteCoef
+              : (s.secMoyenne as number) * (typeof s.secCoef === 'number' ? s.secCoef : 1)),
+            0,
+          );
+          if (cSumR > 0) body.generalAverage = nSumR / cSumR;
+        }
       }
     }
 

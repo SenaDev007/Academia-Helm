@@ -403,6 +403,12 @@ async function computeSecondaryPeriodAverages(
   periodEvals: any[],
   isJunior: boolean,
   coefficientBySubject: Map<string, number>,
+  // ⭐ 2026-12-24 — conduite (coefficient 1) intégrée au calcul des moyennes
+  //    de période (récap du 3e trimestre : T1/T2). La conduite n'est pas une
+  //    évaluation — elle vient de conduct_ledger via students-batch, période
+  //    par période. Sans ce paramètre, la moyenne T1/T2 omettait la conduite
+  //    alors que la moyenne du trimestre courant la compte désormais.
+  conductByStudent?: Map<string, number | null> | null,
 ): Promise<Map<string, number | null>> {
   // ⭐ FIX PERF (2026-09-21 — module Examen lent) : UN SEUL appel batché au
   //    lieu de N requêtes HTTP parallèles (une par évaluation).
@@ -443,6 +449,15 @@ async function computeSecondaryPeriodAverages(
         sumNoteCoef += moyenne * coef;
       }
     });
+    // ⭐ 2026-12-24 — conduite coefficient 1 : compte dans la moyenne de la
+    //    période, exactement comme pour le trimestre courant (un élève dont
+    //    la conduite est connue entre dans le calcul même s'il n'a aucune
+    //    note d'évaluation enregistrée pour cette période).
+    const conduct = conductByStudent?.get(studentId);
+    if (typeof conduct === 'number' && !isNaN(conduct)) {
+      if (isJunior) { sumMoy += conduct; countMoy++; }
+      else { sumCoef += 1; sumNoteCoef += conduct; }
+    }
     if (isJunior) out.set(studentId, countMoy ? sumMoy / countMoy : null);
     else out.set(studentId, sumCoef ? sumNoteCoef / sumCoef : null);
   });
@@ -1174,8 +1189,26 @@ function BulletinsContent() {
             averagesByPeriod.push(new Map());
             continue;
           }
+          // ⭐ 2026-12-24 — conduite des périodes T1/T2 (coefficient 1) : un
+          //    fetch students-batch par période — la conduite n'est pas une
+          //    évaluation, elle vit dans conduct_ledger — pour que les
+          //    moyennes T1/T2 du récap comptent la conduite comme le
+          //    trimestre courant (sinon : moyenne annuelle incohérente).
           // eslint-disable-next-line no-await-in-loop
-          const avgs = await computeSecondaryPeriodAverages(periodEvals, isJuniorSec, coefficientBySubject);
+          const conductRows = await fetch(
+            `/api/discipline/conduct/students-batch?classId=${selectedClassId}&periodId=${p.id}&academicYearId=${academicYear?.id}`,
+            { credentials: 'include' },
+          )
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null);
+          const conductMap = new Map<string, number | null>();
+          if (Array.isArray(conductRows)) {
+            for (const row of conductRows) {
+              if (row?.studentId) conductMap.set(row.studentId, typeof row.conductScore === 'number' ? row.conductScore : null);
+            }
+          }
+          // eslint-disable-next-line no-await-in-loop
+          const avgs = await computeSecondaryPeriodAverages(periodEvals, isJuniorSec, coefficientBySubject, conductMap);
           averagesByPeriod.push(avgs);
         }
         const [t1Map, t2Map] = averagesByPeriod;
@@ -1318,11 +1351,96 @@ function BulletinsContent() {
               },
             };
           });
+
+          // ⭐ 2026-12-24 — MOTEUR DE CALCUL : la conduite (coefficient 1)
+          //    entre désormais dans la moyenne trimestrielle, comme dans le
+          //    PDF généré (ex. : Σ coefficients matières = 21 → 22 avec la
+          //    conduite). Avant ce fix, l'injection ci-dessus n'affichait la
+          //    ligne Conduite que dans le tableau sans JAMAIS recalculer la
+          //    moyenne — le système calculait Σ(note coef)/Σ(coefficients)
+          //    sans la conduite. Recalcul complet : moyenne générale,
+          //    appréciation, rangs (trimestre + année), stats de classe et
+          //    décision du conseil.
+          //    Piste FR consolidée uniquement : la piste EN calcule sa
+          //    moyenne sur /100 (la conduite /20 y reste hors calcul, même
+          //    comportement que le PDF anglophone).
+          if (isSecondaryTrack) {
+            const isJuniorSecLocal = isJuniorSecondaryClass2(selectedClassName || '');
+            for (const student of results) {
+              let sumCoef = 0, sumNoteCoef = 0, sumMoy = 0, countMoy = 0;
+              for (const subject of subjects) {
+                const s = student.subjectScores[subject.id];
+                if (!s || s.moyenne === null || s.moyenne === undefined) continue;
+                if (isJuniorSecLocal) { sumMoy += s.moyenne; countMoy++; }
+                else {
+                  const coef = s.coefficient ?? subject.coefficient ?? 1;
+                  sumCoef += coef;
+                  sumNoteCoef += s.noteCoef ?? (s.moyenne * coef);
+                }
+              }
+              student.generalAverage = isJuniorSecLocal
+                ? (countMoy ? sumMoy / countMoy : null)
+                : (sumCoef ? sumNoteCoef / sumCoef : null);
+              student.appreciationGlobale = computeAppreciationSecondaire(student.generalAverage);
+              // Récap du 3e trimestre : la moyenne annuelle redevient
+              // (T1+T2+T3)/3 avec la NOUVELLE moyenne T3 (conduite incluse) —
+              // sinon l'annuelle mélangeait T3-sans-conduite et T1/T2-avec.
+              if (student.secondaryRecap) {
+                const parts = [
+                  student.secondaryRecap.period1Average,
+                  student.secondaryRecap.period2Average,
+                  student.generalAverage,
+                ].filter((v): v is number => v !== null);
+                const annual = parts.length ? parts.reduce((a, b) => a + b, 0) / parts.length : null;
+                student.secondaryRecap.annualAverage = annual;
+                student.secondaryRecap.decision = annual !== null
+                  ? (annual >= 10 ? 'Passe en classe supérieure' : 'Redouble')
+                  : null;
+              }
+            }
+            // Rang trimestriel — même règle que loadBulletins (tri desc,
+            // rang = position ; la moyenne inclut désormais la conduite).
+            results.sort((a, b) => (b.generalAverage ?? -1) - (a.generalAverage ?? -1));
+            results.forEach((r, idx) => { r.classRank = idx + 1; });
+            // Rang annuel dense (ex æquo gérés) — même règle que loadBulletins.
+            const rankedAnnual = results
+              .map((st) => ({ id: st.id, annual: st.secondaryRecap?.annualAverage ?? null }))
+              .filter((x) => x.annual !== null)
+              .sort((a, b) => (b.annual as number) - (a.annual as number));
+            let lastAnnualRank = 0;
+            let lastAnnualVal: number | null = null;
+            rankedAnnual.forEach((x, i) => {
+              const r = (i > 0 && x.annual === lastAnnualVal) ? lastAnnualRank : i + 1;
+              lastAnnualRank = r;
+              lastAnnualVal = x.annual;
+              const st = results.find((s2) => s2.id === x.id);
+              if (st?.secondaryRecap) st.secondaryRecap.annualRank = r;
+            });
+            // Stats de classe recalculées avec la nouvelle moyenne.
+            const validResults = results.filter(r => r.generalAverage !== null);
+            const classAverage = validResults.length > 0
+              ? validResults.reduce((sum, r) => sum + (r.generalAverage || 0), 0) / validResults.length
+              : null;
+            const passingCount = validResults.filter(r => (r.generalAverage || 0) >= 10).length;
+            return {
+              ...prev,
+              subjects,
+              results,
+              stats: {
+                totalStudents: results.length,
+                composedStudents: validResults.length,
+                classAverage,
+                passingCount,
+                failingCount: validResults.length - passingCount,
+                passingRate: validResults.length > 0 ? (passingCount / validResults.length) * 100 : 0,
+              },
+            };
+          }
           return { ...prev, subjects, results };
         });
       })
       .catch(() => {});
-  }, [isSecondaire, scopeLang, isSecondaryTrack, bulletinData?.subjects.length, bulletinData?.results.length, academicYear?.id, selectedPeriodId, selectedClassId]);
+  }, [isSecondaire, scopeLang, isSecondaryTrack, bulletinData?.subjects.length, bulletinData?.results.length, academicYear?.id, selectedPeriodId, selectedClassId, selectedClassName]);
 
   const toggleStudent = (studentId: string) => {
     setExpandedStudents(prev => {

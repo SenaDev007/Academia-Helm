@@ -192,6 +192,14 @@ class BulletinDocsInput {
   final String yearLabel;
   final String className;
 
+  /// ⭐ 2026-12-24 — conduite (coefficient 1) : studentId → note de conduite
+  ///    /20 (conduct_ledger du module Vie Scolaire, endpoint batch
+  ///    /discipline/conduct/students-batch). Affichée comme ligne « Conduite »
+  ///    dans les bulletins secondaires (consolidé + par évaluation) et comptée
+  ///    dans la moyenne générale — parité web/PDF (le backend injecte la
+  ///    matière Conduite dans subjects[] côté PDF).
+  final Map<String, num?> conductScores;
+
   const BulletinDocsInput({
     required this.evals,
     required this.sheets,
@@ -202,6 +210,7 @@ class BulletinDocsInput {
     required this.periodLabel,
     required this.yearLabel,
     required this.className,
+    this.conductScores = const <String, num?>{},
   });
 }
 
@@ -412,6 +421,14 @@ class ExamBulletinDocsView extends StatelessWidget {
       return totals.isNotEmpty
           ? totals.fold<num>(0, (num a, num b) => a + b) / totals.length
           : -1;
+    }
+    if (_isSec) {
+      // ⭐ 2026-12-24 — rang secondaire sur la moyenne PONDÉRÉE du bulletin
+      //    trimestriel consolidé (Σ note coef / Σ coef, conduite coefficient
+      //    1 incluse) — l'ancienne moyenne arithmétique simple n'était pas
+      //    alignée sur la moyenne affichée dans le bulletin (et le rang en
+      //    différait dès que les coefficients ne sont pas tous égaux).
+      return secGenAvgOf(input, s);
     }
     final List<num> vals = <num>[
       for (final Map<String, dynamic> row in s.bySubject.values)
@@ -1643,6 +1660,14 @@ class SecondaireEvalBulletinCard extends StatelessWidget {
         note: row?['isAbsent'] == true ? null : bNumericScore(row),
       ));
     }
+    // ⭐ 2026-12-24 — LIGNE « CONDUITE » (miroir web BulletinSecondaireEvalPage1
+    //    : la matière __conduct__ est injectée dans subjects[] et sa note /
+    //    20 entre dans la moyenne de l'évaluation). Hors rang de matière.
+    final num? conductEval = input.conductScores[student.id];
+    if (conductEval != null) {
+      rows.add((subject: 'Conduite', note: conductEval));
+      catOf['Conduite'] = bulletinSubjectCategory('Conduite');
+    }
     rows.sort((a, b) {
       final int c = bulletinCategoryOrder(catOf[a.subject] ?? 'AUTRES')
           .compareTo(bulletinCategoryOrder(catOf[b.subject] ?? 'AUTRES'));
@@ -1845,6 +1870,12 @@ class _SecSlotRow {
   final num coefficient;
   final num? int1, int2, ds1, ds2;
   final bool absInt1, absInt2, absDs1, absDs2;
+  /// ⭐ 2026-12-24 — ligne « Conduite » : pas de slots INT/DS (affichés « — »),
+  ///    hors rang par matière mais comptée dans la moyenne (coef 1).
+  final bool isConduct;
+  /// ⭐ 2026-12-24 — note imposée (conduite depuis conduct_ledger) : court-
+  ///    circuite le calcul slots (INT/DS) qui serait null.
+  final num? moyenneOverride;
   const _SecSlotRow({
     required this.subject,
     required this.category,
@@ -1857,9 +1888,12 @@ class _SecSlotRow {
     this.absInt2 = false,
     this.absDs1 = false,
     this.absDs2 = false,
+    this.isConduct = false,
+    this.moyenneOverride,
   });
 
   num? get moyInter {
+    if (moyenneOverride != null) return null;
     final List<num> v = <num>[
       if (int1 != null) int1!,
       if (int2 != null) int2!,
@@ -1870,6 +1904,8 @@ class _SecSlotRow {
   }
 
   num? get moyenne {
+    // ⭐ 2026-12-24 — conduite : note imposée (conduct_ledger), pas de slots.
+    if (moyenneOverride != null) return moyenneOverride;
     final List<num> v = <num>[
       if (moyInter != null) moyInter!,
       if (ds1 != null) ds1!,
@@ -1904,6 +1940,21 @@ List<_SecSlotRow> bSecRows(BulletinDocsInput input, BStudent s) {
       absDs2: r('DS2')?['isAbsent'] == true,
     ));
   }
+  // ⭐ 2026-12-24 — LIGNE « CONDUITE » (coefficient 1, miroir web/PDF) : la
+  //    note vient de conduct_ledger (students-batch). Elle entre dans la
+  //    moyenne pondérée (Σ note coef / Σ coef) — comme le PDF qui injecte la
+  //    matière Conduite dans subjects[] — mais SANS rang de matière (le web
+  //    laisse subjectRank null pour la conduite).
+  final num? conduct = input.conductScores[s.id];
+  if (conduct != null) {
+    out.add(_SecSlotRow(
+      subject: 'Conduite',
+      category: bulletinSubjectCategory('Conduite'),
+      coefficient: 1,
+      moyenneOverride: conduct,
+      isConduct: true,
+    ));
+  }
   out.sort((a, b) {
     final int c = bulletinCategoryOrder(a.category)
         .compareTo(bulletinCategoryOrder(b.category));
@@ -1911,6 +1962,40 @@ List<_SecSlotRow> bSecRows(BulletinDocsInput input, BStudent s) {
     return a.subject.toLowerCase().compareTo(b.subject.toLowerCase());
   });
   return out;
+}
+
+/// ⭐ 2026-12-24 — Moyenne générale du bulletin secondaire consolidé (top-level
+/// pour être partagée par la carte ET le rang global) : conduite coefficient 1
+/// incluse (la ligne Conduite est ajoutée par bSecRows dès que
+/// input.conductScores contient l'élève).
+///   junior (6e/5e) : moyenne simple des moyennes (conduite incluse) ;
+///   senior (4e → Tle) : Σ(note coef) / Σ(coefficients) (conduite coef 1).
+bool secIsJunior(BulletinDocsInput input) {
+  final RegExpMatch? m = RegExp(r'(\d+)').firstMatch(input.className);
+  final int? n = int.tryParse(m?.group(1) ?? '');
+  return n == 6 || n == 5;
+}
+
+num secGenAvgOf(BulletinDocsInput input, BStudent s) {
+  final bool junior = secIsJunior(input);
+  final List<_SecSlotRow> rows = bSecRows(input, s);
+  if (junior) {
+    final List<num> vals = <num>[
+      for (final _SecSlotRow r in rows) if (r.moyenne != null) r.moyenne!,
+    ];
+    return vals.isNotEmpty
+        ? vals.fold<num>(0, (num a, num b) => a + b) / vals.length
+        : -1;
+  }
+  num sumNote = 0;
+  num sumCoef = 0;
+  for (final _SecSlotRow r in rows) {
+    if (r.noteCoef != null) {
+      sumNote += r.noteCoef!;
+      sumCoef += r.coefficient;
+    }
+  }
+  return sumCoef > 0 ? sumNote / sumCoef : -1;
 }
 
 class SecondaireTrimestreBulletinCard extends StatelessWidget {
@@ -1929,32 +2014,9 @@ class SecondaireTrimestreBulletinCard extends StatelessWidget {
   final int effectif;
   final int rank;
 
-  bool _isJunior() {
-    final RegExpMatch? m = RegExp(r'(\d+)').firstMatch(input.className);
-    final int? n = int.tryParse(m?.group(1) ?? '');
-    return n == 6 || n == 5;
-  }
+  bool _isJunior() => secIsJunior(input);
 
-  num _genAvgOf(BStudent s, bool junior) {
-    final List<_SecSlotRow> rows = bSecRows(input, s);
-    if (junior) {
-      final List<num> vals = <num>[
-        for (final _SecSlotRow r in rows) if (r.moyenne != null) r.moyenne!,
-      ];
-      return vals.isNotEmpty
-          ? vals.fold<num>(0, (num a, num b) => a + b) / vals.length
-          : -1;
-    }
-    num sumNote = 0;
-    num sumCoef = 0;
-    for (final _SecSlotRow r in rows) {
-      if (r.noteCoef != null) {
-        sumNote += r.noteCoef!;
-        sumCoef += r.coefficient;
-      }
-    }
-    return sumCoef > 0 ? sumNote / sumCoef : -1;
-  }
+  num _genAvgOf(BStudent s, bool junior) => secGenAvgOf(input, s);
 
   @override
   Widget build(BuildContext context) {
@@ -1966,6 +2028,10 @@ class SecondaireTrimestreBulletinCard extends StatelessWidget {
     final Map<String, int> subjectRanks = <String, int>{};
     for (final _SecSlotRow r in rows) {
       if (r.moyenne == null) continue;
+      // ⭐ 2026-12-24 — la conduite est HORS rang de matière (miroir web :
+      //    subjectRank null pour __conduct__) ; les rangs des AUTRES matières
+      //    ne comparent jamais contre une note de conduite d'un autre élève.
+      if (r.isConduct) continue;
       int better = 0;
       for (final BStudent other in allStudents) {
         if (other.id == student.id) continue;

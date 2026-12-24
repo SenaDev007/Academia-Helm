@@ -104,6 +104,44 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
   /// Signature enregistrée du directeur connecté (peut être null).
   String? _savedSignature;
 
+  // ⭐ 2026-12-24 — conduite (coefficient 1) des bulletins secondaires :
+  //    studentId → note /20 (conduct_ledger du module Vie Scolaire, endpoint
+  //    batch /discipline/conduct/students-batch — miroir web useEffect
+  //    injection __conduct__). Affichée dans le bulletin trimestriel consolidé
+  //    + bulletin d'évaluation secondaire et comptée dans la moyenne (coef 1).
+  Map<String, num?> _docConduct = const <String, num?>{};
+
+  /// Conduite batchée de la classe — silencieux si l'école n'utilise pas le
+  /// module Vie Scolaire (réponse vide/404 → aucune ligne « Conduite »,
+  /// même comportement que le web .catch(() => {})).
+  Future<Map<String, num?>> _loadConductBatch(
+      String classId, String periodId, String yearId) async {
+    try {
+      final Response<dynamic> res = await ref
+          .read(apiClientProvider)
+          .dio
+          .get<dynamic>('/discipline/conduct/students-batch',
+              queryParameters: <String, dynamic>{
+            'classId': classId,
+            'periodId': periodId,
+            'academicYearId': yearId,
+          });
+      final dynamic data = res.data;
+      if (data is! List) return const <String, num?>{};
+      final Map<String, num?> out = <String, num?>{};
+      for (final dynamic row in data) {
+        if (row is! Map) continue;
+        final dynamic sid = row['studentId'];
+        if (sid == null || '$sid'.isEmpty) continue;
+        final dynamic score = row['conductScore'];
+        out['$sid'] = score is num ? score : null;
+      }
+      return out;
+    } catch (_) {
+      return const <String, num?>{};
+    }
+  }
+
   // ⭐ 2026-12-14 — BULLETIN D'ÉVALUATION À L'ÉCRAN (parité web sous-onglet
   //    « Bulletin d'évaluation » : Trimestre + Classe → documents par élève).
   //    L'ancien rendu montrait uniquement les cartes d'actions workflow —
@@ -754,6 +792,20 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
           _docError = 'Impossible de charger les notes des bulletins — réessayez.';
         }
       });
+      // ⭐ 2026-12-24 — conduite (coef 1) : uniquement SECONDAIRE FR (miroir
+      //    web : l'injection __conduct__ ne vaut que pour les bulletins
+      //    secondaires FR — maternelle/primaire/EN n'ont pas de conduite).
+      //    Hors setState ci-dessus : un échec réseau ne doit pas masquer les
+      //    notes déjà chargées (conduite absente = tableau sans la ligne).
+      final bool secFr = (scope?.levelCode ?? '').toUpperCase() == 'SECONDAIRE' &&
+          !enScope;
+      if (secFr && mounted) {
+        final Map<String, num?> conduct =
+            await _loadConductBatch(classId, periodId, year);
+        if (mounted) setState(() => _docConduct = conduct);
+      } else if (mounted) {
+        _docConduct = const <String, num?>{};
+      }
     } on TimeoutException {
       if (mounted) {
         setState(() {
@@ -1002,6 +1054,7 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
               periodLabel: periodLabel,
               yearLabel: yearLabel,
               className: '${cls['name'] ?? 'Classe'}',
+              conductScores: _docConduct,
             ),
           ),
         ],

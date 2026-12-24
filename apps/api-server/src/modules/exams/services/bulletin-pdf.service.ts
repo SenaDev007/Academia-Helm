@@ -1591,6 +1591,21 @@ ${page2Content}
     //    ⭐ 2026-09-30 — Suppression colonne « Signature » → -1 colspan.
     //    ⭐ T32 — colspans recalés sur la grille RÉELLE (10/12) : l'ancien
     //    11/13 débordait d'une colonne → même colonne fantôme que les bilans.
+    //    ⭐ 2026-12-24 — CONDUITE coefficient 1 : sur la piste senior, la
+    //    moyenne trimestrielle AFFICHÉE est désormais le rapport des DEUX
+    //    totaux affichés (Σ moy × coef / Σ coef — la conduite coef 1 y entre,
+    //    elle est injectée dans subjects[] plus haut) ; avant, le gabarit
+    //    reprenait data.generalAverage qui, sur le chemin d'hydratation
+    //    serveur (payload mobile minimal), arrivait en moyenne SIMPLE sans
+    //    la conduite → le PDF montrait une moyenne incohérente avec ses
+    //    propres totaux. Le front (charge normale) calcule déjà exactement
+    //    ce rapport : valeur identique, source unique.
+    const quarterlyAverage =
+      !isJunior &&
+      typeof totalCoef === 'number' && totalCoef > 0 &&
+      typeof totalNotesCoef === 'number' && totalNotesCoef > 0
+        ? totalNotesCoef / totalCoef
+        : data.generalAverage;
     const totalRows = `
       ${!isJunior ? `
       <tr style="background:#f1f5f9;font-weight:bold;">
@@ -1605,7 +1620,7 @@ ${page2Content}
       </tr>` : ''}
       <tr style="background:#0A2A5E;color:#fff;font-weight:bold;">
         <td colspan="6" style="padding:3px;font-size:8px;text-transform:uppercase;text-align:right;">Moyenne trimestrielle</td>
-        <td colspan="${isJunior ? 1 : 2}" style="padding:3px;text-align:center;font-size:11px;color:#fff;">${fmtSec(data.generalAverage)}</td>
+        <td colspan="${isJunior ? 1 : 2}" style="padding:3px;text-align:center;font-size:11px;color:#fff;">${fmtSec(quarterlyAverage)}</td>
         <td colspan="${isJunior ? 3 : 4}" style="padding:3px;text-align:center;font-size:9px;color:#fff;">Rang : ${formatRank(data.classRank, feminine)} / ${data.totalStudents}</td>
       </tr>`;
 

@@ -2578,6 +2578,67 @@ export class BulletinsController {
 
     // 7. Moyennes / rang / stats de classe (miroir _averageOf écran :
     //    moyenne simple des notes /20 par matière présente).
+    // ⭐ 2026-12-24 — CONDUITE (coefficient 1) : batch conduct_ledger +
+    //    sanctions du trimestre (formule identique à l'endpoint
+    //    /discipline/conduct/students-batch). La conduite compte désormais
+    //    dans la moyenne et le rang — miroir web (loadBulletins recalcule la
+    //    moyenne APRÈS l'injection __conduct__) — sinon le PDF hydraté
+    //    serveur (payload mobile minimal) affichait une moyenne SANS la
+    //    conduite alors que le tableau la montrait.
+    const conductScoresByStudent = new Map<string, number>();
+    try {
+      const evalStudentIds = [...byStudent.keys()];
+      if (evalStudentIds.length > 0 && body.periodId && academicYearId) {
+        const [ledgerRows, sanctionsRows, conductSettingsRow] = await Promise.all([
+          this.prisma.conductLedger.findMany({
+            where: {
+              tenantId: resolvedTenantId,
+              quarterId: body.periodId,
+              studentId: { in: evalStudentIds },
+            },
+            select: { studentId: true, conductFinal: true },
+          }).catch(() => [] as any[]),
+          this.prisma.sanction.findMany({
+            where: {
+              tenantId: resolvedTenantId,
+              academicYearId,
+              status: 'ACTIVE',
+              studentId: { in: evalStudentIds },
+            },
+            select: { studentId: true, pointsDeducted: true, quarterId: true },
+          }).catch(() => [] as any[]),
+          this.prisma.conductSetting.findFirst({
+            where: { tenantId: resolvedTenantId, academicYearId },
+            orderBy: { createdAt: 'desc' },
+          }).catch(() => null),
+        ]);
+        const baseline =
+          conductSettingsRow ? Number((conductSettingsRow as any).conductReference) : 17;
+        const ledgerBySid = new Map<string, any>(
+          (ledgerRows as any[]).map((l) => [String(l.studentId), l]),
+        );
+        const pointsBySid = new Map<string, number>();
+        for (const s of sanctionsRows as any[]) {
+          // Seulement les sanctions du trimestre courant (ou legacy sans quarter).
+          if (s.quarterId && String(s.quarterId) !== String(body.periodId)) continue;
+          const sid = String(s.studentId ?? '');
+          if (!sid) continue;
+          pointsBySid.set(sid, (pointsBySid.get(sid) || 0) + (Number(s.pointsDeducted) || 0));
+        }
+        for (const sid of evalStudentIds) {
+          const ledger = ledgerBySid.get(sid);
+          if (ledger) {
+            const v = Number(ledger.conductFinal);
+            if (!isNaN(v) && v > 0) conductScoresByStudent.set(sid, v);
+          } else {
+            const pts = pointsBySid.get(sid) || 0;
+            if (pts > 0) conductScoresByStudent.set(sid, Math.max(0, baseline - pts));
+          }
+        }
+      }
+    } catch {
+      // Conduite indisponible → moyenne sans conduite (comportement historique)
+    }
     const averagesByStudent = new Map<string, number>();
     for (const [sid, rec] of byStudent.entries()) {
       const vals: number[] = [];
@@ -2589,6 +2650,10 @@ export class BulletinsController {
         const v = sc != null ? sc : (cc.cm != null || cc.cp != null ? (cc.cm ?? 0) + (cc.cp ?? 0) : null);
         if (v != null) vals.push(v);
       }
+      // ⭐ 2026-12-24 — la conduite entre dans la moyenne (coefficient 1 :
+      //    moyenne simple = une note de plus dans le lot).
+      const conductAvg = conductScoresByStudent.get(sid);
+      if (conductAvg != null) vals.push(conductAvg);
       if (vals.length > 0) {
         averagesByStudent.set(sid, vals.reduce((s, v) => s + v, 0) / vals.length);
       }

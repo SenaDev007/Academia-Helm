@@ -7,7 +7,7 @@ publish_to: "none"
 #    évaluations + rang), fin du faux « vérifiez la connexion » de Helm
 #    Connect (tenantId requis sur /whatsapp/inbox/*), bouton « Télécharger le
 #    PDF du bulletin » + toast, récap trimestriel en tête des bulletins.
-version: 1.0.121+129
+version: 1.0.122+130
 
 environment:
   # pdf 3.13.x exige Dart ≥ 3.12 (chaîne image 4.13 / archive 4.7).

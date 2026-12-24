@@ -1530,19 +1530,37 @@ ${page2Content}
       subjectRows += buildBilanRow(cat, subjects);
     }
 
-    // ── Totaux (4e → Terminale uniquement) — avec fallback serveur ──────────
-    let totalCoef = typeof data.secTotalCoef === 'number' ? data.secTotalCoef : null;
-    let totalNotesCoef = typeof data.secTotalNotesCoef === 'number' ? data.secTotalNotesCoef : null;
-    if (!isJunior && (totalCoef === null || totalNotesCoef === null)) {
-      let cSum = 0, nSum = 0;
+    // ── Totaux (4e → Terminale uniquement) ──────────────────────────────────
+    //    ⭐ 2026-12-24 — CONDUITE coefficient 1 : les totaux sont désormais
+    //    TOUJOURS recalculés depuis les lignes RÉELLEMENT rendues
+    //    (data.subjects APRÈS l'injection/fusion de la « Conduite » par le
+    //    contrôleur). Avant, les valeurs du front (secTotalCoef /
+    //    secTotalNotesCoef — calculées sur bulletinData AVANT l'injection
+    //    __conduct__ quand le fetch conduite n'avait pas abouti : race au
+    //    clic « Générer PDF ») écrasaient le recalcul → le PDF affichait la
+    //    ligne Conduite (note + coef 1) mais « TOTAL DES COEFFICIENTS » sans
+    //    ce coef 1 (ex. 21 au lieu de 22) et « TOTAL DES MOYENNES (Σ moy ×
+    //    coef) » sans sa note — moyenne trimestrielle incohérente avec ses
+    //    propres lignes. Repli : valeurs du front si aucune ligne exploitable
+    //    (sécurité) ; piste junior : pas de colonnes coef → valeurs du front.
+    let totalCoef: number | null = null;
+    let totalNotesCoef: number | null = null;
+    {
+      let cSum = 0, nSum = 0, rowCount = 0;
       for (const s of data.subjects) {
         if (typeof s.secMoyenne !== 'number') continue;
+        rowCount++;
         const coef = typeof s.secCoef === 'number' ? s.secCoef : 1;
         cSum += coef;
         nSum += typeof s.secNoteCoef === 'number' ? s.secNoteCoef : s.secMoyenne * coef;
       }
-      if (totalCoef === null) totalCoef = cSum;
-      if (totalNotesCoef === null) totalNotesCoef = nSum;
+      if (!isJunior && rowCount > 0) {
+        totalCoef = cSum;
+        totalNotesCoef = nSum;
+      } else {
+        totalCoef = typeof data.secTotalCoef === 'number' ? data.secTotalCoef : null;
+        totalNotesCoef = typeof data.secTotalNotesCoef === 'number' ? data.secTotalNotesCoef : null;
+      }
     }
 
     // ── En-tête du tableau — ⭐ 2026-09-28 ABRÉVIATIONS (exigence promoteur) :
@@ -1600,12 +1618,23 @@ ${page2Content}
     //    la conduite → le PDF montrait une moyenne incohérente avec ses
     //    propres totaux. Le front (charge normale) calcule déjà exactement
     //    ce rapport : valeur identique, source unique.
+    const juniorSimpleMean: number | null = (() => {
+      if (!isJunior) return null;
+      const mvals = (data.subjects || [])
+        .map((s: any) => s.secMoyenne)
+        .filter((v: any): v is number => typeof v === 'number' && !isNaN(v));
+      return mvals.length > 0
+        ? mvals.reduce((a: number, b: number) => a + b, 0) / mvals.length
+        : null;
+    })();
     const quarterlyAverage =
       !isJunior &&
       typeof totalCoef === 'number' && totalCoef > 0 &&
       typeof totalNotesCoef === 'number' && totalNotesCoef > 0
         ? totalNotesCoef / totalCoef
-        : data.generalAverage;
+        : isJunior && juniorSimpleMean !== null
+          ? juniorSimpleMean
+          : data.generalAverage;
     const totalRows = `
       ${!isJunior ? `
       <tr style="background:#f1f5f9;font-weight:bold;">

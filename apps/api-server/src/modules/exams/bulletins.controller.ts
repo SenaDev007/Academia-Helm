@@ -2324,7 +2324,7 @@ export class BulletinsController {
           status: 'VALIDATED',
         },
         include: {
-          subject: { select: { name: true } },
+          subject: { select: { name: true, coefficient: true } },
           evaluationType: { select: { id: true, name: true, code: true } },
         },
         orderBy: { createdAt: 'asc' },
@@ -2564,6 +2564,14 @@ export class BulletinsController {
           appreciation: cmCpOf(g0).text || '',
           cm: null,
           cp: null,
+          // ⭐ 2026-12-24 — CONDUITE coefficient 1 (totaux PDF) : le gabarit
+          //    secondaire recalcule « TOTAL DES COEFFICIENTS / TOTAL DES MOYENNES
+          //    » depuis les lignes rendues — sans secCoef ici, chaque matière
+          //    comptait coef 1 (Σ = nombre de matières au lieu de Σ réel, ex. 21)
+          //    et la moyenne trimestrielle du PDF hydraté était fausse.
+          secCoef: (ev0 as any)?.subject?.coefficient != null
+            ? Number((ev0 as any).subject.coefficient)
+            : 1,
           secInt1: int1,
           secInt2: int2,
           secDs1: ds1,

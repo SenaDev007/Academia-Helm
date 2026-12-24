@@ -842,7 +842,7 @@ function BulletinsTab({ studentId, academicYearId, child }: { studentId: string;
                         {item.average !== null ? Number(item.average).toFixed(2) : '—'}
                       </td>
                       <td className="text-center px-3 py-2 text-slate-500">{item.coefficient || '—'}</td>
-                      <td className="text-center px-3 py-2 text-slate-500">{item.computedRank ?? item.rank || '—'}</td>
+                      <td className="text-center px-3 py-2 text-slate-500">{(item.computedRank ?? item.rank) || '—'}</td>
                       <td className="px-3 py-2 text-slate-600 text-xs">{item.comments || '—'}</td>
                     </tr>
                   ))}

@@ -100,6 +100,20 @@ async function bootstrap() {
   //    Avec trust proxy, req.ip = l'IP réelle du client (X-Forwarded-For).
   app.set('trust proxy', true);
 
+  // ⭐ 2026-12-25 — PING TRACE (audit sommeil, NEON-COST-AUDIT.md §9) :
+  //    « site en pause, personne actif, pourtant Railway et Neon ne dorment
+  //    pas » — le code est propre (§8), donc le réveil vient d'un ping entrant.
+  //    Ce middleware rend visible dans les logs Railway chaque GET sur les
+  //    routes de diagnostic publiques (/, /health, /api/ready…) avec IP+UA :
+  //    le pingeur externe (monitor uptime, worker oublié…) s'y trahira par sa
+  //    cadence. Zéro SQL, pass-through pur.
+  try {
+    const { pingTrace } = require('./common/middleware/ping-trace.middleware');
+    app.use(pingTrace());
+  } catch (e: any) {
+    logger.warn(`ping-trace middleware indisponible: ${e?.message || e}`);
+  }
+
   // ⭐ PERFORMANCE CONCURRENCE — compression gzip des réponses JSON :
   //    les dashboards/listes renvoient souvent 100 Ko+ de JSON ; sur les
   //    connexions mobiles (3G/4G écoles), le transfert domine la latence.

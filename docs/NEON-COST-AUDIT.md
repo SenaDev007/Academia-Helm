@@ -389,3 +389,78 @@ requête utilisateur réelle (web/mobile), (b) un boot de conteneur causé par
 cette requête ou un déploiement, (c) un pingeur externe listé en §8.4.
 Sans utilisateur connecté : Railway dort (scale-to-zero) et Neon affiche
 « Suspended » ≤ 5 min après la dernière requête.
+
+---
+
+## 9. Audit du 25/12/2026 — « site en pause, pourtant Railway et Neon ne dorment pas »
+
+> Contexte utilisateur : site mis en pause depuis quelques heures (vérifié :
+> HTTP 402 `DEPLOYMENT_DISABLED` sur `academiahelm.com` ET `app.academiahelm.com`
+> → le frontend ne peut pas être le réveil), personne actif, Railway et Neon
+> « toujours éveillés ».
+
+### 9.1 État vérifié en direct
+
+- **Déploiement Railway = 1.0.175 / c3125f1** (passe STRICTE §8 incluse).
+  Vérification repo : les seuls timers restants sont in-memory (moniteur
+  mémoire, caches, sweep connexions) — **aucune tâche programmée** ne subsiste.
+- **Mesures d'uptime `/health` (18:41-18:54 UTC)** :
+
+  | Heure UTC | uptime | Boot | Interprétation |
+  |---|---|---|---|
+  | 18:41:37 | **10 s** | 18:41:27 | le conteneur **venait de dormir** — réveil par le 1ᵉʳ sond diagnostic → le sommeil Railway fonctionne par intermittence |
+  | 18:44:32 | 185 s | 18:41:27 | même boot |
+  | 18:54:04 | **757 s** | 18:41:27 | **après 9,5 min de silence total (zéro requête de notre part), il ne s'était PAS rendormi** (seuil Railway 5-10 min) → activité externe pendant la fenêtre |
+  | 19:07:12 | **1545 s** | 18:41:27 | après une 2ᵉ fenêtre de **12 min** de silence total : toujours le même boot → **26 min d'affilée éveillé sans trafic** → un acteur externe (pingeur) ou un trafic sortant le maintient éveillé après chaque boot |
+
+- **`/api/ready` toujours actif** (vérifié live 18:55:30 UTC, `database:
+  connected`) : chaque appel exécute `SELECT 1` → **tout monitor pointé dessus
+  réveille Railway ET Neon à chaque ping**. C'est le réveil « à deux étages »
+  parfait : Railway maintenu éveillé par la requête, Neon par le SQL.
+
+### 9.2 Explication fondamentale (à retenir)
+
+La « pause » du site (Vercel) n'arrête **ni Railway ni Neon** — trois
+plateformes indépendantes. Railway ne dort que si le mode Serverless/app
+sleeping est activé **ET** qu'aucun trafic (entrants comme sortants — docs
+Railway : détection sur le trafic SORTANT) pendant ~5-10 min. Neon ne dort
+qu'après 5 min **sans aucune requête SQL**. Hors utilisateurs réels, les
+seuls réveilleurs possibles : §8.4 (monitors externes, Process A, autosuspend
+désactivé, VPS, 2ᵉ service) + desktop app laissée ouverte (boucle de sync).
+
+### 9.3 Instrumentation ajoutée (commit du jour) — traquer le pingeur en flagrant délit
+
+`common/middleware/ping-trace.middleware.ts` + branchement `main.ts` :
+loggue chaque GET/HEAD sur les routes de diagnostic publiques (`/`, `/health`,
+`/api/health`, `/api/health/db`, `/api/ready`, `/ping…`) avec **IP réelle**
+(`cf-connecting-ip`), **User-Agent** et flag **« SQL (réveil Neon) »** pour
+`/api/ready` et `/api/health/db`. Pass-through pur, zéro SQL ajouté.
+
+**Exploitation** : Railway > service api > Deployments > Logs, filtre
+`[PingTrace]` → cadence + chemin + IP + UA identifient le pingeur sans
+ambiguïté. À retirer une fois le coupable éradiqué (optionnel).
+
+### 9.4 Plan de vérification (ordre strict, côté exploitant)
+
+1. **Railway > Deployments > Logs** : filtrer `[PingTrace]`. Les sondes de
+   diagnostic du 25/12 apparaissent à 18:41, 18:44, 18:54, 18:55:30 UTC + le
+   boot du déploiement de ce commit — ne pas les confondre avec le pingeur.
+2. **Neon** : compute → « Last active » + **Suspend after inactivity = 5 min**
+   (jamais « Always active »).
+3. **Sond SQL** : `NEON_PWD=… python3 scripts/neon-probe-top-queries.py 5` —
+   si `findPendingDue` progresse 1×/min → **Process A vivant** → rotation du
+   mot de passe `neondb_owner` (recommandée depuis §5.5/§6.4, jamais faite ;
+   de toute façon obligatoire — credentials circulés en clair) puis
+   DATABASE_URL à jour dans Railway + Vercel + redéploiement. La rotation tue
+   Process A où qu'il vive (auth 28P01 à son tick suivant).
+4. **Monitors externes** (UptimeRobot, BetterStack, cron-job.org, status
+   pages…) pointant `api.academiahelm.com` : supprimer les checks. **JAMAIS**
+   pointer `/api/ready` (SELECT 1 par appel) ; même `/health` (zéro SQL)
+   maintient Railway éveillé → en mode sommeil, tout monitor doit disparaître.
+5. **Railway > projet** : liste de TOUS les services (2ᵉ API/worker oublié) ;
+   vérifier Serverless/app sleeping activé sur le service API ; vérifier
+   l'absence de Static Outbound IP (caveat docs Railway : maintient éveillé).
+6. **VPS OVH** : `docker ps` — le stack `docker-compose.prod.yml` ne doit pas
+   tourner avec l'URL Neon de prod.
+7. **Desktop app** laissée ouverte dans une école (boucle de sync pendant
+   l'exécution de l'app) : vérifier les sessions/utilisateurs connectés.

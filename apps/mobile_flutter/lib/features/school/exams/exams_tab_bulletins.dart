@@ -309,6 +309,62 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
     }
   }
 
+  /// ⭐ 2026-12-26 — Résolution du TYPE d'évaluation avant tout envoi/génération
+  ///    (fin de l'anomalie « envoi groupé EC → parents reçoivent EM2 » :
+  ///    l'ancien corps passait `evaluationTypeId: null` → l'hydratation serveur
+  ///    rendait la fiche la PLUS RÉCENTE de la période — EM2 générée après
+  ///    EC — au lieu de l'évaluation voulue). Types distincts des évaluations
+  ///    VALIDÉES chargées à l'écran : 1 ⇒ utilisée directement ; plusieurs ⇒
+  ///    dialog de choix (annulable ⇒ l'appelant abandonne) ; 0 ⇒ null,auto
+  ///    (comportement historique — le backend échoue honnêtement si rien n'est
+  ///    servable). Miroir de la sélection de type du web (onglet Bulletins).
+  Future<({String? id, String name})?> _pickEvaluationType() async {
+    final Map<String, ({String name, String code})> typesById =
+        <String, ({String name, String code})>{};
+    for (final ExamEvaluation ev in _docEvals) {
+      final String id = ev.evaluationTypeId ?? '';
+      if (id.isEmpty || typesById.containsKey(id)) continue;
+      final String rawName = (ev.evaluationTypeName ?? '').trim();
+      typesById[id] = (
+        name: rawName.isNotEmpty
+            ? rawName
+            : ((ev.evaluationTypeCode ?? '').trim().isNotEmpty
+                ? ev.evaluationTypeCode!.trim()
+                : 'Évaluation'),
+        code: ev.evaluationTypeCode ?? '',
+      );
+    }
+    if (typesById.isEmpty) return (id: null, name: '');
+    if (typesById.length == 1) {
+      final MapEntry<String, ({String name, String code})> only =
+          typesById.entries.first;
+      return (id: only.key, name: only.value.name);
+    }
+    final MapEntry<String, ({String name, String code})>? picked =
+        await showDialog<MapEntry<String, ({String name, String code})>>(
+      context: context,
+      builder: (BuildContext dlgCtx) => SimpleDialog(
+        title: const Text(
+          'Quelle évaluation envoyer ?',
+          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+        ),
+        children: typesById.entries
+            .map((MapEntry<String, ({String name, String code})> e) =>
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(dlgCtx, e),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Text(e.value.name,
+                        style: const TextStyle(fontSize: 13)),
+                  ),
+                ))
+            .toList(),
+      ),
+    );
+    if (picked == null) return null; // annulé par l'utilisateur
+    return (id: picked.key, name: picked.value.name);
+  }
+
   /// ⭐ Parité web 2026-12-11 — « Toute la classe » (bouton du workspace web) :
   ///    boucle POST /bulletins/generate-pdf sur chaque élève (même hydratation
   ///    serveur que whatsapp-link).
@@ -317,9 +373,14 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
   ///    ExportService.saveGeneratedFiles — snackbar « N bulletin(s)
   ///    enregistré(s) dans Téléchargements. » (retour promoteur : le partage
   ///    système était interprété comme « le téléchargement ne se fait pas »).
+  ///    ⭐ 2026-12-26 — type d'évaluation résolu avant la boucle (sinon les
+  ///    PDF « Toute la classe » rendaient la fiche la plus récente).
   Future<void> _generateAllPdf(
       BulletinWorkflow wf, List<Map<String, dynamic>> students) async {
     if (students.isEmpty) return;
+    final ({String? id, String name})? pickedType = await _pickEvaluationType();
+    if (pickedType == null) return; // annulé
+    if (!mounted) return;
     final ExamsRepository repo =
         _repo ?? ExamsRepository(ref.read(apiClientProvider).dio);
     ExportService.showExportLoader(context,
@@ -331,6 +392,8 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
         'periodId': _periodId,
         // ⭐ Piste de la CLASSE (parité web) — pas du profil.
         'scopeLang': _langForClass(wf.classId),
+        // ⭐ 2026-12-26 — type explicite (fin de l'anomalie EM2 au lieu d'EC).
+        'evaluationTypeId': pickedType.id,
       });
       if (bytes == null || bytes.isEmpty) continue;
       final String name = '${st['lastName'] ?? ''} ${st['firstName'] ?? ''}'
@@ -365,8 +428,14 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
   ///    refus explicite. ⭐ LOT 226 — dialog de PROGRESSION (barre +
   ///    pourcentage en temps réel) puis bilan final « X numéros non WhatsApp
   ///    / Y bulletins réellement envoyés » (miroir web).
+  ///    ⭐ 2026-12-26 — type d'évaluation résolu AVANT l'envoi (fin de
+  ///    l'anomalie « EC demandée, EM2 envoyée » : evaluationTypeId null →
+  ///    l'hydratation servait la fiche la plus récente de la période).
   Future<void> _cloudGroupSend(BulletinWorkflow wf) async {
     if (_busy.contains(wf.classId)) return;
+    final ({String? id, String name})? pickedType = await _pickEvaluationType();
+    if (pickedType == null) return; // annulé par l'utilisateur
+    if (!mounted) return;
     final ExamsRepository repo =
         _repo ?? ExamsRepository(ref.read(apiClientProvider).dio);
     setState(() => _busy.add(wf.classId));
@@ -376,14 +445,16 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
         start: () => repo.bulletinWhatsAppSendCloudGroup(<String, dynamic>{
           'classId': wf.classId,
           'periodId': _periodId,
-          'evaluationTypeId': null,
+          // ⭐ 2026-12-26 — type explicite : le backend ne sert plus JAMAIS la
+          //    fiche d'une autre évaluation (fix API même jour).
+          'evaluationTypeId': pickedType.id,
           'periodName': _periods
               .cast<ExamPeriod?>()
               .firstWhere((ExamPeriod? p) => p != null && p.id == _periodId,
                   orElse: () => null)
               ?.name ??
               '',
-          'evaluationTypeName': '',
+          'evaluationTypeName': pickedType.name,
           'className': wf.className,
           'academicYearName': '',
           // ⭐ Piste de la CLASSE (parité web).
@@ -408,6 +479,12 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
     final String? year = (await ensureAcademicYearFrom(ref)).yearId ?? examsAcademicYearId(ref);
     final String periodId = _periodId!;
     if (year == null || year.isEmpty) return;
+    // ⭐ 2026-12-26 — type d'évaluation résolu avant l'ouverture de la feuille
+    //    : chaque envoi unitaire (wa.me / aperçu / PDF) porte le type choisi —
+    //    même garantie que l'envoi groupé (fin de l'anomalie EM2 vs EC).
+    final ({String? id, String name})? pickedType = await _pickEvaluationType();
+    if (pickedType == null) return; // annulé par l'utilisateur
+    if (!mounted) return;
 
     showModalBottomSheet<void>(
       context: context,
@@ -499,6 +576,10 @@ class _ExamsBulletinsTabState extends ConsumerState<ExamsBulletinsTab> {
                                   periodId: periodId,
                                   scopeLang: _langForClass(wf.classId),
                                   repo: repo,
+                                  // ⭐ 2026-12-26 — type d'évaluation résolu
+                                  //    (fin de l'anomalie EM2 au lieu d'EC).
+                                  evalTypeId: pickedType.id,
+                                  evalTypeName: pickedType.name,
                                 );
                               },
                             ),
@@ -1358,12 +1439,19 @@ class _StudentWhatsappRow extends ConsumerStatefulWidget {
     required this.periodId,
     required this.scopeLang,
     required this.repo,
+    this.evalTypeId,
+    this.evalTypeName,
   });
 
   final Map<String, dynamic> student;
   final String periodId;
   final String scopeLang;
   final ExamsRepository repo;
+  /// ⭐ 2026-12-26 — type d'évaluation résolu à l'ouverture de la feuille
+  ///    (null = automatique) : aperçu, PDF, wa.me et API servent TOUJOURS la
+  ///    fiche de CETTE évaluation — jamais la plus récente de la période.
+  final String? evalTypeId;
+  final String? evalTypeName;
 
   @override
   ConsumerState<_StudentWhatsappRow> createState() => _StudentWhatsappRowState();
@@ -1387,10 +1475,13 @@ class _StudentWhatsappRowState extends ConsumerState<_StudentWhatsappRow> {
   /// Génération des octets du bulletin (POST /bulletins/generate-pdf,
   /// corps minimal { studentId, periodId, scopeLang } — hydratation serveur
   /// depuis la ReportCard persistée, PDF Puppeteer identique au web).
+  /// ⭐ 2026-12-26 — + evaluationTypeId (type résolu à l'ouverture de la
+  ///    feuille : l'hydratation sert LA fiche de CETTE évaluation).
   Future<Uint8List?> _fetchPdf() => widget.repo.bulletinGeneratePdf(<String, dynamic>{
         'studentId': '${widget.student['id']}',
         'periodId': widget.periodId,
         'scopeLang': widget.scopeLang.toUpperCase() == 'EN' ? 'EN' : 'FR',
+        'evaluationTypeId': widget.evalTypeId,
       });
 
   /// ⭐ 2026-12-13 (EXAMS-C) — APERÇU avant envoi (retour promoteur : « au
@@ -1468,6 +1559,8 @@ class _StudentWhatsappRowState extends ConsumerState<_StudentWhatsappRow> {
       'studentId': '${widget.student['id']}',
       'periodId': widget.periodId,
       'scopeLang': widget.scopeLang.toUpperCase() == 'EN' ? 'EN' : 'FR',
+      // ⭐ 2026-12-26 — type explicite (fin de l'anomalie EM2 au lieu d'EC).
+      'evaluationTypeId': widget.evalTypeId,
     });
     if (!mounted) return;
     setState(() => _sending = false);

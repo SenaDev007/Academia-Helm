@@ -1934,43 +1934,57 @@ export class BulletinsController {
     //      2. les fiches candidates sont triées createdAt DESC ;
     //      3. on PRÉFÈRE toujours une fiche qui PORTE des items (des notes) —
     //         une fiche vide ne masque plus les données réelles ;
-    //      4. repli : si aucune fiche ne correspond au type demandé, on
-    //         reprend toutes les fiches de la période (avec items en priorité)
-    //         pour ne jamais rendre un bulletin vide quand les notes existent.
-    const cardWhere: any = {
+    //      4. repli : ⭐ SUPERSEDÉ 2026-12-26 — l'ancien « toutes les fiches de
+    //         la période » servait la DERNIÈRE fiche créée (EM2) quand le type
+    //         demandé (EC) n'en avait pas → anomalie « envoi groupé EC,
+    //         parents reçoivent EM2 ». Le repli est désormais restreint au
+    //         MÊME type (fiche, puis notes VALIDÉES filtrées) — échec honnête
+    //         sinon. Les fiches sans notes restent exclues (point 3 intact).
+    const baseWhere: any = {
       tenantId: resolvedTenantId,
       academicYearId,
       studentId: body.studentId,
       quarterId: body.periodId,
     };
-    if (body.evaluationTypeId) cardWhere.evaluationTypeId = body.evaluationTypeId;
-    let cards: any[] = await this.prisma.reportCard
-      .findMany({
-        where: cardWhere,
-        include: {
-          items: { include: { subject: { select: { name: true } } } },
-        },
-        orderBy: { createdAt: 'desc' },
-      })
-      .catch(() => []);
-    if (cards.length === 0 && body.evaluationTypeId) {
-      // Repli : le type demandé n'a pas de fiche — toutes les fiches de la
-      // période (avec items en priorité) plutôt qu'un PDF sans notes.
-      const looserWhere: any = { ...cardWhere };
-      delete looserWhere.evaluationTypeId;
-      cards = await this.prisma.reportCard
+    const findCards = (where: any): Promise<any[]> =>
+      this.prisma.reportCard
         .findMany({
-          where: looserWhere,
+          where,
           include: {
             items: { include: { subject: { select: { name: true } } } },
           },
           orderBy: { createdAt: 'desc' },
         })
         .catch(() => []);
+    const withNotes = (rows: any[]): any[] =>
+      rows.filter((c: any) => Array.isArray(c.items) && c.items.length > 0);
+    let withItems: any[] = [];
+    if (body.evaluationTypeId) {
+      // ⭐ 2026-12-26 — ANOMALIE « envoi groupé EC → parents reçoivent EM2 »
+      //    (Mon Avenir Plus) : l'ANCIEN repli (ci-dessous, supprimé) reprenait
+      //    TOUTES les fiches de la période (tri createdAt DESC) quand le type
+      //    demandé n'avait aucune fiche avec des notes → le bulletin ENVOYÉ
+      //    était celui de la DERNIÈRE évaluation créée (EM2) au lieu de
+      //    l'évaluation demandée (EC). Désormais : quand un type est demandé,
+      //    AUCUNE fiche d'un autre type ne peut être servie. Repli unique =
+      //    « notes VALIDÉES » du MÊME type (hydrateWhatsAppBodyFromValidated
+      //    Grades, désormais filtré par type) ; sinon échec honnête de l'envoi
+      //    (visible dans le bilan du groupé) — jamais un mauvais bulletin.
+      withItems = withNotes(
+        await findCards({ ...baseWhere, evaluationTypeId: body.evaluationTypeId }),
+      );
+    } else {
+      // Sans type demandé : fiches d'ÉVALUATION d'abord (typées, les plus
+      // récentes — flux « Bulletin d'évaluation »), puis fiches de période
+      // NON typées (trimestriel/annuel) en repli — une fiche d'évaluation ne
+      // doit pas masquer le bulletin de période, ni l'inverse.
+      withItems = withNotes(
+        await findCards({ ...baseWhere, evaluationTypeId: { not: null } }),
+      );
+      if (withItems.length === 0) {
+        withItems = withNotes(await findCards(baseWhere));
+      }
     }
-    const withItems = cards.filter(
-      (c: any) => Array.isArray(c.items) && c.items.length > 0,
-    );
     // ⭐ INCIDENT 2026-12-21 (retour parents CSP Mon Avenir Plus : « bulletin
     //    reçu SANS notes — moyenne 0.00/20, aucune matière ») — les envois du
     //    20/12 17:55-17:57 ont rendu des PDF VIDES depuis des fiches-coquilles
@@ -2334,15 +2348,30 @@ export class BulletinsController {
     if (!classId) return false;
 
     // 2. Évaluations VALIDÉES de la classe pour la période (source écran).
+    //    ⭐ 2026-12-26 — ANOMALIE « envoi groupé EC → parents reçoivent EM2 »
+    //    (Mon Avenir Plus) : ce repli agrégeait les évaluations VALIDÉES de
+    //    TOUS les types de la période ; matière par matière, la DERNIÈRE
+    //    évaluation créée gagnait (mainBySubject écrasé à chaque tour) → le
+    //    bulletin reconstruit portait les notes d'EM2 alors que l'EC était
+    //    demandée. Désormais : un type demandé (piste FR) filtre les
+    //    évaluations — les notes servies sont EXCLUSIVEMENT celles de
+    //    l'évaluation demandée ; aucune validée de ce type ⇒ échec honnête.
+    //    Piste EN : sans filtre — le Report Book agrège par nature
+    //    FCA+SCA+EXAM (composants de types distincts).
+    const isEn = String(body.scopeLang ?? '').toUpperCase() === 'EN';
+    const evalWhere: any = {
+      tenantId: resolvedTenantId,
+      academicYearId,
+      classId,
+      periodId: body.periodId,
+      status: 'VALIDATED',
+    };
+    if (body.evaluationTypeId && !isEn) {
+      evalWhere.evaluationTypeId = body.evaluationTypeId;
+    }
     const evals = await this.prisma.evaluation
       .findMany({
-        where: {
-          tenantId: resolvedTenantId,
-          academicYearId,
-          classId,
-          periodId: body.periodId,
-          status: 'VALIDATED',
-        },
+        where: evalWhere,
         include: {
           subject: { select: { name: true, coefficient: true } },
           evaluationType: { select: { id: true, name: true, code: true } },
@@ -2425,7 +2454,7 @@ export class BulletinsController {
       v == null ? null : (typeof v === 'number' ? v : Number(v) || null);
 
     // 5. Agrégation par matière — évaluation principale (non typée) + slots.
-    const isEn = String(body.scopeLang ?? '').toUpperCase() === 'EN';
+    //    (isEn déclaré en §2 — filtrage par type d'évaluation demandé.)
     const mainBySubject = new Map<string, any>();
     const slotsBySubject = new Map<string, Map<string, { ev: any; g: any }>>();
     const enBySubject = new Map<string, Map<string, { ev: any; g: any }>>();

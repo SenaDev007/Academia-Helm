@@ -1907,6 +1907,29 @@ function BulletinsContent() {
   //    progress/:jobId (1,5 s) et affiche barre + pourcentage + bilan final.
   const groupCloud = useWhatsAppGroupSendProgress();
 
+  // ⭐ FIX 2026-12-26 (retour promoteur : « envoi groupé EC → parents recevaient
+  //    les notes EM2 d'un autre élève, champs assiduité/discipline vides,
+  //    structure différente de l'envoi individuel ») — CAUSE RACINE prouvée en
+  //    base (Soulémou ADAMOU, CSP Mon Avenir Plus) : le workflow « Générer les
+  //    bulletins » a persisté les fiches EC avec les moyennes/rang EM2
+  //    (13,43 / 17e persistés au lieu de 16,44 réels), et l'envoi groupé
+  //    standard (corps minimal classId+periodId+evaluationTypeId) laissait le
+  //    BACKEND hydrater depuis ces fiches empoisonnées → message WhatsApp et
+  //    PDF portaient les notes d'une autre évaluation. L'ENVOI INDIVIDUEL,
+  //    lui, construit le payload complet côté WEB depuis les notes affichées
+  //    (calculées depuis les grades VALIDÉES de l'évaluation sélectionnée) →
+  //    toujours correct.
+  //    FIX EXACTEMENT DEMANDÉ PAR LE PROMOTEUR : « suivre la même méthode que
+  //    l'envoi individuel pour l'envoi groupé » → pour CHAQUE élève du tableau
+  //    affiché, on appelle buildBulletinPayload (même fonction, mêmes données,
+  //    mêmes auto-annotations assiduité/discipline/défauts/qualités/analyse,
+  //    mêmes signatures workflow, mêmes libellés enrichis) puis on envoie le
+  //    lot en MODE TARGETS (déjà supporté par le backend : payload par élève,
+  //    aucune hydratation serveur, PDF strictement identique au PDF individuel).
+  //    La construction se fait par petits lots parallèles (6) pour limiter le
+  //    temps de préparation sur les grandes classes.
+  const [groupBuilding, setGroupBuilding] = useState(false);
+
   const handleWhatsAppCloudGroup = async () => {
     if (!selectedClassId) {
       toastError(isEN ? 'Select a class first' : 'Sélectionnez d\'abord une classe', {
@@ -1914,17 +1937,58 @@ function BulletinsContent() {
       });
       return;
     }
-    await groupCloud.start({
-      classId: selectedClassId,
-      periodId: selectedPeriodId || null,
-      evaluationTypeId: selectedEvalTypeId || null,
-      periodName: selectedPeriodName || '',
-      evaluationTypeName: selectedEvalTypeEnriched || selectedEvalTypeName || '',
-      className: selectedClassName || '',
-      academicYearName: academicYear?.label || '',
-      language: scopeLang,
-      label: isEN ? 'Report cards' : 'Bulletins d\'évaluation',
-    });
+    if (!bulletinData || bulletinData.results.length === 0) {
+      toastError(isEN ? 'No report cards to send' : 'Aucun bulletin à envoyer', {
+        description: isEN
+          ? 'Load the class results first, then start the group send.'
+          : 'Chargez d\'abord les résultats de la classe, puis lancez l\'envoi groupé.',
+      });
+      return;
+    }
+    setGroupBuilding(true);
+    try {
+      // ⭐ Payloads complets = même méthode que le bouton individuel :
+      //    buildBulletinPayload(student, sigs) pour chaque élève affiché.
+      const targets: Array<{ studentId: string; studentName: string; matricule: string | null; payload: any }> = [];
+      const BATCH = 6;
+      for (let i = 0; i < bulletinData.results.length; i += BATCH) {
+        const batch = bulletinData.results.slice(i, i + BATCH);
+        const built = await Promise.all(batch.map(async (student) => {
+          const sigs = {
+            teacherSig: workflowSignatures[student.id]?.teacherSig ?? null,
+            directorSig: workflowSignatures[student.id]?.directorSig ?? null,
+            parentSig: null as string | null,
+          };
+          const payload = await buildBulletinPayload(student, sigs);
+          return {
+            studentId: student.id,
+            studentName: student.studentName,
+            matricule: student.matricule || null,
+            payload,
+          };
+        }));
+        targets.push(...built);
+      }
+      await groupCloud.start({
+        classId: selectedClassId,
+        periodId: selectedPeriodId || null,
+        evaluationTypeId: selectedEvalTypeId || null,
+        periodName: selectedPeriodName || '',
+        evaluationTypeName: selectedEvalTypeEnriched || selectedEvalTypeName || '',
+        className: selectedClassName || '',
+        academicYearName: academicYear?.label || '',
+        language: scopeLang,
+        kind: 'evaluation',
+        label: isEN ? 'Report cards' : 'Bulletins d\'évaluation',
+        // ⭐ MODE TARGETS — payloads calculés côté web (méthode de l'envoi
+        //    individuel) : le backend ne résout plus rien depuis les fiches
+        //    persistées, chaque parent reçoit EXACTEMENT le bulletin affiché
+        //    à l'écran pour son enfant (notes, rang, annotations, signatures).
+        targets,
+      });
+    } finally {
+      setGroupBuilding(false);
+    }
   };
 
   // ⭐ Calcul de la date de fin du trimestre (TERM ENDING — Report Book EN)
@@ -2136,13 +2200,15 @@ function BulletinsContent() {
                   proposition du lien WhatsApp. */}
               <Button
                 onClick={handleWhatsAppCloudGroup}
-                disabled={groupCloud.phase !== 'idle'}
+                disabled={groupCloud.phase !== 'idle' || groupBuilding}
                 title="Envoi groupé par l'API WhatsApp Cloud avec suivi de progression — uniquement aux parents dont le numéro WhatsApp est configuré"
                 className="bg-sky-600 hover:bg-sky-700 text-white font-bold px-4 py-2.5 rounded-lg shadow-sm w-full md:w-auto"
               >
-                {groupCloud.phase === 'starting'
-                  ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />{isEN ? 'Starting…' : 'Démarrage…'}</>
-                  : <><svg className="w-4 h-4 mr-2" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" /></svg>{isEN ? 'Group WhatsApp send (API)' : 'Envoi groupé WhatsApp (API)'}</>}
+                {groupBuilding
+                  ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />{isEN ? 'Preparing…' : 'Préparation…'}</>
+                  : groupCloud.phase === 'starting'
+                    ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />{isEN ? 'Starting…' : 'Démarrage…'}</>
+                    : <><svg className="w-4 h-4 mr-2" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" /></svg>{isEN ? 'Group WhatsApp send (API)' : 'Envoi groupé WhatsApp (API)'}</>}
               </Button>
               <Button onClick={handleGenerateAllPdf} className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-4 py-2.5 rounded-lg shadow-sm w-full md:w-auto">
                 <Printer className="w-4 h-4 mr-2" />{isEN ? 'Whole Class' : 'Toute la classe'}

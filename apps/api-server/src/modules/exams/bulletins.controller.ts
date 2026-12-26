@@ -3928,8 +3928,20 @@ export class BulletinsController {
         data: {
           filePath,
           generatedAt: new Date(),
-          overallAverage: existing.overallAverage || generalAverage,
-          ...(existing.rank == null && classRank != null ? { rank: classRank } : {}),
+          // ⭐⭐ FIX 2026-12-26 (2e vague, retour promoteur : « les moyennes ne
+          //    sont pas les vraies notes des élèves ») — AUTO-RÉPARATION DES
+          //    NOTES comme pour les libellés ci-dessous : les fiches créées par
+          //    l'ANCIEN envoi groupé standard (hydratation depuis fiches d'un
+          //    autre type) portaient les NOTES d'une autre évaluation
+          //    (Soulémou ADAMOU, CSP Mon Avenir Plus : fiche EC avec
+          //    overallAverage 13,43/rang 17 = ses notes EM2 ; moyenne EC réelle
+          //    16,44). L'ancienne règle « existing.overallAverage || general »
+          //    conservait ÉTERNELLEMENT la valeur empoisonnée — la base ne se
+          //    réparait jamais au fil des envois. Désormais : la moyenne et le
+          //    rang du document ÉMIS (payload fidèle à l'écran) font foi — le
+          //    portail parent et le mobile s'alignent au premier (re)envoi.
+          overallAverage: generalAverage > 0 ? generalAverage : (existing.overallAverage || 0),
+          ...(classRank != null ? { rank: classRank } : (existing.rank != null ? {} : { rank: null })),
           // ⭐⭐ FIX 2026-12-26 — auto-réparation du libellé à chaque (re)génération
           //    ou envoi : les fiches créées par l'ancien bug d'agrégation portaient
           //    code/nom d'un AUTRE type (ex. « EM2 » sur une fiche typée EC —

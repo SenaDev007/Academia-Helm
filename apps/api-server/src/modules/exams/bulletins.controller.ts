@@ -2240,14 +2240,61 @@ export class BulletinsController {
     body.directorVisa = body.directorVisa || (card as any).directorVisa || null;
     // ⭐ FIX 2026-12-15 — libellé du type d'évaluation propagé (le PDF n'a
     //    plus un titre vide / code brut quand il vient du mode hydraté).
-    if (!(body.evaluationTypeName) && (card as any).evaluationTypeName) {
-      body.evaluationTypeName = (card as any).evaluationTypeName;
-    }
-    if (!(body.evaluationTypeId) && (card as any).evaluationTypeId) {
-      body.evaluationTypeId = (card as any).evaluationTypeId;
-    }
-    if (!(body.evaluationTypeCode) && (card as any).evaluationTypeCode) {
-      body.evaluationTypeCode = (card as any).evaluationTypeCode;
+    // ⭐⭐ FIX 2026-12-26 — 2e vague de l'anomalie « envoi groupé EC → parents
+    //    reçoivent EM2 » (Mon Avenir Plus, preuve DB 12:52) : les fiches
+    //    créées AVANT le fix d'agrégation (11:50 UTC) portent des champs
+    //    DÉNORMALISÉS EMPOISONNÉS — evaluationTypeCode=« EM2 » et
+    //    evaluationTypeName=« Évaluation mensuelle 2 – … » sur des fiches
+    //    typées EC (36 fiches constatées, notes pourtant EC). La sélection de
+    //    la fiche par evaluationTypeId était donc CORRECTE (bonnes notes) mais
+    //    l'ancien code recopiait code+nom de la fiche quand le body ne les
+    //    portait pas, puis l'auto-correction du mois (ci-dessous) réimposait
+    //    le libellé du CODE EMPOISONNÉ par-dessus le libellé CORRECT envoyé
+    //    par le web → PDF et message WhatsApp titrés « Évaluation mensuelle 2 »
+    //    avec des notes EC. Désormais, quand le type est DEMANDÉ
+    //    (body.evaluationTypeId), le code et le nom sont résolus depuis la
+    //    TABLE evaluation_types (source de vérité) — jamais depuis la fiche —
+    //    et la fiche est auto-réparée si ses champs dénormalisés divergent
+    //    (même contrat que persistBulletinDocument, qui répare aussi).
+    const requestedEvalType: { id: string; code: string | null; name: string } | null = body.evaluationTypeId
+      ? await this.prisma.evaluationType
+          .findUnique({
+            where: { id: body.evaluationTypeId },
+            select: { id: true, code: true, name: true },
+          })
+          .catch(() => null)
+      : null;
+    if (requestedEvalType) {
+      body.evaluationTypeId = requestedEvalType.id;
+      body.evaluationTypeCode = requestedEvalType.code || body.evaluationTypeCode || null;
+      body.evaluationTypeName = requestedEvalType.name || body.evaluationTypeName || null;
+      // Auto-réparation de la fiche (données empoisonnées par l'ancien bug) —
+      // best-effort, jamais bloquant pour l'envoi.
+      if (
+        ((card as any).evaluationTypeCode ?? null) !== (body.evaluationTypeCode ?? null) ||
+        ((card as any).evaluationTypeName ?? null) !== (body.evaluationTypeName ?? null)
+      ) {
+        await this.prisma.reportCard
+          .update({
+            where: { id: (card as any).id },
+            data: {
+              evaluationTypeId: requestedEvalType.id,
+              evaluationTypeCode: body.evaluationTypeCode,
+              evaluationTypeName: body.evaluationTypeName,
+            },
+          })
+          .catch(() => null);
+      }
+    } else {
+      if (!(body.evaluationTypeName) && (card as any).evaluationTypeName) {
+        body.evaluationTypeName = (card as any).evaluationTypeName;
+      }
+      if (!(body.evaluationTypeId) && (card as any).evaluationTypeId) {
+        body.evaluationTypeId = (card as any).evaluationTypeId;
+      }
+      if (!(body.evaluationTypeCode) && (card as any).evaluationTypeCode) {
+        body.evaluationTypeCode = (card as any).evaluationTypeCode;
+      }
     }
     // ⭐ 2026-12-18 — AUTO-CORRECTION DU MOIS (exigence promoteur) : les
     //    fiches générées AVANT la règle « mois par DATE DE FIN » peuvent
@@ -3883,6 +3930,19 @@ export class BulletinsController {
           generatedAt: new Date(),
           overallAverage: existing.overallAverage || generalAverage,
           ...(existing.rank == null && classRank != null ? { rank: classRank } : {}),
+          // ⭐⭐ FIX 2026-12-26 — auto-réparation du libellé à chaque (re)génération
+          //    ou envoi : les fiches créées par l'ancien bug d'agrégation portaient
+          //    code/nom d'un AUTRE type (ex. « EM2 » sur une fiche typée EC —
+          //    Mon Avenir Plus 26/12). Le document rendu étant fidèle au type du
+          //    payload, on réaligne les champs dénormalisés sur CE type — la base
+          //    se corrige d'elle-même au premier envoi, sans migration manuelle.
+          ...(pdfData.evaluationTypeId
+            ? {
+                evaluationTypeId: pdfData.evaluationTypeId,
+                evaluationTypeCode: pdfData.evaluationTypeCode ?? null,
+                evaluationTypeName: pdfData.evaluationTypeName ?? null,
+              }
+            : {}),
         },
       });
       reportCardId = existing.id;

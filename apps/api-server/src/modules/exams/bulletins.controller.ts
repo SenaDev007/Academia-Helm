@@ -1340,6 +1340,11 @@ export class BulletinsController {
     @Body() body: any,
   ) {
     const resolvedTenantId = tenantId || user?.tenantId || user?.tenant_id || headers?.['x-tenant-id'] || headers?.['X-Tenant-Id'];
+    // ⭐ 2026-12-26 — piste linguistique du corps standard (mobile) : le champ
+    //    « language » du mobile devient « scopeLang » pour l'hydratation et le
+    //    gabarit PDF. Les payloads cibles sont normalisés dans
+    //    sendOneBulletinCloud.
+    this.normalizeScopeLang(body);
     const classId = body?.classId;
     if (!classId) {
       throw new BadRequestException('classId requis pour l\'envoi groupé');
@@ -1511,6 +1516,14 @@ export class BulletinsController {
 
           // ── b. Rendu PDF + archivage + enfilage Cloud (chaîne LOT 224/225).
           const payloadOverride = payloadsByStudent.get(target.studentId) || null;
+          // ⭐ 2026-12-26 — AUDIT GROUPÉ : en mode targets, un élève SANS payload
+          //    ne doit JAMAIS retomber sur le corps de classe (hydratation
+          //    serveur = ancienne méthode, risque de fiche empoisonnée). Échec
+          //    EXPLICITE de CET élève — l'envoi des autres continue — jamais un
+          //    bulletin dont les notes ne viennent pas de l'écran.
+          if (targetsMode && !payloadOverride) {
+            throw new Error('Payload du bulletin manquant pour cet élève — rechargez la classe puis relancez l\'envoi groupé.');
+          }
           const result = await this.sendOneBulletinCloud(resolvedTenantId, academicYearId, user, {
             ...(payloadOverride || body),
             studentId: target.studentId,
@@ -1597,6 +1610,9 @@ export class BulletinsController {
     user: any,
     body: any,
   ) {
+    // ⭐ 2026-12-26 — piste linguistique : mapping « language » (mobile) →
+    //    « scopeLang » (backend) pour les payloads cibles et les corps minimaux.
+    this.normalizeScopeLang(body);
     // ⭐ FIX 2026-12-15 (retour promoteur : « l'envoi groupé API ne fonctionne
     //    pas ») — l'envoi unitaire ET l'envoi groupé (LOT 225) partent d'un
     //    corps SANS subjects : il doit être HYDRATÉ comme generate-pdf /
@@ -2500,6 +2516,38 @@ export class BulletinsController {
     const numOrNull = (v: any): number | null =>
       v == null ? null : (typeof v === 'number' ? v : Number(v) || null);
 
+    // ⭐ 2026-12-26 — AUDIT GROUPÉ : demande TYPÉE (évaluation précise demandée
+    //    — piste FR) = bulletin d'ÉVALUATION, pas vue consolidée : chaque
+    //    matière porte LA note de CETTE évaluation (miroir web
+    //    buildBulletinPayload : score simple + rang de matière), même pour les
+    //    slots secondaires (INT1 demandé = colonne Note du tableau simple).
+    const typedFrRequest = !!body.evaluationTypeId;
+
+    // Scores par évaluation sur TOUTE la classe — rangs PAR MATIÈRE (colonne
+    // « Rang » du tableau d'évaluation, miroir web sc.subjectRank). Les
+    // absents (isAbsent) sont exclus, comme pour la moyenne générale.
+    const classScoresByEval = new Map<string, Array<{ sid: string; val: number }>>();
+    for (const [sid, rec] of byStudent.entries()) {
+      for (const ev of evals as any[]) {
+        const g = rec.get(ev.id);
+        if (!g || g.isAbsent === true) continue;
+        const cc = cmCpOf(g);
+        const sc = numOrNull(g.score);
+        const v = sc != null ? sc : (cc.cm != null || cc.cp != null ? (cc.cm ?? 0) + (cc.cp ?? 0) : null);
+        if (v == null) continue;
+        const arr = classScoresByEval.get(ev.id) ?? [];
+        arr.push({ sid, val: v });
+        classScoresByEval.set(ev.id, arr);
+      }
+    }
+    const rankOfEval = (evalId: string, sid: string): number | null => {
+      const arr = classScoresByEval.get(evalId);
+      if (!arr || arr.length === 0) return null;
+      const sorted = [...arr].sort((a, b) => b.val - a.val);
+      const idx = sorted.findIndex((r) => r.sid === sid);
+      return idx >= 0 ? idx + 1 : null;
+    };
+
     // 5. Agrégation par matière — évaluation principale (non typée) + slots.
     //    (isEn déclaré en §2 — filtrage par type d'évaluation demandé.)
     const mainBySubject = new Map<string, any>();
@@ -2515,7 +2563,7 @@ export class BulletinsController {
         const rec = enBySubject.get(sid) ?? new Map<string, { ev: any; g: any }>();
         rec.set(comp, { ev, g });
         enBySubject.set(sid, rec);
-      } else if (slot && SECONDARY_SLOTS.includes(slot)) {
+      } else if (!typedFrRequest && slot && SECONDARY_SLOTS.includes(slot)) {
         const rec = slotsBySubject.get(sid) ?? new Map<string, { ev: any; g: any }>();
         rec.set(slot, { ev, g });
         slotsBySubject.set(sid, rec);
@@ -2635,6 +2683,9 @@ export class BulletinsController {
           appreciation: cc.text || '',
           cm: cc.cm,
           cp: cc.cp,
+          // ⭐ 2026-12-26 — rang PAR MATIÈRE depuis les notes de la classe
+          //    (colonne « Rang » du tableau simple — miroir web sc.subjectRank).
+          subjectPosition: rankOfEval(main.ev.id, body.studentId),
         });
       } else if (slots && slots.size > 0) {
         // Secondaire consolidé — moyenne INT1/INT2 puis (MoyInt+DS1+DS2)/3.
@@ -2841,8 +2892,18 @@ export class BulletinsController {
     body.isSecondary = levelIsSec && hasSlots && body.scopeLang !== 'EN';
     body.isSecondaryEval = levelIsSec && !hasSlots && body.scopeLang !== 'EN';
     body.evaluationTypeId = body.evaluationTypeId ?? evalTypeId;
-    body.evaluationTypeName = body.evaluationTypeName ?? evalTypeName;
     body.evaluationTypeCode = body.evaluationTypeCode ?? evalTypeCode;
+    // ⭐ 2026-12-26 — LIBELLÉ ENRICHI PRIORITAIRE (miroir du chemin fiche et du
+    //    web) : le mois par date de FIN figure même quand le client (mobile)
+    //    n'envoie que le nom brut du type — le PDF et le message WhatsApp
+    //    portent « Évaluation mensuelle 2 – mois de novembre 2026 », pas
+    //    « Évaluation mensuelle 2 ».
+    const enrichedCodeKey = String(body.evaluationTypeCode ?? '').toUpperCase().trim();
+    if (enrichedCodeKey && scopeLabels.byCode.has(enrichedCodeKey)) {
+      body.evaluationTypeName = scopeLabels.byCode.get(enrichedCodeKey)!;
+    } else {
+      body.evaluationTypeName = body.evaluationTypeName ?? evalTypeName;
+    }
     body.studentName =
       body.studentName ||
       [student?.firstName, student?.lastName].filter(Boolean).join(' ') ||
@@ -2861,16 +2922,115 @@ export class BulletinsController {
    * ⭐ NEW 2026-12-15 — hydrateBulletinBody — point d'entrée unique du mode
    *    « corps minimal » : fiche persistée (ReportCard) d'abord, repli
    *    notes VALIDÉES ensuite. Retourne true si le corps a été hydraté.
+   *
+   *    ⭐⭐ 2026-12-26 — AUDIT ENVOIS GROUPÉS (exigence promoteur : « quel que
+   *    soit le niveau scolaire, quel que soit le type d'évaluation, que les
+   *    données soient vraiment bien mappées — pas de problème dans une autre
+   *    école ») — POUR UNE DEMANDE TYPÉE (piste FR), LES NOTES VALIDÉES DU
+   *    TYPE DEMANDÉ PASSENT DÉSORMAIS AVANT LA FICHE :
+   *    - les fiches ReportCard créées par l'ANCIEN envoi groupé standard
+   *      peuvent porter, SUR LE BON TYPE, des moyennes/rangs/notes
+   *      empoisonnés (Mon Avenir Plus : fiches EC avec moyennes EM2) —
+   *      l'ordre « fiche d'abord » les servait INDÉFINIMENT sur les écoles
+   *      qui n'envoient que par le mobile (persistBulletinDocument
+   *      réimposait les valeurs empoisonnées = auto-confirmation) ;
+   *    - les notes VALIDÉES du type demandé sont la MÊME source que l'écran
+   *      (« même méthode que l'envoi individuel ») : elles font foi ;
+   *    - la fiche ne fournit plus que les DÉCORATIONS administratives
+   *      (annotations assiduité/discipline/… — mergeBulletinAnnotations-
+   *      FromReportCard) et elle est réparée au premier envoi par
+   *      persistBulletinDocument (moyenne/rang/notes du document émis) ;
+   *    - sans notes validées du type demandé → repli fiche du MÊME type
+   *      (comportement historique — jamais un autre type, cf. 2026-12-26).
    */
   private async hydrateBulletinBody(
     resolvedTenantId: string | undefined,
     academicYearId: string,
     body: any,
   ): Promise<boolean> {
+    // ⭐ 2026-12-26 — AUDIT GROUPÉ : normalisation de la PISTE LINGUISTIQUE —
+    //    le mobile envoie « language » (« FR » | « EN ») sur les envois
+    //    WhatsApp pendant que tout le backend lit « scopeLang ». Sans ce
+    //    mapping, une classe EN envoyée depuis le mobile était hydratée et
+    //    rendue en FR (mauvais gabarit, notes agrégées à la française).
+    //    N'écrase jamais un scopeLang explicite du payload.
+    this.normalizeScopeLang(body);
+    const typedFrRequest = !!body?.evaluationTypeId
+      && String(body?.scopeLang ?? '').toUpperCase() !== 'EN';
+    if (typedFrRequest) {
+      const fromGrades = await this.hydrateWhatsAppBodyFromValidatedGrades(
+        resolvedTenantId, academicYearId, body,
+      );
+      if (fromGrades) {
+        await this.mergeBulletinAnnotationsFromReportCard(resolvedTenantId, academicYearId, body);
+        return true;
+      }
+      // Pas de notes validées du type demandé (workflow sans validation des
+      // évaluations) → repli fiche du MÊME type ci-dessous.
+    }
     if (await this.hydrateWhatsAppBodyFromReportCard(resolvedTenantId, academicYearId, body)) {
       return true;
     }
+    if (typedFrRequest) {
+      // Déjà tentée (même filtre) sans succès au-dessus — éviter un 2e appel.
+      return false;
+    }
     return this.hydrateWhatsAppBodyFromValidatedGrades(resolvedTenantId, academicYearId, body);
+  }
+
+  /**
+   * ⭐ 2026-12-26 — Normalisation de la piste linguistique : le mobile envoie
+   *    « language » (FR|EN) sur les corps MINIMAUX (envoi groupé, envoi
+   *    unitaire WhatsApp) pendant que le backend lit « scopeLang » partout
+   *    (hydratation, gabarit PDF, message wa.me EN). N'écrase jamais un
+   *    scopeLang explicite — no-op sinon.
+   */
+  private normalizeScopeLang(body: any): void {
+    if (!body || typeof body !== 'object') return;
+    if (body.scopeLang == null || body.scopeLang === '') {
+      const lang = String(body.language ?? '').toUpperCase();
+      if (lang === 'EN' || lang === 'FR') body.scopeLang = lang;
+    }
+  }
+
+  /**
+   * ⭐ 2026-12-26 — Fusion des DÉCORATIONS administratives de la fiche du type
+   *    demandé (annotations page 2 : assiduité, discipline, défauts majeurs,
+   *    qualités remarquables, analyse, visa directeur) dans un corps déjà
+   *    hydraté depuis les notes VALIDÉES. Le corps garde la priorité (un
+   *    payload portant déjà ses annotations n'est jamais écrasé). Best-effort :
+   *    fiche absente ou illisible → annotations absentes (lignes pointillées,
+   *    comme un bulletin jamais annoté) — jamais bloquant.
+   */
+  private async mergeBulletinAnnotationsFromReportCard(
+    resolvedTenantId: string | undefined,
+    academicYearId: string,
+    body: any,
+  ): Promise<void> {
+    if (!resolvedTenantId || !body?.studentId || !body?.periodId) return;
+    try {
+      const card = await this.prisma.reportCard.findFirst({
+        where: {
+          tenantId: resolvedTenantId,
+          academicYearId,
+          studentId: body.studentId,
+          quarterId: body.periodId,
+          ...(body.evaluationTypeId
+            ? { evaluationTypeId: body.evaluationTypeId }
+            : { OR: [{ evaluationTypeId: null }, { evaluationTypeId: '' }] }),
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (!card) return;
+      body.assiduite = body.assiduite || (card as any).assiduite || null;
+      body.discipline = body.discipline || (card as any).discipline || null;
+      body.defautsMajeurs = body.defautsMajeurs || (card as any).defautsMajeurs || null;
+      body.qualitesRemarquables = body.qualitesRemarquables || (card as any).qualitesRemarquables || null;
+      body.analyseRecommandations = body.analyseRecommandations || (card as any).analyseRecommandations || null;
+      body.directorVisa = body.directorVisa || (card as any).directorVisa || null;
+    } catch {
+      // best-effort — jamais bloquant
+    }
   }
 
   /**

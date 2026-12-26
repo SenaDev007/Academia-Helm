@@ -5758,6 +5758,9 @@ function VueParMatiereTrimestriel({
 
   // ⭐ LOT 226 — lance l'envoi groupé trimestriel : payload « vue par matière »
   //    complet par élève (même contrat que l'envoi unitaire whatsapp-send-cloud).
+  //    ⭐ 2026-12-26 (retour promoteur) — libellé « Bulletin trimestriel »
+  //    SIMPLEMENT (identique maternelle/primaire), le même que l'unitaire et le
+  //    même que le titre du PDF ; plus de suffixe « (vue par matière) ».
   const handleGroupSendCloud = async () => {
     if (!selectedClassId || students.length === 0) return;
     await groupCloud.start({
@@ -5765,7 +5768,7 @@ function VueParMatiereTrimestriel({
       periodId: selectedPeriodId || null,
       periodName: periods.find(p => p.id === selectedPeriodId)?.name || '',
       className: classes.find(c => c.id === selectedClassId)?.name || '',
-      evaluationTypeName: isMaternelle ? 'Bulletin trimestriel (vue par matière)' : 'Bulletin trimestriel',
+      evaluationTypeName: 'Bulletin trimestriel',
       academicYearName: academicYear?.label || '',
       language: scopeLang,
       kind: 'vue-par-matiere-trimestriel',
@@ -5774,7 +5777,10 @@ function VueParMatiereTrimestriel({
         studentId: s.id,
         studentName: s.studentName,
         matricule: s.matricule || null,
-        payload: { ...buildVueParMatierePayload(s), evaluationTypeName: isMaternelle ? 'Bulletin trimestriel (vue par matière)' : 'Bulletin trimestriel' },
+        // ⭐ 2026-12-26 — payload unitaire SANS surcharge : buildVueParMatierePayload
+        //    porte déjà le libellé « Bulletin trimestriel » → le groupé produit le
+        //    MÊME message et le MÊME PDF que l'envoi individuel.
+        payload: buildVueParMatierePayload(s),
       })),
     });
   };
@@ -6037,7 +6043,14 @@ function VueParMatiereTrimestriel({
         //    au ReportCard du parent (persistBulletinDocument exige periodId —
         //    sans lui, le bulletin envoyé reste invisible dans le portail parent).
         periodId: selectedPeriodId || undefined,
-        evaluationTypeName: 'Vue par matière',
+        // ⭐ 2026-12-26 (retour promoteur) — « Bulletin trimestriel » SIMPLEMENT
+        //    dans le message WhatsApp (variable « Évaluation : … » du modèle
+        //    Cloud + ligne wa.me), exactement comme le titre du PDF généré
+        //    (« Bulletin trimestriel — Trimestre 1 … »). Fini le libellé
+        //    « Vue par matière » qui ne correspondait à aucun titre de document.
+        //    Même payload pour l'envoi UNITAIRE et l'envoi GROUPÉ → message et
+        //    PDF strictement identiques dans les deux chemins.
+        evaluationTypeName: 'Bulletin trimestriel',
         // ⭐ 2026-11-24 — Libellés enrichis des colonnes (EM1/EM2/EC + mois)
         //    pour le gabarit PDF buildHtmlVueParMatiere côté backend.
         evalColumnLabels: {
@@ -6526,6 +6539,10 @@ function VueParMatiereAnnuel({
 
   // ⭐ LOT 226 — lance l'envoi groupé annuel : payload « bulletin annuel »
   //    complet par élève (même contrat que l'envoi unitaire whatsapp-send-cloud).
+  //    ⭐ 2026-12-26 (retour promoteur) — libellé « Bulletin annuel » SIMPLEMENT
+  //    (au lieu de « Moyenne annuelle »), le même que l'unitaire et le même que
+  //    le titre du PDF ; chaque payload cible porte buildAnnualPayload (notes de
+  //    l'élève du payload — aucune hydratation serveur possible).
   const handleGroupSendCloud = async () => {
     if (!selectedClassId || students.length === 0) return;
     await groupCloud.start({
@@ -6533,7 +6550,7 @@ function VueParMatiereAnnuel({
       periodId: lastPeriodId || null,
       periodName: 'Moyenne annuelle',
       className: classes.find(c => c.id === selectedClassId)?.name || '',
-      evaluationTypeName: 'Moyenne annuelle',
+      evaluationTypeName: 'Bulletin annuel',
       academicYearName: academicYear?.label || '',
       language: scopeLang,
       kind: 'vue-par-matiere-annuel',
@@ -6768,7 +6785,14 @@ function VueParMatiereAnnuel({
         //    R2 + rattachement au ReportCard du portail parent). Le bulletin
         //    ANNUEL est rattaché à la DERNIÈRE période de l'année.
         periodId: lastPeriodId || undefined,
-        evaluationTypeName: 'Moyenne annuelle',
+        // ⭐ 2026-12-26 (retour promoteur) — « Bulletin annuel » SIMPLEMENT dans
+        //    le message WhatsApp (au lieu de « Moyenne annuelle »), exactement
+        //    comme le titre du PDF généré (« Bulletin annuel — 2026-2027 »,
+        //    rendu par buildHtmlVueParMatiere via le drapeau isAnnual ci-dessous).
+        evaluationTypeName: 'Bulletin annuel',
+        // ⭐ 2026-12-26 — drapeau lu par le gabarit PDF : titre
+        //    « Bulletin annuel — {année} » au lieu de « Bulletin trimestriel — … ».
+        isAnnual: true,
         // ⭐ 2026-11-24 — Libellés complets des colonnes annuelles (agrégats
         //    sur l'année — pas de mois unique) pour le gabarit PDF.
         evalColumnLabels: {

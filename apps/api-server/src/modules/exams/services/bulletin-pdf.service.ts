@@ -94,6 +94,12 @@ export interface BulletinPdfData {
   //    Les valeurs par matière (em1/em2/moyEm/ec/moyenne) sont dans
   //    subject.vueParMatiere (cf. plus bas).
   isVueParMatiere?: boolean;
+  // ⭐ 2026-12-26 (retour promoteur) — Bulletin ANNUEL (sous-onglet « Bulletin
+  //    trimestriel et annuel » > « Moyennes annuelles ») : le titre du PDF
+  //    devient « Bulletin annuel — {année} » au lieu du « Bulletin trimestriel »
+  //    codé en dur (anomalie : le bulletin annuel s'intitulait « trimestriel »).
+  //    Posé par le payload annuel du front (buildAnnualPayload).
+  isAnnual?: boolean;
   // ⭐ Champs anglophones spécifiques (page 1 + page 2 du bulletin anglophone)
   studentAge?: number | null;
   studentBirthDate?: string | null;
@@ -3168,8 +3174,13 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
     </table>
   </div>
 
-  <!-- TITRE BULLETIN -->
-  <div class="bulletin-title">Bulletin trimestriel — ${data.periodName} ${data.academicYearName}</div>
+  <!-- TITRE BULLETIN — ⭐ 2026-12-26 (retour promoteur) : le bulletin ANNUEL
+       (Moyennes annuelles) s'intitule « Bulletin annuel — {année} » au lieu du
+       « Bulletin trimestriel » codé en dur — même convention de titre que le
+       bulletin trimestriel (« Bulletin trimestriel — {période} {année} »). -->
+  <div class="bulletin-title">${data.isAnnual
+    ? `Bulletin annuel — ${data.academicYearName}`
+    : `Bulletin trimestriel — ${data.periodName} ${data.academicYearName}`}</div>
 
   <!-- INFOS ÉLÈVE (avec photo — ⭐ T37 : wrapper .info-wrap + grille collapse,
        même standard que buildHtml/secondaire) -->

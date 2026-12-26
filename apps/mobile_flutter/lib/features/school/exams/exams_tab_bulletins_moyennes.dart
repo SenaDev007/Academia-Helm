@@ -1135,7 +1135,10 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
       'academicYearName': _yearLabel(),
       'periodName': periodName,
       'periodId': _vmPeriodId,
-      'evaluationTypeName': _isEn ? 'Subject View' : 'Vue par matière',
+      // ⭐ 2026-12-26 (parité web) — « Bulletin trimestriel » SIMPLEMENT dans le
+      //    message WhatsApp, exactement comme le titre du PDF généré (fini le
+      //    libellé « Vue par matière » qui ne correspondait à aucun document).
+      'evaluationTypeName': _isEn ? 'Termly report card' : 'Bulletin trimestriel',
       'evalColumnLabels': _isEn
           ? <String, dynamic>{
               'em1': 'First CA',
@@ -1204,7 +1207,11 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
       // periodId OBLIGATOIRE (archive R2 + ReportCard parent) — la dernière
       // période de l'année, comme le web.
       'periodId': widget.periods.isNotEmpty ? widget.periods.last.id : null,
-      'evaluationTypeName': _isEn ? 'Annual Average' : 'Moyenne annuelle',
+      // ⭐ 2026-12-26 (parité web) — « Bulletin annuel » SIMPLEMENT dans le
+      //    message WhatsApp (au lieu de « Moyenne annuelle ») + drapeau isAnnual
+      //    → titre PDF « Bulletin annuel — {année} » (comme le web).
+      'evaluationTypeName': _isEn ? 'Annual report card' : 'Bulletin annuel',
+      'isAnnual': true,
       'evalColumnLabels': _isEn
           ? <String, dynamic>{
               'em1': 'First + Second CA (year)',
@@ -1497,11 +1504,10 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
       final Map<String, dynamic> payload = annual
           ? await _buildAnnualPayload(s)
           : await _buildVmPayload(s);
-      if (!annual) {
-        payload['evaluationTypeName'] = _isMat
-            ? 'Bulletin trimestriel (vue par matière)'
-            : (_isEn ? 'Termly report card' : 'Bulletin trimestriel');
-      }
+      // ⭐ 2026-12-26 (parité web) — payload SANS surcharge : les builders
+      //    unitaires portent déjà les libellés « Bulletin trimestriel » /
+      //    « Bulletin annuel » → message et PDF strictement identiques à
+      //    l'envoi unitaire (aucune hydratation serveur possible).
       targets.add(<String, dynamic>{
         'studentId': s.id,
         'studentName': s.studentName,
@@ -1525,9 +1531,11 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
                 ?.name ??
                 '',
         'className': _className,
+        // ⭐ 2026-12-26 (parité web) — « Bulletin trimestriel » / « Bulletin
+        //    annuel » SIMPLEMENT (même libellé que l'unitaire et le PDF).
         'evaluationTypeName': annual
-            ? (_isEn ? 'Annual Average' : 'Moyenne annuelle')
-            : (_isMat ? 'Bulletin trimestriel (vue par matière)' : 'Bulletin trimestriel'),
+            ? (_isEn ? 'Annual report card' : 'Bulletin annuel')
+            : (_isEn ? 'Termly report card' : 'Bulletin trimestriel'),
         'academicYearName': _yearLabel(),
         'language': _isEn ? 'EN' : 'FR',
         'kind': annual ? 'vue-par-matiere-annuel' : 'vue-par-matiere-trimestriel',

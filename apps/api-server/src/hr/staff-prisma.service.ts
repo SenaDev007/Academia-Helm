@@ -210,6 +210,8 @@ export class StaffPrismaService {
         prestationPaymentMode: data.statutContractuel === 'PRESTATAIRE_SERVICE' ? (data.prestationPaymentMode || null) : null,
         prestationAmount: data.statutContractuel === 'PRESTATAIRE_SERVICE' ? (data.prestationAmount ?? null) : null,
         statutContractuelLockedAt: data.statutContractuel ? new Date() : null,
+        // ⭐ FIX 2026-12-26 — Langues enseignées (null = pistes par défaut)
+        assignedLanguages: this.normalizeAssignedLanguages(data.assignedLanguages),
       },
     });
 
@@ -260,6 +262,7 @@ export class StaffPrismaService {
                 contractType: data.contractType || null,
                 status: 'active',
                 academicYearId: data.academicYearId || null,
+                assignedLanguages: this.normalizeAssignedLanguages(data.assignedLanguages),
               },
             });
             this.logger.log(`Teacher auto-created in pedagogy for staff ${created.id} (${data.firstName} ${data.lastName})`);
@@ -645,6 +648,22 @@ export class StaffPrismaService {
   }
 
   /**
+   * ⭐ FIX 2026-12-26 — Normalise les langues enseignées (Staff.assignedLanguages
+   * / Teacher.assignedLanguages — Json) : filtre sur les codes valides FR/EN et
+   * déduplique ; tableau vide ou invalide → null (convention : null = pistes
+   * par défaut selon l'option bilingue — cf. schéma Prisma L5728-5730).
+   * Même règle que batchAssignLevel (L1779-1783) pour rester cohérent entre
+   * le modal unitaire et l'affectation en masse.
+   */
+  private normalizeAssignedLanguages(value: unknown): string[] | null {
+    if (!Array.isArray(value)) return null;
+    const valid = Array.from(
+      new Set(value.filter((l): l is string => l === 'FR' || l === 'EN')),
+    );
+    return valid.length > 0 ? valid : null;
+  }
+
+  /**
    * Met à jour un membre du personnel
    */
   async updateStaff(id: string, tenantId: string, data: any) {
@@ -715,6 +734,14 @@ export class StaffPrismaService {
       if (data[field] !== undefined) {
         updateData[field] = data[field];
       }
+    }
+
+    // ⭐ FIX 2026-12-26 — Langues enseignées : le modal RH → Administration
+    //    « Affecter / Modifier l'affectation » envoie assignedLanguages en
+    //    PUT /hr/staff/:id. Hors liste allowedFields (Json validé par le DTO
+    //    + normalisation dédiée ici, identique à batchAssignLevel).
+    if (data.assignedLanguages !== undefined) {
+      updateData.assignedLanguages = this.normalizeAssignedLanguages(data.assignedLanguages);
     }
 
     // Special field mappings
@@ -827,6 +854,7 @@ export class StaffPrismaService {
           (updateData.position !== undefined ||
             updateData.schoolLevelId !== undefined ||
             updateData.roleType !== undefined ||
+            updateData.assignedLanguages !== undefined ||
             // ⭐ LOT 222 — l'EMAIL fait partie des champs miroités : c'est LA
             //    clé de résolution du portail enseignant (matricule →
             //    teachers.email → compte User). Une dérive staff.email ≠
@@ -899,6 +927,14 @@ export class StaffPrismaService {
     // valeur NON NULLE (désaffectation niveau → le miroir garde son niveau).
     if (updateData.schoolLevelId) {
       mirrorData.schoolLevelId = updateData.schoolLevelId;
+    }
+    // ⭐ FIX 2026-12-26 — Langues enseignées (piste FR/EN en Pédagogie) : suit
+    //    le staff, y compris l'effacement (null → le consommateur Pédagogie
+    //    applique sa convention par défaut). Sans cette synchro, le modal
+    //    « Modifier l'affectation » mettrait à jour Staff mais le filtre FR/EN
+    //    de Pédagogie garderait l'ancienne piste jusqu'à la prochaine sync.
+    if (updateData.assignedLanguages !== undefined) {
+      mirrorData.assignedLanguages = updateData.assignedLanguages;
     }
     // Nouvel enseignant (roleType passé à TEACHER) : le miroir reste actif.
     if (updateData.roleType === 'TEACHER') {

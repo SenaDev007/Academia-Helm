@@ -67,6 +67,11 @@ export class CreateStaffDto {
   @IsOptional() @IsString() nationalId?: string;
   @IsOptional() @IsString() cnssNumber?: string;
   @IsOptional() @IsString() ifuNumber?: string;
+  /** Langues enseignées (staff enseignant) : ["FR"], ["EN"], ["FR","EN"] ou null.
+   *  Envoyé par le modal RH → Administration « Affecter / Modifier l'affectation ».
+   *  Sync vers Teacher.assignedLanguages quand le Staff est lié à un Teacher. */
+  @IsOptional() @IsArray() @ArrayMaxSize(2) @IsIn(['FR', 'EN'], { each: true })
+  assignedLanguages?: string[] | null;
   /** Statut contractuel RH Bénin : SALARIE_DECLARE | SALARIE_NON_DECLARE | PRESTATAIRE_SERVICE */
   @IsOptional() @IsIn(['SALARIE_DECLARE', 'SALARIE_NON_DECLARE', 'PRESTATAIRE_SERVICE']) statutContractuel?: string;
   /** Date de déclaration CNSS (salarié déclaré) — ISO string */
@@ -115,6 +120,15 @@ export class UpdateStaffDto {
   @IsOptional() @IsString() nationalId?: string;
   @IsOptional() @IsString() cnssNumber?: string;
   @IsOptional() @IsString() ifuNumber?: string;
+  /** Langues enseignées (staff enseignant) : ["FR"], ["EN"], ["FR","EN"] ou null.
+   *  ⭐ FIX 2026-12-26 — « échec de modification : property assignedLanguages
+   *  should not exist » : le modal RH → Administration « Modifier l'affectation »
+   *  (UnifiedAdministrationWorkspace.handleTeacherEditSave) envoie ce champ en
+   *  PUT /hr/staff/:id mais le DTO ne le déclarait pas → 400 ValidationPipe
+   *  (whitelist + forbidNonWhitelisted). Même normalisation que
+   *  batchAssignLevel côté service (filtre FR/EN). */
+  @IsOptional() @IsArray() @ArrayMaxSize(2) @IsIn(['FR', 'EN'], { each: true })
+  assignedLanguages?: string[] | null;
   /** Statut contractuel — VERROUILLÉ : ne passe jamais par l'édition directe,
    *  uniquement par la procédure tracée (POST staff/:id/statut-contractuel/change).
    *  Accepté ici uniquement à valeur identique (idempotence wizard). */

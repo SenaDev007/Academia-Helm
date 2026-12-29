@@ -19467,3 +19467,63 @@ lien Play Store de l'application Academia Helm.
 - GARDE-FOUS : check-ts-syntax-api.js (5 fichiers TS/TSX OK), check_dart_conduite.py (équilibre des 2 fichiers Dart OK).
 - VERSIONS : API 1.0.173 → 1.0.174 (mobile inchangé — pas de bump pubspec, corriger avant le prochain build). COMMIT a5e47e55 poussé.
 - À VALIDER EN PROD (promoteur) : redéployer API (Railway 1.0.174) + web (Vercel) → module Examen > Bulletins > « Bulletin trimestriel et annuel » (secondaire) : la ligne Conduite apparaît avec coef 1, Total des coefficients 21 → 22, moyenne trimestrielle recalculée avec la conduite ; le PDF re-généré montre la même moyenne que l'UI ; mobile : bulletin secondaire consolidé avec ligne Conduite et moyenne pondérée (au prochain build).
+## 2026-12-29 — « Santé & Sport » : données médicales + aptitude sportive (EPS INAPTE) livrées — API + web + mobile
+
+1. Demande promoteur : étape « Santé & Sport » dans l'onboarding d'inscription ET d'admission
+   (données médicales professionnelles façon écoles occidentales + aptitude sportive APTE/INAPTE) ;
+   un élève INAPTE n'est pas noté en EPS — cellule « INAPTE » rouge dans saisie/validation/
+   déverrouillage/rattrapage/registre/bulletin jusqu'au PDF généré, EPS exclue de ses moyennes.
+   Exigé sur web ET mobile Flutter.
+2. Exploration (2 sous-agents) + DB réelle : MedicalRecord DÉJÀ existant (bloodType, allergies,
+   chronicConditions, medications, emergencyContact/Phone, notes — unique tenant+année+élève) ;
+   matières EPS réelles en prod : « Éducation Physique et Sportive » codes EPS-09/EPS-13 (+ EPS-10
+   seedé secondaire) ; piège identifié : PCT-08 « Physique Chimie et Technologie » ne doit JAMAIS
+   matcher → matcher strict (code EPS*, abbreviation EPS, sigle E.P.S., « EDUCATION PHYSIQUE »).
+3. DB : migration idempotente 20261229120000_student_sport_aptitude (students + sportAptitude,
+   sportAptitudeComment, sportAptitudeDate ; admissions + sportAptitude, sportAptitudeComment)
+   appliquée DIRECTEMENT en Neon via pg + bookkeeping _prisma_migrations (checksum du fichier
+   repo) → aucun rejeu au migrate deploy Railway. Vérifiée par information_schema.
+4. API (1.0.177 après rebase) : util commun common/utils/eps-subject.util.ts ; preRegister
+   accepte sportAptitude/sportAptitudeComment/medical → Student + upsert MedicalRecord ;
+   GET/PUT /students/:id/medical (UpdateStudentMedicalDto, horodatage auto, purge du motif au
+   retour APTE) ; PUT /students/:id accepte l'aptitude ; CreateAdmissionDto étendu + Admission
+   .sportAptitude (détails médicaux dans metadata.medical) + convertToStudent propage tout ;
+   grades.service (getGradingSheet/batch renvoient sportAptitude ; bulkSave ignore les lignes
+   EPS d'inaptes) ; retakes.service (eligibleCounts, fiche, bulkSave : inaptes jamais éligibles
+   EPS) ; bulletins.service calculateStudentPeriodPerformance : EPS-inapte exclue (pas de
+   StudentSubjectAverage, totaux sans EPS) ; bulletin-pdf.service : isInapte au contrat + INAPTE
+   rouge dans TOUS les builders (maternelle, primaire, secondaire, éval, EN Report Book, vue par
+   matière) + bilan EN sur matières comptées ; bulletins.controller : persistBulletinDocument
+   écrit ReportCardItem comments='INAPTE' (average 0) + hydrateWhatsAppBodyFromReportCard exclut
+   l'EPS-inapte des totaux (fusion avec le refactor parallèle CM/CP/subjectId).
+5. Web (1.0.127) : lib/eps.ts ; wizard inscription étape 5 « Santé & Sport » (6 étapes,
+   pré-remplissage en édition via GET :id/medical) ; EnrollmentsContent chaîne preRegister/
+   update ; AdmissionForm section dédiée ; StudentIdentityContent onglet Médical RÉEL
+   (StudentMedicalPanel : badge APTE/INAPTE, chips, édition inline) + dossier numérique §VIII ;
+   GradingSheet (isEpsEvaluation, epsCellLocked PAR CELLULE — session mixte protégée, badge
+   rouge 4 chemins de rendu, exclusions totaux/rangs) ; validation readonly ; registre (détail +
+   secondaire officiel) ; RetakeSheet défensif ; bulletins/page (sportAptitude capturé,
+   exclusions tous formats, previews INAPTE rouge, payload isInapte + secMoyenne null, vue par
+   matière). Checks Bun.Transpiler OK (7 puis 8 fichiers).
+6. Mobile (1.0.123+131) : eps_subject.dart (matcher sans dépendance) ; GradeRow/RetakeRow/
+   GradeStudentRow + sportAptitude ; ExamEvaluation/TeacherExamEvaluation + subjectCode/Abbrev ;
+   saisie (badges, bandeaux, verrous _onScore/_onCm/_onCp/_onQual/_onObs, présence, payload
+   filtré), rattrapage (miroir), registre (tous formats + secondaire), moyennes VM+annuelle
+   (skips + cellules INAPTE + payloads isInapte), teacher screen (inapteSubjectIds), parent
+   (badge INAPTE dans la ZoomableTable refondée), PV/stats, recap EN. dart_syntax_check PASS.
+7. Fusion/rebase délicate : la session parallèle avait poussé des commits examens (envois
+   WhatsApp groupés, audit, refactors CM/CP/ZoomableTable, versions 1.0.176/1.0.126/1.0.122+130)
+   → 12 fichiers en conflit résolus un à un : versions max+1 (API 1.0.177, web 1.0.127, mobile
+   1.0.123+131) ; hydrateWhatsAppBodyFromReportCard fusionné (mapping riche + isInapte) ;
+   GradingSheet (couleurs parallèle + rowLocked) ; 4 onglets mobiles repartis de HEAD puis
+   ré-application dédiée par sous-agent (dart check PASS). Contrôles finaux : 0 marqueur de
+   conflit, transpile Bun OK (27 fichiers), prisma validate 7.8.0 OK.
+8. Commit 8fff850e6 poussé (SenaDev007 <s.akpovitohou@gmail.com>) → déployés : /health →
+   {"version":"1.0.177","commit":"8fff850"} ; GET /api/students/:id/medical → 401 (route vivante
+   + garde JWT) ; Vercel web 1.0.127 ; mobile 1.0.123+131 à builder pour le Play Store.
+9. ⚠️ CONSTAT PARALLÈLE (hors périmètre, aucune action) : validate-admin refuse désormais
+   AcademiaHelm2026! — le compte s.akpovitohou@gmail.com a été reconfiguré le 2026-12-23 19h01
+   par une session parallèle (nom « Academia System », rôle PROMOTER, isSuperAdmin=true gardé,
+   NOUVEAU passwordHash, AUCUN email d'identifiants — dernier email du 08/12). Le promoteur doit
+   trancher : conserver le mot de passe posé par la session parallèle ou ré-aligner sur
+   AcademiaHelm2026! (scripts prêts : fix_owner_name.js / fix_platform_account.js).

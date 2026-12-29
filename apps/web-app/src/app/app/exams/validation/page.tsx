@@ -36,6 +36,8 @@ import { formatRang, computeAppreciationGlobale, getSubjectOrderIndex } from '@/
 // ⭐ 2026-12-10 — Parité absent/malade : mêmes helpers que la fiche de saisie —
 //    « MALADE » (teinte violette) pour un élève malade, « ABSENT » (rouge) sinon.
 import { rowPresenceState, absenceRowLabel } from '@/components/exams/GradingSheet';
+// ⭐ 2026-12-29 — SANTÉ & SPORT : détection EPS + aptitude sportive (badge INAPTE).
+import { isEpsSubject, isSportInapte } from '@/lib/eps';
 import { EXAMS_SUB_MODULES } from '../sub-modules';
 import { useExamSubModules, useExamScope } from '../layout';
 import { format } from 'date-fns';
@@ -254,6 +256,11 @@ function ValidationDetailSheet({
     );
   }, [group.subjects, isMaternelle, isPrimaire]);
 
+  // ⭐ 2026-12-29 — SANTÉ & SPORT : cellule EPS d'un élève INAPTE → « INAPTE »
+  //    rouge, exclue des calculs (total, moyenne, rang, seuil — pattern isAbsent).
+  const epsCellLocked = (row: GradeRow, subject?: { id?: string; name?: string; code?: string } | null) =>
+    !!subject && isEpsSubject(subject) && isSportInapte(row.sportAptitude);
+
   // ── Charger les élèves + notes ──────────────────────────────────────────────
   useEffect(() => {
     const loadSheet = async () => {
@@ -292,6 +299,8 @@ function ValidationDetailSheet({
                 studentName: student.studentName || 'Inconnu',
                 matricule: student.matricule,
                 gender: student.gender,
+                // ⭐ 2026-12-29 — SANTÉ & SPORT : aptitude sportive renvoyée par l'API.
+                sportAptitude: student.sportAptitude ?? null,
                 scores: {},
                 status: student.status || 'NEW',
               });
@@ -360,6 +369,8 @@ function ValidationDetailSheet({
       const hasScore = sortedSubjects.some((subj) => {
         const s = row.scores[subj.id];
         if (!s || s.isAbsent) return false;
+        // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève inapte ne compte pas.
+        if (epsCellLocked(row, subj)) return false;
         return isMaternelle ? !!s.qualitativeCode : (s.cm !== null || s.score !== null);
       });
       if (hasScore) {
@@ -375,11 +386,17 @@ function ValidationDetailSheet({
           if (isGirl) reachedGirls++;
         }
       } else {
+        // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève inapte exclue du calcul.
+        //    La formule d'origine est conservée telle quelle — seul le nombre
+        //    de matières du barème est ajusté pour l'élève concerné (l'EPS
+        //    d'un INAPTE n'entre ni dans le total ni dans le diviseur).
         const totalGeneral = sortedSubjects.reduce((sum, subj) => {
+          if (epsCellLocked(row, subj)) return sum;
           const s = row.scores[subj.id];
           return sum + (s && typeof s.score === 'number' && !s.isAbsent ? s.score : 0);
         }, 0);
-        if (totalGeneral >= (10 * sortedSubjects.length * 0.5)) {
+        const countedSubjects = sortedSubjects.filter(subj => !epsCellLocked(row, subj)).length;
+        if (countedSubjects > 0 && totalGeneral >= (10 * countedSubjects * 0.5)) {
           if (isBoy) reachedBoys++;
           if (isGirl) reachedGirls++;
         }
@@ -508,6 +525,8 @@ function ValidationDetailSheet({
       .map((r) => ({
         id: r.studentId,
         total: sortedSubjects.reduce((sum, subj) => {
+          // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève inapte exclue du rang.
+          if (epsCellLocked(r, subj)) return sum;
           const s = r.scores[subj.id];
           if (!s || s.isAbsent) return sum;
           if (isMaternelle) {
@@ -652,6 +671,8 @@ function ValidationDetailSheet({
                     <tbody>
                       {rows.map((row, idx) => {
                         const totalGeneral = isMaternelle ? null : sortedSubjects.reduce((sum, subj) => {
+                          // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève inapte exclue (pattern isAbsent).
+                          if (epsCellLocked(row, subj)) return sum;
                           const s = row.scores[subj.id];
                           return sum + (s && typeof s.score === 'number' && !s.isAbsent ? s.score : 0);
                         }, 0);
@@ -682,6 +703,32 @@ function ValidationDetailSheet({
                               //    malade (au lieu d'« ABS »), « ABSENT » sinon — comme la saisie.
                               const isSickCell = score.isAbsent && score.absenceType === 'SICK';
                               const cellAbsenceLabel = absenceRowLabel(isSickCell ? 'SICK' : null, isEN);
+                              // ⭐ 2026-12-29 — SANTÉ & SPORT : cellule EPS d'un élève INAPTE →
+                              //    badge « INAPTE » rouge, tous formats (lecture seule).
+                              const inapteBadge = (
+                                <span
+                                  className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-red-50 text-red-600 border border-red-200"
+                                  title="Élève déclaré INAPTE en EPS — non noté, EPS exclue de sa moyenne générale"
+                                >
+                                  INAPTE
+                                </span>
+                              );
+                              if (epsCellLocked(row, subject)) {
+                                if (isPrimaire && !isSecondaire && !isMaternelle) {
+                                  return (
+                                    <Fragment key={`inapte-${subject.id}`}>
+                                      <td className="border border-slate-300 px-2 py-1 text-center bg-red-50/40">{inapteBadge}</td>
+                                      <td className="border border-slate-300 px-2 py-1 text-center text-slate-300 bg-red-50/40">—</td>
+                                      <td className="border border-slate-300 px-2 py-1 text-center text-slate-300 bg-red-50/40">—</td>
+                                    </Fragment>
+                                  );
+                                }
+                                return (
+                                  <td key={subject.id} className="border border-slate-300 px-2 py-1 text-center bg-red-50/40">
+                                    {inapteBadge}
+                                  </td>
+                                );
+                              }
                               if (isMaternelle) {
                                 if (score.isAbsent) {
                                   return (

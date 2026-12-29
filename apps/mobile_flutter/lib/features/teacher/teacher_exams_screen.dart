@@ -15,6 +15,8 @@ import '../../shared/widgets/presence_by_subject_dialog.dart';
 import '../../shared/widgets/student_record_edit_dialog.dart';
 // ⭐ 2026-12-12 — mode Rattrapage : modèles partagés avec le module école
 import '../school/exams/exams_repository.dart' show RetakeRow, RetakeSheetData;
+// ⭐ 2026-12-29 — Santé & Sport : détection matière EPS + aptitude INAPTE.
+import '../school/exams/eps_subject.dart';
 import 'teacher_repository.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -216,6 +218,15 @@ class _TeacherExamsScreenState extends ConsumerState<TeacherExamsScreen> {
           ev.subjectName != null &&
           !g.subjects.any((({String? id, String name}) s) => s.id == ev.subjectId)) {
         g.subjects.add((id: ev.subjectId, name: ev.subjectName!));
+      }
+      // ⭐ Santé & Sport : recense les matières EPS du groupe.
+      if (ev.subjectId != null &&
+          isEpsSubject(
+            code: ev.subjectCode,
+            name: ev.subjectName,
+            abbreviation: ev.subjectAbbreviation,
+          )) {
+        g.epsSubjectIds.add(ev.subjectId!);
       }
       g.evaluationIds.add(ev.id);
       g.subjectByEvalId[ev.id] = ev.subjectId;
@@ -507,6 +518,9 @@ class _SessionGroup {
       <({String? id, String name})>[];
   final List<String> evaluationIds = <String>[];
   final Map<String, String?> subjectByEvalId = <String, String?>{};
+  /// ⭐ 2026-12-29 — Santé & Sport : ids des matières EPS du groupe
+  /// (détection isEpsSubject sur code/abréviation/nom de l'évaluation).
+  final Set<String> epsSubjectIds = <String>{};
   final List<String> statuses = <String>[];
 }
 
@@ -1094,6 +1108,15 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
                 matricule: r.matricule,
               ),
             );
+            // ⭐ 2026-12-29 — Santé & Sport : élève INAPTE en EPS → aucune
+            // cellule saisissable (défensif — le serveur exclut déjà les
+            // inaptes des fiches de rattrapage).
+            if (subjectId != null &&
+                widget.group.epsSubjectIds.contains(subjectId) &&
+                isSportInapte(r.sportAptitude)) {
+              row.inapteSubjectIds.add(subjectId);
+              continue;
+            }
             row.scores[subjectId] = (
               score: r.score,
               qualitative: r.qualitativeCode,
@@ -1141,6 +1164,14 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
               matricule: g.matricule,
             ),
           );
+          // ⭐ 2026-12-29 — Santé & Sport : élève INAPTE en EPS → cellule
+          //    « INAPTE » rouge, NON saisissable (aucune entrée dans scores →
+          //    aucune sauvegarde, et l'EPS est exclue de ses moyennes).
+          if (widget.group.epsSubjectIds.contains(subjectId) &&
+              isSportInapte(g.sportAptitude)) {
+            row.inapteSubjectIds.add(subjectId);
+            continue;
+          }
           row.scores[subjectId] = (
             score: g.score,
             qualitative: g.qualitativeCode,
@@ -1263,6 +1294,8 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
           for (final _GradeRow row in _rows) {
             final GradeCell? cell = row.scores[subjectId];
             if (cell == null) continue;
+            // ⭐ Santé & Sport : EPS d'un élève INAPTE → jamais sauvegardée.
+            if (row.inapteSubjectIds.contains(subjectId)) continue;
             if (cell.score == null && cell.qualitative == null && !cell.absent
                 && cell.cm == null && cell.cp == null) {
               continue;
@@ -1346,6 +1379,8 @@ class _TeacherGradingSheetViewState extends ConsumerState<TeacherGradingSheetVie
         for (final _GradeRow row in _rows) {
           final GradeCell? cell = row.scores[subjectId];
           if (cell == null) continue;
+          // ⭐ Santé & Sport : EPS d'un élève INAPTE → jamais sauvegardée.
+          if (row.inapteSubjectIds.contains(subjectId)) continue;
           if (cell.score == null && cell.qualitative == null && !cell.absent
               && !(useCmCp && (cell.cm != null || cell.cp != null))) {
             continue;
@@ -1819,6 +1854,10 @@ class _GradeRow {
   final String studentName;
   final String? matricule;
   final Map<String, GradeCell> scores = <String, GradeCell>{};
+  /// ⭐ 2026-12-29 — Santé & Sport : matières EPS où cet élève est INAPTE →
+  /// cellule « INAPTE » rouge non saisissable, aucune sauvegarde (aucune
+  /// entrée dans [scores] pour ces matières).
+  final Set<String> inapteSubjectIds = <String>{};
 }
 
 class _StudentGradeCard extends ConsumerStatefulWidget {
@@ -1957,7 +1996,11 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
   /// changement est appliqué à la cellule réelle (même mutation que les
   /// bascules A / M de la ligne).
   Future<void> _openPresenceBySubject() async {
-    final List<PresenceSubject> subjects = widget.subjects.map((({String? id, String name}) s) {
+    final List<PresenceSubject> subjects = widget.subjects
+        // ⭐ Santé & Sport : EPS d'un inapte exclue du dialogue (non saisissable).
+        .where((({String? id, String name}) s) =>
+            !widget.row.inapteSubjectIds.contains(s.id ?? ''))
+        .map((({String? id, String name}) s) {
       final String subjectId = s.id ?? '';
       final GradeCell? cell =
           widget.row.scores[subjectId];
@@ -1980,6 +2023,8 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
   /// que l'élève n'est plus présent, parité web onUpdate du PresenceModal.
   void _setSubjectStatus(String subjectId, String status) {
     if (widget.isReadOnly) return;
+    // ⭐ Santé & Sport : EPS d'un élève INAPTE → jamais modifiable.
+    if (widget.row.inapteSubjectIds.contains(subjectId)) return;
     final GradeCell? cell =
         widget.row.scores[subjectId];
     final bool present = status == 'PRESENT';
@@ -2106,6 +2151,11 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
             final GradeCell cell =
                 row.scores[subjectId] ??
                     (score: null, qualitative: null, absent: false, absenceType: null, cm: null, cp: null);
+            // ⭐ 2026-12-29 — Santé & Sport : matière EPS où l'élève est
+            //    INAPTE → cellule « INAPTE » EN ROUGE (crimson600), AUCUNE
+            //    saisie (qualitatif, note, CM/CP, présence) et aucune
+            //    sauvegarde (cf. _save — inapteSubjectIds).
+            final bool inapteEps = row.inapteSubjectIds.contains(subjectId);
             void update(
                 {num? score,
                 String? qualitative,
@@ -2116,6 +2166,7 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
                 bool clearScore = false,
                 bool clearCmCp = false,
                 bool repaint = false}) {
+              if (inapteEps) return; // Santé & Sport : EPS non saisissable
               final void Function() apply = () {
                 row.scores[subjectId] = (
                   score: clearScore ? null : (score ?? cell.score),
@@ -2159,20 +2210,42 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
                     ),
                   ),
                   Expanded(
-                    child: widget.isMaternelle
-                        ? _QualitativePicker(
-                            value: cell.qualitative,
-                            readOnly: widget.isReadOnly,
-                            onChanged: (String? v) =>
-                                update(qualitative: v, clearScore: true, repaint: true),
+                    child: inapteEps
+                        // ⭐ Santé & Sport — badge « INAPTE » rouge à la place
+                        //    du champ de saisie (aucun champ éditable).
+                        ? Container(
+                            height: 36,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFFF1F2),
+                              borderRadius:
+                                  BorderRadius.circular(HelmRadius.field),
+                              border: Border.all(color: const Color(0xFFFECDD3)),
+                            ),
+                            child: const Text(
+                              'INAPTE',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 0.6,
+                                color: HelmPalette.crimson600,
+                              ),
+                            ),
                           )
-                        : widget.useCmCp
-                            // ⭐ 2026-12-12 — PRIMAIRE FR : colonnes CM /18 +
-                            //    CP /2 + TOTAL en mode NORMAL aussi (miroir
-                            //    web GradingSheet : la fiche normale du primaire
-                            //    a les mêmes colonnes que le rattrapage — avant,
-                            //    CM/CP n'apparaissaient qu'en rattrapage).
-                            ? Row(
+                        : widget.isMaternelle
+                            ? _QualitativePicker(
+                                value: cell.qualitative,
+                                readOnly: widget.isReadOnly || inapteEps,
+                                onChanged: (String? v) =>
+                                    update(qualitative: v, clearScore: true, repaint: true),
+                              )
+                            : widget.useCmCp
+                                // ⭐ 2026-12-12 — PRIMAIRE FR : colonnes CM /18 +
+                                //    CP /2 + TOTAL en mode NORMAL aussi (miroir
+                                //    web GradingSheet : la fiche normale du primaire
+                                //    a les mêmes colonnes que le rattrapage — avant,
+                                //    CM/CP n'apparaissaient qu'en rattrapage).
+                                ? Row(
                                 children: <Widget>[
                                   Expanded(
                                     flex: 2,
@@ -2385,7 +2458,8 @@ class _StudentGradeCardState extends ConsumerState<_StudentGradeCard> {
                     status: cell.absent
                         ? (cell.absenceType == 'SICK' ? 'SICK' : 'ABSENT')
                         : 'PRESENT',
-                    readOnly: widget.isReadOnly,
+                    // ⭐ Santé & Sport : présence désactivée pour une EPS d'inapte.
+                    readOnly: widget.isReadOnly || inapteEps,
                     onToggleAbsent: () => update(
                         absent: !cell.absent || cell.absenceType != 'ABSENT',
                         absenceType: cell.absent && cell.absenceType == 'ABSENT'

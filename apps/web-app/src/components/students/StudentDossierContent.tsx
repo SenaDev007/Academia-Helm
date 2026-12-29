@@ -28,7 +28,7 @@ import { useState, useEffect } from 'react';
 import {
   User, Users, Mail, Phone, FileCheck, AlertCircle, Loader2, Download,
   FileText, History, GraduationCap, Calendar, MapPin, Hash, ArrowLeft,
-  Activity, RotateCw, ClipboardList, School, Wallet,
+  Activity, RotateCw, ClipboardList, School, Wallet, HeartPulse,
   BookOpen, ChevronLeft, ChevronRight, Eye, Printer, Building2,
 } from 'lucide-react';
 import { studentsService } from '@/services/students.service';
@@ -37,6 +37,9 @@ import { toast } from '@/components/ui/toast';
 import { cn } from '@/lib/utils';
 import DocumentPreviewModal from './DocumentPreviewModal';
 import IdCardVisual, { type TenantInfo } from './IdCardVisual';
+// ⭐ 2026-12-29 — SANTÉ & SPORT : panneau médical réel (badge aptitude EPS +
+//    données médicales + édition inline) — même composant que l'onglet Médical.
+import StudentMedicalPanel from './StudentMedicalPanel';
 
 // ─── Types ───
 
@@ -291,6 +294,8 @@ const SECTIONS = [
   { id: 'sec-frais', num: 'V', label: 'Frais & paiements', icon: Wallet },
   { id: 'sec-assiduite', num: 'VI', label: 'Assiduité & discipline', icon: Activity },
   { id: 'sec-documents', num: 'VII', label: 'Documents & carte scolaire', icon: FileText },
+  // ⭐ 2026-12-29 — SANTÉ & SPORT : nouvelle section du dossier numérique.
+  { id: 'sec-medical', num: 'VIII', label: 'Santé & Sport', icon: HeartPulse },
 ];
 
 // ─── Helpers ───
@@ -1248,6 +1253,16 @@ export default function StudentDossierContent({ student, academicYear, onBack, c
                   </div>
                 ) : <EmptyState icon={ClipboardList} text="Aucune carte scolaire générée pour cette année" />}
               </div>
+            </div>
+          </SectionCard>
+
+          {/* ⭐ 2026-12-29 — Section VIII : SANTÉ & SPORT — données médicales
+              (futur module infirmerie) + aptitude sportive EPS (APTE/INAPTE).
+              Un élève INAPTE ne sera pas noté en EPS (saisie, registre,
+              rattrapage et bulletins affichent « INAPTE » en rouge). */}
+          <SectionCard id="sec-medical" num="VIII" title="Santé & Sport — données médicales & aptitude sportive" icon={HeartPulse}>
+            <div className="p-3">
+              <StudentMedicalPanel studentId={student.id} />
             </div>
           </SectionCard>
         </>

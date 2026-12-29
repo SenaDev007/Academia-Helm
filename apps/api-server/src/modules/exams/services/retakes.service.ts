@@ -34,6 +34,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../../database/prisma.service';
 import { AcademicAuditService } from './academic-audit.service';
+import { isEpsSubject, isSportInapte } from '../../../common/utils/eps-subject.util';
 
 /** Statuts d'inscription acceptés — miroir exact de GradesService.getGradingSheet. */
 const ENROLLMENT_STATUSES = [
@@ -57,11 +58,26 @@ export class RetakesService {
     if (!evaluationIds.length) return {};
     const grades = await this.prisma.grade.findMany({
       where: { tenantId, evaluationId: { in: evaluationIds }, isAbsent: true },
-      select: { evaluationId: true },
+      select: { evaluationId: true, studentId: true },
     });
     const counts: Record<string, number> = {};
     for (const id of evaluationIds) counts[id] = 0;
+    // ⭐ 2026-12-29 — Les élèves INAPTES au sport ne sont pas éligibles au
+    // rattrapage d'une évaluation EPS (ils ne peuvent pas être notés en EPS).
+    const [evalRows, studentRows] = await Promise.all([
+      this.prisma.evaluation.findMany({
+        where: { id: { in: evaluationIds }, tenantId },
+        select: { id: true, subject: { select: { code: true, name: true, abbreviation: true } } },
+      }),
+      this.prisma.student.findMany({
+        where: { id: { in: Array.from(new Set(grades.map((g) => g.studentId))) } },
+        select: { id: true, sportAptitude: true },
+      }),
+    ]);
+    const epsEvalIds = new Set(evalRows.filter((e) => isEpsSubject(e.subject)).map((e) => e.id));
+    const inapteIds = new Set(studentRows.filter((s) => isSportInapte(s.sportAptitude)).map((s) => s.id));
     for (const g of grades) {
+      if (epsEvalIds.has(g.evaluationId) && inapteIds.has(g.studentId)) continue;
       if (g.evaluationId) counts[g.evaluationId] = (counts[g.evaluationId] ?? 0) + 1;
     }
     return counts;
@@ -76,7 +92,10 @@ export class RetakesService {
 
     const evaluations = await this.prisma.evaluation.findMany({
       where: { id: { in: evaluationIds }, tenantId },
-      include: { class: { select: { id: true, name: true, schoolLevelId: true } } },
+      include: {
+        class: { select: { id: true, name: true, schoolLevelId: true } },
+        subject: { select: { code: true, name: true, abbreviation: true } },
+      },
     });
     if (!evaluations.length) return {};
 
@@ -110,11 +129,16 @@ export class RetakesService {
       for (const student of roster) {
         const original = gradeByKey.get(`${ev.id}:${student.id}`);
         if (!original?.isAbsent) continue; // ⭐ éligibilité : ABSENT/SICK en session normale
+        // ⭐ 2026-12-29 — Un élève INAPTE au sport n'est jamais éligible au
+        // rattrapage d'une évaluation EPS (aucune note ne peut exister).
+        if (isEpsSubject((ev as any).subject) && isSportInapte((student as any).sportAptitude)) continue;
         const retake = retakeByKey.get(`${ev.id}:${student.id}`) ?? null;
         rows.push({
           studentId: student.id,
           studentName: student.fullName,
           matricule: student.matricule,
+          // ⭐ 2026-12-29 — Aptitude sportive (affichage défensif « INAPTE »)
+          sportAptitude: (student as any).sportAptitude ?? null,
           // Absence constatée en session NORMALE (motif d'éligibilité)
           isAbsent: true,
           absenceType: original.absenceType ?? 'ABSENT',
@@ -155,8 +179,8 @@ export class RetakesService {
   private async loadRosters(
     evaluations: Array<{ classId: string | null; academicYearId: string }>,
     tenantId: string,
-  ): Promise<Map<string, Array<{ id: string; fullName: string; matricule: string | null }>>> {
-    const rosterByClass = new Map<string, Map<string, { id: string; fullName: string; matricule: string | null }>>();
+  ): Promise<Map<string, Array<{ id: string; fullName: string; matricule: string | null; sportAptitude: string | null }>>> {
+    const rosterByClass = new Map<string, Map<string, { id: string; fullName: string; matricule: string | null; sportAptitude: string | null }>>();
     const classIds = Array.from(new Set(evaluations.map((e) => e.classId).filter(Boolean))) as string[];
     if (!classIds.length) return new Map();
     for (const cid of classIds) rosterByClass.set(cid, new Map());
@@ -169,6 +193,7 @@ export class RetakesService {
         id: s.id,
         fullName: `${s.lastName ?? ''} ${s.firstName ?? ''}`.trim(),
         matricule: s.matricule ?? null,
+        sportAptitude: (s as any).sportAptitude ?? null,
       });
     };
 
@@ -209,7 +234,7 @@ export class RetakesService {
       }
     }
 
-    const result = new Map<string, Array<{ id: string; fullName: string; matricule: string | null }>>();
+    const result = new Map<string, Array<{ id: string; fullName: string; matricule: string | null; sportAptitude: string | null }>>();
     for (const [cid, map] of rosterByClass.entries()) result.set(cid, Array.from(map.values()));
     return result;
   }
@@ -222,7 +247,10 @@ export class RetakesService {
   async bulkSave(tenantId: string, evaluationId: string, retakes: any[]) {
     const evaluation = await this.prisma.evaluation.findFirst({
       where: { id: evaluationId, tenantId },
-      include: { class: { select: { id: true, schoolLevelId: true } } },
+      include: {
+        class: { select: { id: true, schoolLevelId: true } },
+        subject: { select: { code: true, name: true, abbreviation: true } },
+      },
     });
     if (!evaluation) throw new NotFoundException('Evaluation not found');
 
@@ -230,7 +258,7 @@ export class RetakesService {
 
     const students = await this.prisma.student.findMany({
       where: { id: { in: retakes.map((r) => r.studentId).filter(Boolean) } },
-      select: { id: true },
+      select: { id: true, sportAptitude: true },
     });
     const validStudentIds = new Set(students.map((s) => s.id));
 
@@ -288,7 +316,13 @@ export class RetakesService {
       });
     };
 
-    const eligible = retakes.filter((r) => validStudentIds.has(r.studentId));
+    // ⭐ 2026-12-29 — Rattrapage EPS d'un élève inapte : jamais enregistré
+    // (le serveur et l'UI excluent déjà ; garde ultime ici).
+    const epsEvaluation = isEpsSubject((evaluation as any).subject);
+    const inapteIds = new Set(students.filter((s: any) => isSportInapte(s.sportAptitude)).map((s: any) => s.id));
+    const eligible = retakes.filter((r) =>
+      validStudentIds.has(r.studentId) && !(epsEvaluation && inapteIds.has(r.studentId)),
+    );
     const saved = await this.prisma.$transaction(eligible.map((r) => buildUpsert(r)));
 
     this.traceAudit(tenantId, evaluation.academicYearId, 'RETAKE_SAVED', evaluationId,

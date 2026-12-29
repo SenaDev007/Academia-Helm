@@ -17,6 +17,7 @@ import { applyLevelScope } from '../../common/context/scope-where';
 //    PLEINE TAILLE dans photoUrl + StudentPhoto (3 copies) — la bibliothèque
 //    photo partait ensuite dans chaque liste et chaque pull de sync.
 import { ImageOptimizationService } from '../../media/image-optimization.service';
+import { normalizeSportAptitude } from '../../common/utils/eps-subject.util';
 
 const ENROLLMENT_STATUS = {
   PRE_REGISTERED: 'PRE_REGISTERED',
@@ -346,6 +347,21 @@ export class StudentsLifecycleService {
       previousArrears?: number;
       /** Type d'inscription : 'NEW' (défaut) pour nouvel élève, 'REPEAT' pour ancien élève */
       enrollmentType?: string;
+      /** ⭐ 2026-12-29 — Étape « Santé & Sport » : aptitude sportive de l'élève
+       *  ('APTE'|'INAPTE'), motif éventuel d'inaptitude et données médicales
+       *  (persistées dans MedicalRecord — serviront au module infirmerie).
+       *  Un élève INAPTE ne sera pas noté en EPS. */
+      sportAptitude?: string | null;
+      sportAptitudeComment?: string | null;
+      medical?: {
+        bloodType?: string | null;
+        allergies?: string[] | null;
+        chronicConditions?: string[] | null;
+        medications?: string[] | null;
+        emergencyContactName?: string | null;
+        emergencyContactPhone?: string | null;
+        notes?: string | null;
+      };
       /** ⭐ 2026-11-17 — ANTI-DOUBLON à l'inscription :
        *  false (défaut) = le serveur vérifie qu'aucun élève homonyme/même identité
        *  n'existe déjà (409 ConflictException avec les détails) ;
@@ -470,10 +486,58 @@ export class StudentsLifecycleService {
         npi: data.npi,
         // ⭐ 2026-10-01 — Numéro Educmaster (requis pour l'export des 6e vers MEMP)
         educMasterMatricule: (data as any).educMasterMatricule || null,
+        // ⭐ 2026-12-29 — Étape « Santé & Sport » : aptitude sportive
+        sportAptitude: normalizeSportAptitude(data.sportAptitude),
+        sportAptitudeComment: data.sportAptitudeComment || null,
+        sportAptitudeDate: normalizeSportAptitude(data.sportAptitude) ? new Date() : null,
         status: 'ACTIVE',
         isActive: true,
       },
     });
+
+    // ⭐ 2026-12-29 — Étape « Santé & Sport » : création du dossier médical
+    // (MedicalRecord — une ligne par année académique, pattern existant).
+    // Uniquement si au moins une donnée médicale a été renseignée.
+    const med = data.medical;
+    const hasMedicalData = !!med && (
+      med.bloodType ||
+      (med.allergies && med.allergies.length > 0) ||
+      (med.chronicConditions && med.chronicConditions.length > 0) ||
+      (med.medications && med.medications.length > 0) ||
+      med.emergencyContactName || med.emergencyContactPhone || med.notes
+    );
+    if (hasMedicalData && med) {
+      await this.prisma.medicalRecord.upsert({
+        where: {
+          tenantId_academicYearId_studentId: {
+            tenantId,
+            academicYearId: data.academicYearId,
+            studentId: student.id,
+          },
+        },
+        update: {
+          bloodType: med.bloodType || null,
+          allergies: med.allergies ?? [],
+          chronicConditions: med.chronicConditions ?? [],
+          medications: med.medications ?? [],
+          emergencyContact: med.emergencyContactName || null,
+          emergencyPhone: med.emergencyContactPhone || null,
+          notes: med.notes || null,
+        },
+        create: {
+          tenantId,
+          academicYearId: data.academicYearId,
+          studentId: student.id,
+          bloodType: med.bloodType || null,
+          allergies: med.allergies ?? [],
+          chronicConditions: med.chronicConditions ?? [],
+          medications: med.medications ?? [],
+          emergencyContact: med.emergencyContactName || null,
+          emergencyPhone: med.emergencyContactPhone || null,
+          notes: med.notes || null,
+        },
+      });
+    }
     const enrollment = await this.prisma.studentEnrollment.create({
       data: {
         tenantId,

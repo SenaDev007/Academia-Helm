@@ -660,6 +660,9 @@ class TeacherExamEvaluation {
   final String? classLevelCode;
   final String? subjectId;
   final String? subjectName;
+  /// ⭐ 2026-12-29 — Santé & Sport : code/abréviation de la matière (EPS).
+  final String? subjectCode;
+  final String? subjectAbbreviation;
   final String? evaluationTypeId;
   final String? evaluationTypeName;
   final String? periodId;
@@ -679,6 +682,8 @@ class TeacherExamEvaluation {
     this.classLevelCode,
     this.subjectId,
     this.subjectName,
+    this.subjectCode,
+    this.subjectAbbreviation,
     this.evaluationTypeId,
     this.evaluationTypeName,
     this.periodId,
@@ -705,6 +710,10 @@ class TeacherExamEvaluation {
       classLevelCode: _s(level['code']),
       subjectId: _s(sub['id'] ?? j['subjectId']),
       subjectName: _s(sub['name'] ?? j['subjectName']),
+      // ⭐ 2026-12-29 — Santé & Sport : code/abréviation de la matière —
+      //    détection EPS (isEpsSubject, eps_subject.dart).
+      subjectCode: _s(sub['code'] ?? j['subjectCode']),
+      subjectAbbreviation: _s(sub['abbreviation'] ?? j['subjectAbbreviation']),
       evaluationTypeId: _s(etype['id']),
       evaluationTypeName: _s(etype['name']) ?? 'Évaluation',
       periodId: _s(period['id']),
@@ -728,6 +737,10 @@ class GradeStudentRow {
   /// isAbsent=true sans absenceType → ABSENT.
   final String? absenceType;
   final String? comment;
+  /// ⭐ 2026-12-29 — Santé & Sport : aptitude sportive ('APTE'|'INAPTE'|null)
+  /// — un élève INAPTE ne peut pas recevoir de note en EPS (cellule rouge
+  /// non saisissable) et son EPS est exclue de ses moyennes.
+  final String? sportAptitude;
 
   const GradeStudentRow({
     required this.studentId,
@@ -740,6 +753,7 @@ class GradeStudentRow {
     required this.isAbsent,
     this.absenceType,
     this.comment,
+    this.sportAptitude,
   });
 
   factory GradeStudentRow.fromJson(Map<String, dynamic> j) => GradeStudentRow(
@@ -753,6 +767,9 @@ class GradeStudentRow {
         isAbsent: _b(j['isAbsent']),
         absenceType: _s(j['absenceType']) ?? (_b(j['isAbsent']) ? 'ABSENT' : null),
         comment: _s(j['comment']),
+        // ⭐ Santé & Sport : ligne aplatie (ou objet student imbriqué).
+        sportAptitude:
+            _s(j['sportAptitude'] ?? _map(j['student'])['sportAptitude']),
       );
 }
 

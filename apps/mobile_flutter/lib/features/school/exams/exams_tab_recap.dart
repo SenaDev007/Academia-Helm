@@ -5,6 +5,7 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../core/theme/helm_palette.dart';
 import '../../../shared/widgets/helm_widgets.dart';
 import 'exams_repository.dart';
+import 'eps_subject.dart';
 import 'exams_scope.dart';
 import 'exams_shared.dart';
 
@@ -163,7 +164,15 @@ class _ExamsRecapTabState extends ConsumerState<ExamsRecapTab> {
           g.studentId,
           () => _RecapRow(studentId: g.studentId, name: g.studentName, matricule: g.matricule),
         );
-        if (g.isAbsent || g.score == null) continue;
+        // ⭐ 2026-12-29 — Santé & Sport : EPS d'un élève INAPTE → EXCLUE du
+        //    total /100 et du classement (même pattern que isAbsent).
+        final bool epsInapte = isEpsSubject(
+              code: ev.subjectCode,
+              name: ev.subjectName,
+              abbreviation: ev.subjectAbbreviation,
+            ) &&
+            isSportInapte(g.sportAptitude);
+        if (epsInapte || g.isAbsent || g.score == null) continue;
         // Ramener la note à la base canonique : FCA/20, SCA/20, Exam/60.
         final num scaled = g.score! / max;
         if (code == 'FIRST_CA' || code == 'FCA') {

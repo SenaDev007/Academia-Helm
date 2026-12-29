@@ -55,6 +55,9 @@ import {
   PresenceModal, StudentNameCell, StudentNameEditModal, getSubjectOrderIndex,
 } from './GradingSheet';
 import type { GroupedEvaluation, GradeRow } from './GradingSheet';
+// ⭐ 2026-12-29 — SANTÉ & SPORT : détection EPS + aptitude sportive (défensif —
+//    les élèves inaptes en EPS sont déjà exclus côté serveur).
+import { isEpsSubject, isSportInapte } from '@/lib/eps';
 import { cn } from '@/lib/utils';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -63,6 +66,8 @@ interface RetakeRow {
   studentId: string;
   studentName: string;
   matricule: string | null;
+  /** ⭐ 2026-12-29 — SANTÉ & SPORT : aptitude sportive ('APTE'|'INAPTE'|null). */
+  sportAptitude?: string | null;
   /** Absence constatée en session NORMALE (motif d'éligibilité) */
   absenceType: 'ABSENT' | 'SICK' | string | null;
   retake: {
@@ -237,12 +242,35 @@ export default function RetakeSheet({
     return evalIds.map((evalId) => {
       const subjectId = group.subjectByEvalId?.[evalId];
       const subject = group.subjects.find((s) => s.id === subjectId);
-      return { evalId, subjectId, subjectName: subject?.name || group.evaluationTypeName || '—' };
+      const subjectName = subject?.name || group.evaluationTypeName || '—';
+      return {
+        evalId,
+        subjectId,
+        subjectName,
+        // ⭐ 2026-12-29 — SANTÉ & SPORT : la colonne est-elle une EPS ?
+        isEps: isEpsSubject({ name: subjectName }),
+      };
     }).sort((a, b) =>
       getSubjectOrderIndex(a.subjectName, isMaternelle, isPrimaire) -
       getSubjectOrderIndex(b.subjectName, isMaternelle, isPrimaire),
     );
   }, [evalIds, group, isMaternelle, isPrimaire]);
+
+  /** ⭐ 2026-12-29 — SANTÉ & SPORT : clés « studentId:evalId » des cellules EPS
+   *  d'élèves INAPTES — badge rouge, saisie verrouillée (défensif). */
+  const epsInapteKeys = useMemo(() => {
+    const set = new Set<string>();
+    for (const col of subjectColumns) {
+      if (!col.isEps) continue;
+      for (const id of evalIds) {
+        if (id !== col.evalId) continue;
+        for (const row of sheets[id]?.rows ?? []) {
+          if (isSportInapte(row.sportAptitude)) set.add(`${row.studentId}:${col.evalId}`);
+        }
+      }
+    }
+    return set;
+  }, [subjectColumns, evalIds, sheets]);
 
   /** Élèves éligibles de la session (union des fiches par évaluation). */
   const students = useMemo(() => {
@@ -315,6 +343,9 @@ export default function RetakeSheet({
 
   // ── Édition d'une cellule ──────────────────────────────────────────────────
   const setCell = (studentId: string, evalId: string, patch: CellValue) => {
+    // ⭐ 2026-12-29 — SANTÉ & SPORT (défensif) : cellule EPS d'un élève
+    //    INAPTE → aucune saisie possible.
+    if (epsInapteKeys.has(`${studentId}:${evalId}`)) return;
     const key = `${studentId}:${evalId}`;
     setEdits((prev) => ({ ...prev, [key]: { ...(prev[key] ?? {}), ...patch } }));
   };
@@ -385,6 +416,9 @@ export default function RetakeSheet({
       const [studentId, evalId] = key.split(':');
       const row = eligibility.get(key);
       if (!row) continue;
+      // ⭐ 2026-12-29 — SANTÉ & SPORT (défensif) : les élèves INAPTES en EPS
+      //    sont exclus du payload (le serveur les exclut déjà).
+      if (epsInapteKeys.has(key)) continue;
       const hasValue = val.retakeAbsent || val.score != null || val.qualitativeCode != null
         || (isPrimaire && (val.cm != null || val.cp != null));
       if (!hasValue) continue;
@@ -817,6 +851,33 @@ export default function RetakeSheet({
                       const isSickCell = val.retakeAbsent === 'SICK';
                       const absenceText = isSickCell ? (isEN ? 'SICK' : 'MALADE') : 'ABSENT';
                       const absenceTitle = isSickCell ? T.managedByPresence : T.managedByPresenceAbsent;
+                      // ⭐ 2026-12-29 — SANTÉ & SPORT (défensif) : élève INAPTE sur
+                      //    une évaluation EPS → badge « INAPTE » rouge, saisie
+                      //    verrouillée (tous formats de tableau).
+                      if (col.isEps && isSportInapte(row.sportAptitude)) {
+                        const inapteBadge = (
+                          <span
+                            className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-red-50 text-red-600 border border-red-200"
+                            title="Élève déclaré INAPTE en EPS — non noté, EPS exclue de sa moyenne générale"
+                          >
+                            INAPTE
+                          </span>
+                        );
+                        if (isPrimaire) {
+                          return (
+                            <Fragment key={col.evalId}>
+                              <td className="border border-slate-300 p-0 text-center py-1.5 bg-red-50/40">{inapteBadge}</td>
+                              <td className="border border-slate-300 px-2 py-1 text-center text-slate-300 bg-red-50/40">—</td>
+                              <td className="border border-slate-300 px-2 py-1 text-center text-slate-300 bg-red-50/40">—</td>
+                            </Fragment>
+                          );
+                        }
+                        return (
+                          <td key={col.evalId} className="border border-slate-300 px-2 py-1 text-center bg-red-50/40">
+                            {inapteBadge}
+                          </td>
+                        );
+                      }
                       // ⭐ « MALADE »/« ABSENT » écrit sur TOUTE la ligne de
                       //    l'élève (miroir exact de la GradingSheet) — cellules
                       //    verrouillées, teinte violette (malade) / rouge (absent).

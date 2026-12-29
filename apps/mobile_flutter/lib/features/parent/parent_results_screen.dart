@@ -8,6 +8,9 @@ import '../../core/theme/helm_palette.dart';
 import '../../shared/widgets/helm_widgets.dart';
 import '../../shared/widgets/zoomable_table.dart';
 import '../../shared/utils/eval_labels.dart';
+// ⭐ 2026-12-29 — Santé & Sport : détection de l'aptitude sportive « INAPTE »
+//    (helpers purs, aucune dépendance) sur les items du bulletin parent.
+import '../school/exams/eps_subject.dart';
 import 'parent_repository.dart';
 import 'parent_state.dart';
 
@@ -1104,12 +1107,23 @@ class _ParentResultsScreenState extends ConsumerState<ParentResultsScreen> {
                       child: Builder(builder: (BuildContext ctx) {
                         final num? average =
                             items[i]['average'] is num ? items[i]['average'] as num : null;
+                        // ⭐ 2026-12-29 — Santé & Sport : une matière EPS d'élève
+                        //    INAPTE arrive avec comments = 'INAPTE' (average = 0)
+                        //    → afficher « INAPTE » EN ROUGE au lieu de la moyenne.
+                        final String commentsRaw =
+                            (items[i]['comments'] ?? items[i]['appreciation'] ?? '')
+                                .toString();
+                        final bool inapteEps = isSportInapte(commentsRaw);
                         return Text(
-                          average == null ? '—' : average.toStringAsFixed(2),
+                          inapteEps
+                              ? 'INAPTE'
+                              : (average == null ? '—' : average.toStringAsFixed(2)),
                           style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w800,
-                            color: HelmPalette.graphite900,
+                            color: inapteEps
+                                ? HelmPalette.crimson600
+                                : HelmPalette.graphite900,
                           ),
                         );
                       }),

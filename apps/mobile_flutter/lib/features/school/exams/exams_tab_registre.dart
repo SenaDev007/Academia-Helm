@@ -13,6 +13,7 @@ import 'exams_repository.dart';
 import 'exams_school_identity_header.dart';
 import 'exams_scope.dart';
 import 'exams_shared.dart';
+import 'eps_subject.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Module Examens — Onglet « Registre des notes » (LECTURE SEULE).
@@ -457,6 +458,8 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
             id: studentId,
             name: '${g['studentName'] ?? g['fullName'] ?? 'Élève'}',
             gender: g['gender']?.toString(),
+            // ⭐ Santé & Sport : aptitude sportive ('APTE'|'INAPTE'|null).
+            sportAptitude: g['sportAptitude']?.toString(),
           ),
         );
         final bool absent = g['isAbsent'] == true;
@@ -506,6 +509,26 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
   // ═══════════════════════════════════════════════════════════════════════
   // BUILD
   // ═══════════════════════════════════════════════════════════════════════
+
+  // ── ⭐ 2026-12-29 — Santé & Sport : EPS des élèves INAPTE (lecture seule) ──
+  /// La matière de cette évaluation est l'EPS (isEpsSubject — code /
+  /// abréviation / nom normalisé, eps_subject.dart).
+  bool _isEpsEval(ExamEvaluation ev) => isEpsSubject(
+      code: ev.subjectCode,
+      name: ev.subjectName,
+      abbreviation: ev.subjectAbbreviation);
+
+  /// Row EPS d'un élève INAPTE : badge « INAPTE » rouge à la place de la
+  /// note (tous formats) et notes exclues des totaux/moyennes (pattern
+  /// isAbsent).
+  bool _inapteEpsReg(_RegStudent st, ExamEvaluation ev) =>
+      isSportInapte(st.sportAptitude) && _isEpsEval(ev);
+
+  /// Matières effectivement notées d'un élève (EPS de l'élève INAPTE exclue).
+  List<ExamEvaluation> _effSubjectsOf(_RegStudent st,
+          List<ExamEvaluation> subjects) =>
+      subjects.where((ExamEvaluation s) => !_inapteEpsReg(st, s)).toList();
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -1063,7 +1086,7 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
         models = <String,
             ({List<_SecRow> perStudent, Map<String, int> rankMap})>{};
     for (final ExamEvaluation s in subjectsWithNotes) {
-      models[s.subjectId ?? ''] = _subjectModel(typed[s.subjectId ?? '']!);
+      models[s.subjectId ?? ''] = _subjectModel(typed[s.subjectId ?? '']!, s);
     }
     // Élèves du trimestre = union des matières (miroir periodStudents web
     // 680-690), triés par nom.
@@ -1340,6 +1363,11 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
       final num? moyenne = row.moyenne;
       final String appreciation = _appreciationSecondaire(moyenne);
       final _SecRow? st = row.row;
+      // ⭐ Santé & Sport : ligne EPS d'un élève INAPTE (vue par élève) —
+      //    badge « INAPTE » rouge à la place des notes/moyennes (la ligne
+      //    matière peut n'avoir aucune donnée : row null → selected).
+      final bool epsInapte = _isEpsEval(row.subject) &&
+          isSportInapte(st?.sportAptitude ?? data.selected?.sportAptitude);
       // Teinte de ligne (miroir secondaryRowPresence web 1148-1155).
       final Color? tint = st != null ? _secRowTint(st) : null;
       final String? presence = st?.presence;
@@ -1382,47 +1410,77 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
             lastCol: false, bottom: bottom, align: Alignment.centerLeft,
             bg: tint ?? Colors.white,
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3)),
-        _secNoteCellN(st?.notes['INT1'], _kSNote,
-            lastCol: false, bottom: bottom),
-        _secNoteCellN(st?.notes['INT2'], _kSNote,
-            lastCol: false, bottom: bottom),
-        _gc(_kSMoyInter, Text(row.moyInter != null ? _fmt2(row.moyInter!) : '—',
-            style: const TextStyle(
-                fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF1D4ED8))),
+        epsInapte
+            ? _secInapteCell(_kSNote, bottom: bottom, lastCol: false)
+            : _secNoteCellN(st?.notes['INT1'], _kSNote,
+                lastCol: false, bottom: bottom),
+        epsInapte
+            ? _secInapteCell(_kSNote, bottom: bottom, lastCol: false)
+            : _secNoteCellN(st?.notes['INT2'], _kSNote,
+                lastCol: false, bottom: bottom),
+        _gc(_kSMoyInter,
+            Text(epsInapte
+                ? 'INAPTE'
+                : (row.moyInter != null ? _fmt2(row.moyInter!) : '—'),
+            style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w900,
+                color: epsInapte
+                    ? HelmPalette.crimson600
+                    : const Color(0xFF1D4ED8))),
             lastCol: false, bottom: bottom, bg: const Color(0xFFEFF6FF)),
-        _secNoteCellN(st?.notes['DS1'], _kSNote,
-            lastCol: false, bottom: bottom),
-        _secNoteCellN(st?.notes['DS2'], _kSNote,
-            lastCol: false, bottom: bottom),
+        epsInapte
+            ? _secInapteCell(_kSNote, bottom: bottom, lastCol: false)
+            : _secNoteCellN(st?.notes['DS1'], _kSNote,
+                lastCol: false, bottom: bottom),
+        epsInapte
+            ? _secInapteCell(_kSNote, bottom: bottom, lastCol: false)
+            : _secNoteCellN(st?.notes['DS2'], _kSNote,
+                lastCol: false, bottom: bottom),
         if (junior)
-          _gc(_kSMoy, Text(moyenne != null ? _fmt2(moyenne) : '—',
+          _gc(_kSMoy,
+              Text(epsInapte
+                  ? 'INAPTE'
+                  : (moyenne != null ? _fmt2(moyenne) : '—'),
               style: TextStyle(
                   fontSize: 10,
                   fontWeight: FontWeight.w900,
-                  color: moyenne != null && moyenne >= 10
-                      ? const Color(0xFF047857)
-                      : const Color(0xFFBE123C))),
+                  color: epsInapte
+                      ? HelmPalette.crimson600
+                      : moyenne != null && moyenne >= 10
+                          ? const Color(0xFF047857)
+                          : const Color(0xFFBE123C))),
               lastCol: false, bottom: bottom, bg: const Color(0xFFDCFCE7))
         else ...<Widget>[
-          _gc(_kSMoy, Text(moyenne != null ? _fmt2(moyenne) : '—',
+          _gc(_kSMoy,
+              Text(epsInapte
+                  ? 'INAPTE'
+                  : (moyenne != null ? _fmt2(moyenne) : '—'),
               style: TextStyle(
                   fontSize: 10,
                   fontWeight: FontWeight.w900,
-                  color: moyenne != null && moyenne >= 10
-                      ? const Color(0xFF047857)
-                      : const Color(0xFFBE123C))),
+                  color: epsInapte
+                      ? HelmPalette.crimson600
+                      : moyenne != null && moyenne >= 10
+                          ? const Color(0xFF047857)
+                          : const Color(0xFFBE123C))),
               lastCol: false, bottom: bottom, bg: const Color(0xFFDCFCE7)),
           _gc(_kSCoef, Text(_fmtPlain(row.coef),
               style: const TextStyle(
                   fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFFB45309))),
               lastCol: false, bottom: bottom, bg: const Color(0xFFFFFBEB)),
-          _gc(_kSMoy, Text(row.noteCoef != null ? _fmt2(row.noteCoef!) : '—',
+          _gc(_kSMoy,
+              Text(epsInapte
+                  ? 'INAPTE'
+                  : (row.noteCoef != null ? _fmt2(row.noteCoef!) : '—'),
               style: TextStyle(
                   fontSize: 10,
                   fontWeight: FontWeight.w900,
-                  color: row.noteCoef != null && row.noteCoef! >= 10
-                      ? const Color(0xFF047857)
-                      : const Color(0xFFBE123C))),
+                  color: epsInapte
+                      ? HelmPalette.crimson600
+                      : row.noteCoef != null && row.noteCoef! >= 10
+                          ? const Color(0xFF047857)
+                          : const Color(0xFFBE123C))),
               lastCol: false, bottom: bottom, bg: const Color(0xFFDCFCE7)),
         ],
         // Rang de l'élève DANS la matière (genre de l'élève sélectionné —
@@ -1596,7 +1654,11 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
   // ── Modèle d'une matière : notes + moyennes + rangs (miroir
   //    computeSubjectModel web) ──
   ({List<_SecRow> perStudent, Map<String, int> rankMap}) _subjectModel(
-      Map<String, ExamEvaluation> rec) {
+      Map<String, ExamEvaluation> rec,
+      ExamEvaluation subject) {
+    // ⭐ Santé & Sport : si la matière est l'EPS, les élèves INAPTE sont
+    //    exclus des notes/moyennes/rangs (pattern isAbsent).
+    final bool epsLocked = _isEpsEval(subject);
     final Map<String, _SecRow> byId = <String, _SecRow>{};
     rec.forEach((String key, ExamEvaluation ev) {
       for (final Map<String, dynamic> g
@@ -1611,6 +1673,13 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
             gender: g['gender']?.toString(),
           ),
         );
+        if (row.sportAptitude == null) {
+          // ⭐ Santé & Sport : aptitude sportive ('APTE'|'INAPTE'|null).
+          row.sportAptitude = g['sportAptitude']?.toString();
+        }
+        // ⭐ Santé & Sport : EPS d'un élève INAPTE — notes ignorées (moyenne
+        //    null → hors rang / hors moyennes, badge « INAPTE » au rendu).
+        if (epsLocked && isSportInapte(row.sportAptitude)) continue;
         final bool absent = g['isAbsent'] == true;
         row.notes[key] = (
           score: _numOrNull(g['score']),
@@ -1789,7 +1858,7 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
     final Map<String, ExamEvaluation> rec =
         typed[subject.subjectId ?? ''] ?? const <String, ExamEvaluation>{};
     final ({List<_SecRow> perStudent, Map<String, int> rankMap}) model =
-        _subjectModel(rec);
+        _subjectModel(rec, subject);
     // ⭐ 2026-12-16 (PARITÉ WEB — registre/page.tsx:540-546,779-783) : le
     //    coefficient affiché = subject.coefficient de l'évaluation (le web lit
     //    TOUJOURS la matière embarquée, jamais class_subjects) — repli
@@ -1873,6 +1942,10 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
       final num? noteCoef = !junior && moyenne != null ? moyenne * coef : null;
       final int rank = model.rankMap[st.id] ?? 0;
       final String appreciation = _appreciationSecondaire(moyenne);
+      // ⭐ Santé & Sport : EPS d'un élève INAPTE — badge « INAPTE » rouge à
+      //    la place des notes, moyenne/moyenne d'interros exclues (null).
+      final bool epsInapte =
+          _isEpsEval(subject) && isSportInapte(st.sportAptitude);
       // Teinte de ligne (miroir secondaryRowPresence web) : violet malade
       // partout, rouge absent partout.
       final Color? tint = _secRowTint(st);
@@ -1914,43 +1987,73 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
             lastCol: false, bottom: lastRow, align: Alignment.centerLeft,
             bg: tint ?? Colors.white,
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3)),
-        _secNoteCell(st, 'INT1', _kSNote, lastCol: false, bottom: lastRow),
-        _secNoteCell(st, 'INT2', _kSNote, lastCol: false, bottom: lastRow),
-        _gc(_kSMoyInter, Text(st.moyInter != null ? _fmt2(st.moyInter!) : '—',
-            style: const TextStyle(
-                fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF1D4ED8))),
+        epsInapte
+            ? _secInapteCell(_kSNote, bottom: lastRow, lastCol: false)
+            : _secNoteCell(st, 'INT1', _kSNote, lastCol: false, bottom: lastRow),
+        epsInapte
+            ? _secInapteCell(_kSNote, bottom: lastRow, lastCol: false)
+            : _secNoteCell(st, 'INT2', _kSNote, lastCol: false, bottom: lastRow),
+        _gc(_kSMoyInter,
+            Text(epsInapte
+                ? 'INAPTE'
+                : (st.moyInter != null ? _fmt2(st.moyInter!) : '—'),
+            style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w900,
+                color: epsInapte
+                    ? HelmPalette.crimson600
+                    : const Color(0xFF1D4ED8))),
             lastCol: false, bottom: lastRow, bg: const Color(0xFFEFF6FF)),
-        _secNoteCell(st, 'DS1', _kSNote, lastCol: false, bottom: lastRow),
-        _secNoteCell(st, 'DS2', _kSNote, lastCol: false, bottom: lastRow),
+        epsInapte
+            ? _secInapteCell(_kSNote, bottom: lastRow, lastCol: false)
+            : _secNoteCell(st, 'DS1', _kSNote, lastCol: false, bottom: lastRow),
+        epsInapte
+            ? _secInapteCell(_kSNote, bottom: lastRow, lastCol: false)
+            : _secNoteCell(st, 'DS2', _kSNote, lastCol: false, bottom: lastRow),
         if (junior)
-          _gc(_kSMoy, Text(moyenne != null ? _fmt2(moyenne) : '—',
+          _gc(_kSMoy,
+              Text(epsInapte
+                  ? 'INAPTE'
+                  : (moyenne != null ? _fmt2(moyenne) : '—'),
               style: TextStyle(
                   fontSize: 10,
                   fontWeight: FontWeight.w900,
-                  color: moyenne != null && moyenne >= 10
-                      ? const Color(0xFF047857)
-                      : const Color(0xFFBE123C))),
+                  color: epsInapte
+                      ? HelmPalette.crimson600
+                      : moyenne != null && moyenne >= 10
+                          ? const Color(0xFF047857)
+                          : const Color(0xFFBE123C))),
               lastCol: false, bottom: lastRow, bg: const Color(0xFFDCFCE7))
         else ...<Widget>[
-          _gc(_kSMoy, Text(moyenne != null ? _fmt2(moyenne) : '—',
+          _gc(_kSMoy,
+              Text(epsInapte
+                  ? 'INAPTE'
+                  : (moyenne != null ? _fmt2(moyenne) : '—'),
               style: TextStyle(
                   fontSize: 10,
                   fontWeight: FontWeight.w900,
-                  color: moyenne != null && moyenne >= 10
-                      ? const Color(0xFF047857)
-                      : const Color(0xFFBE123C))),
+                  color: epsInapte
+                      ? HelmPalette.crimson600
+                      : moyenne != null && moyenne >= 10
+                          ? const Color(0xFF047857)
+                          : const Color(0xFFBE123C))),
               lastCol: false, bottom: lastRow, bg: const Color(0xFFDCFCE7)),
           _gc(_kSCoef, Text(_fmtPlain(coef),
               style: const TextStyle(
                   fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFFB45309))),
               lastCol: false, bottom: lastRow, bg: const Color(0xFFFFFBEB)),
-          _gc(_kSMoy, Text(noteCoef != null ? _fmt2(noteCoef) : '—',
+          _gc(_kSMoy,
+              Text(epsInapte
+                  ? 'INAPTE'
+                  : (noteCoef != null ? _fmt2(noteCoef) : '—'),
               style: TextStyle(
                   fontSize: 10,
                   fontWeight: FontWeight.w900,
-                  color: noteCoef != null && noteCoef >= 10
-                      ? const Color(0xFF047857)
-                      : const Color(0xFFBE123C))),
+                  color: epsInapte
+                      ? HelmPalette.crimson600
+                      : noteCoef != null && noteCoef >= 10
+                          ? const Color(0xFF047857)
+                          : const Color(0xFFBE123C))),
               lastCol: false, bottom: lastRow, bg: const Color(0xFFDCFCE7)),
         ],
         _gc(_kSRank, Text(rank > 0 ? formatRang(rank, st.gender) : '—',
@@ -2019,6 +2122,20 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
   Widget _secNoteCell(_SecRow st, String key, double w,
       {required bool lastCol, required bool bottom}) {
     return _secNoteCellN(st.notes[key], w, lastCol: lastCol, bottom: bottom);
+  }
+
+  /// ⭐ Santé & Sport — Cellule « INAPTE » d'une note secondaire (élève
+  /// INAPTE en EPS) : badge rouge gras à la place de la note.
+  Widget _secInapteCell(double w,
+      {required bool bottom, bool big = false, required bool lastCol}) {
+    return _gc(w,
+        Text('INAPTE',
+            style: TextStyle(
+                fontSize: big ? 10 : 8,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.4,
+                color: HelmPalette.crimson600)),
+        lastCol: lastCol, bottom: bottom, bg: const Color(0xFFFFF1F2));
   }
 
   /// Variante par NOTE (vue par élève — la ligne matière peut n'avoir aucune
@@ -2573,10 +2690,15 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
       final int rank = ranks[st.id] ?? 0;
       // ⭐ Miroir RegistreTable web : seuil = total ≥ 10 × matières (⇔
       // moyenne ≥ 10) — l'élève absent partout ne l'atteint jamais.
-      final bool allAbsent = subjects
+      // ⭐ Santé & Sport : matières effectivement notées (EPS de l'élève
+      // INAPTE exclue du seuil et du « tout absent »).
+      final List<ExamEvaluation> effSubjects = _effSubjectsOf(st, subjects);
+      final bool allAbsent = effSubjects
           .every((ExamEvaluation s) => st.cells[s.subjectId ?? '']?.absent ?? false);
-      final bool reached =
-          !allAbsent && totalGen != null && totalGen >= 10 * n;
+      final bool reached = effSubjects.isNotEmpty &&
+          !allAbsent &&
+          totalGen != null &&
+          totalGen >= 10 * effSubjects.length;
       final Color? tint = _regRowTint(st, subjects);
       body.add(_grow(<Widget>[
         _gc(_kRNo, Text('${r + 1}',
@@ -2642,6 +2764,26 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
       _RegStudent st, ExamEvaluation ev, double cmW, double cpW, double totW,
       {required bool lastCol, required bool bottom}) {
     final _RegCell? c = st.cells[ev.subjectId ?? ''];
+    // ⭐ Santé & Sport : EPS d'un élève INAPTE — « INAPTE » rouge sur CM,
+    //    tirets sur CP/Total (motif absent, fond rose).
+    if (_inapteEpsReg(st, ev)) {
+      return <Widget>[
+        _gc(cmW,
+            Text('INAPTE',
+                style: TextStyle(
+                    fontSize: 7.5,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.3,
+                    color: HelmPalette.crimson600)),
+            lastCol: false, bottom: bottom, bg: const Color(0xFFFFF1F2)),
+        _gc(cpW, const Text('—',
+            style: TextStyle(fontSize: 9, color: Color(0xFF94A3B8))),
+            lastCol: false, bottom: bottom, bg: const Color(0xFFFFF8F9)),
+        _gc(totW, const Text('—',
+            style: TextStyle(fontSize: 9, color: Color(0xFF94A3B8))),
+            lastCol: lastCol, bottom: bottom, bg: const Color(0xFFFFF8F9)),
+      ];
+    }
     if (c != null && c.absent) {
       final bool sick = c.absenceType == 'SICK';
       final Color faded = sick ? const Color(0xFFFAF5FF) : const Color(0xFFFFF8F9);
@@ -2685,6 +2827,25 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
   Widget _qualBadgeCell(_RegStudent st, ExamEvaluation ev, double w,
       {required bool lastCol, required bool bottom}) {
     final _RegCell? c = st.cells[ev.subjectId ?? ''];
+    // ⭐ Santé & Sport : EPS d'un élève INAPTE — badge « INAPTE » rouge à la
+    //    place du code TS / S / PS.
+    if (_inapteEpsReg(st, ev)) {
+      return _gc(w,
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFE4E6),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: const Text('INAPTE',
+                style: TextStyle(
+                    fontSize: 7.5,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.4,
+                    color: Color(0xFF9F1239))),
+          ),
+          lastCol: lastCol, bottom: bottom, bg: const Color(0xFFFFF1F2));
+    }
     if (c != null && c.absent) {
       final bool sick = c.absenceType == 'SICK';
       return _gc(w,
@@ -2799,6 +2960,8 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
         if (girl) sickGirls++;
       }
       final bool hasScore = subjects.any((ExamEvaluation s) {
+        // ⭐ Santé & Sport : EPS d'un élève INAPTE — hors « ayant composé ».
+        if (_inapteEpsReg(st, s)) return false;
         final _RegCell? c = st.cells[s.subjectId ?? ''];
         if (c == null || c.absent) return false;
         return _isMaternelle ? (c.qualitative != null) : (c.cm != null || c.score != null);
@@ -2812,7 +2975,11 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
         didReach = appr == 'Très Satisfaisant' || appr == 'Satisfaisant';
       } else {
         final num? total = _scoreTotalOf(st, subjects);
-        didReach = total != null && total >= 10 * subjects.length;
+        // ⭐ Santé & Sport : seuil ramené aux matières réellement notées.
+        final List<ExamEvaluation> effSubjects = _effSubjectsOf(st, subjects);
+        didReach = effSubjects.isNotEmpty &&
+            total != null &&
+            total >= 10 * effSubjects.length;
       }
       if (didReach) {
         if (boy) reachedBoys++;
@@ -2976,6 +3143,8 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
     num sum = 0;
     bool hasAny = false;
     for (final ExamEvaluation s in subjects) {
+      // ⭐ Santé & Sport : EPS d'un élève INAPTE exclue du total.
+      if (_inapteEpsReg(st, s)) continue;
       final _RegCell? c = st.cells[s.subjectId ?? ''];
       if (c == null || c.absent) continue;
       if (c.qualitative == 'TS') { sum += 3; hasAny = true; }
@@ -2990,6 +3159,8 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
     num sum = 0;
     bool hasAny = false;
     for (final ExamEvaluation s in subjects) {
+      // ⭐ Santé & Sport : EPS d'un élève INAPTE exclue du total.
+      if (_inapteEpsReg(st, s)) continue;
       final _RegCell? c = st.cells[s.subjectId ?? ''];
       if (c == null || c.absent) continue;
       if (c.score != null || c.cm != null) hasAny = true;
@@ -3004,6 +3175,8 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
     if (total == null) return null;
     int scored = 0;
     for (final ExamEvaluation s in subjects) {
+      // ⭐ Santé & Sport : EPS d'un élève INAPTE hors dénominateur.
+      if (_inapteEpsReg(st, s)) continue;
       final _RegCell? c = st.cells[s.subjectId ?? ''];
       if (c != null && !c.absent && c.score != null) scored++;
     }
@@ -3014,6 +3187,8 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
   String _appreciationGlobaleOf(_RegStudent st, List<ExamEvaluation> subjects) {
     int ts = 0, s = 0, ps = 0, total = 0;
     for (final ExamEvaluation sub in subjects) {
+      // ⭐ Santé & Sport : EPS d'un élève INAPTE exclue de l'appréciation.
+      if (_inapteEpsReg(st, sub)) continue;
       final _RegCell? c = st.cells[sub.subjectId ?? ''];
       if (c == null || c.absent || c.qualitative == null) continue;
       total++;
@@ -3029,9 +3204,12 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
 
   /// Présence agrégée d'une ligne (miroir rowPresenceState web).
   String _regPresenceOf(_RegStudent st, List<ExamEvaluation> subjects) {
-    if (subjects.isEmpty) return 'PRESENT';
+    // ⭐ Santé & Sport : EPS d'un élève INAPTE hors présence (verrouillée —
+    //    ni présente ni absente).
+    final List<ExamEvaluation> eff = _effSubjectsOf(st, subjects);
+    if (eff.isEmpty) return 'PRESENT';
     int present = 0, sick = 0, absent = 0;
-    for (final ExamEvaluation s in subjects) {
+    for (final ExamEvaluation s in eff) {
       final _RegCell? c = st.cells[s.subjectId ?? ''];
       if (c == null || !c.absent) {
         present++;
@@ -3041,9 +3219,9 @@ class _ExamsRegistreTabState extends ConsumerState<ExamsRegistreTab> {
         absent++;
       }
     }
-    if (present == subjects.length) return 'PRESENT';
-    if (sick == subjects.length) return 'SICK';
-    if (sick + absent == subjects.length) return 'ABSENT';
+    if (present == eff.length) return 'PRESENT';
+    if (sick == eff.length) return 'SICK';
+    if (sick + absent == eff.length) return 'ABSENT';
     return 'MIXED';
   }
 
@@ -3114,11 +3292,14 @@ class _RegCell {
 
 /// Ligne élève du registre (miroir GradeRow web).
 class _RegStudent {
-  _RegStudent({required this.id, required this.name, this.gender});
+  _RegStudent({required this.id, required this.name, this.gender, this.sportAptitude});
 
   final String id;
   final String name;
   final String? gender;
+  /// ⭐ 2026-12-29 — Santé & Sport : aptitude sportive ('APTE'|'INAPTE'|null)
+  /// — EPS de l'élève INAPTE affichée « INAPTE » et exclue des calculs.
+  final String? sportAptitude;
   final Map<String, _RegCell> cells = <String, _RegCell>{};
 }
 
@@ -3130,6 +3311,9 @@ class _SecRow {
   final String id;
   final String name;
   final String? gender;
+  /// ⭐ 2026-12-29 — Santé & Sport : aptitude sportive ('APTE'|'INAPTE'|null)
+  /// — EPS d'un élève INAPTE hors notes/moyennes/rangs (badge « INAPTE »).
+  String? sportAptitude;
   final Map<String, ({num? score, bool absent, String? absenceType})> notes =
       <String, ({num? score, bool absent, String? absenceType})>{};
   num? moyInter;

@@ -6,6 +6,7 @@ import { StorageService } from '../../common/services/storage.service';
 import { AdmissionNotificationService } from './admission-notification.service';
 import { NotificationService } from '../../notifications/notification.service';
 import { ParentUserProvisioningService } from './parent-user-provisioning.service';
+import { normalizeSportAptitude } from '../../common/utils/eps-subject.util';
 
 @Injectable()
 export class AdmissionService {
@@ -127,6 +128,24 @@ export class AdmissionService {
         // Arriérés antérieurs + statut élève (nouveaux clients)
         previousArrears: data.previousArrears ?? 0,
         isNewStudent: data.isNewStudent ?? true,
+
+        // ⭐ 2026-12-29 — Étape « Santé & Sport » : aptitude sportive + données
+        // médicales (les détails médicaux vivent dans metadata.medical et sont
+        // convertis vers MedicalRecord à la conversion admission → élève).
+        sportAptitude: normalizeSportAptitude(data.sportAptitude),
+        sportAptitudeComment: data.sportAptitudeComment || null,
+        metadata: {
+          ...(data.metadata || {}),
+          medical: {
+            bloodType: data.bloodType || null,
+            allergies: data.allergies ?? [],
+            chronicConditions: data.chronicConditions ?? [],
+            medications: data.medications ?? [],
+            emergencyContactName: data.emergencyContactName || null,
+            emergencyContactPhone: data.emergencyContactPhone || null,
+            notes: data.medicalNotes || null,
+          },
+        },
 
         // Responsable légal
         mainGuardianName: data.mainGuardianName ?? null,
@@ -259,6 +278,29 @@ export class AdmissionService {
     // Arriérés antérieurs + statut élève
     if (data.previousArrears !== undefined) updateData.previousArrears = data.previousArrears;
     if (data.isNewStudent !== undefined) updateData.isNewStudent = data.isNewStudent;
+
+    // ⭐ 2026-12-29 — Étape « Santé & Sport » : aptitude + données médicales
+    if (data.sportAptitude !== undefined) updateData.sportAptitude = normalizeSportAptitude(data.sportAptitude);
+    if (data.sportAptitudeComment !== undefined) updateData.sportAptitudeComment = data.sportAptitudeComment;
+    if (data.bloodType !== undefined || data.allergies !== undefined || data.chronicConditions !== undefined ||
+        data.medications !== undefined || data.emergencyContactName !== undefined ||
+        data.emergencyContactPhone !== undefined || data.medicalNotes !== undefined) {
+      const existing = await this.prisma.admission.findUnique({ where: { id }, select: { metadata: true } });
+      const prev = (existing?.metadata as any) || {};
+      updateData.metadata = {
+        ...prev,
+        medical: {
+          ...(prev.medical || {}),
+          ...(data.bloodType !== undefined ? { bloodType: data.bloodType || null } : {}),
+          ...(data.allergies !== undefined ? { allergies: data.allergies ?? [] } : {}),
+          ...(data.chronicConditions !== undefined ? { chronicConditions: data.chronicConditions ?? [] } : {}),
+          ...(data.medications !== undefined ? { medications: data.medications ?? [] } : {}),
+          ...(data.emergencyContactName !== undefined ? { emergencyContactName: data.emergencyContactName || null } : {}),
+          ...(data.emergencyContactPhone !== undefined ? { emergencyContactPhone: data.emergencyContactPhone || null } : {}),
+          ...(data.medicalNotes !== undefined ? { notes: data.medicalNotes || null } : {}),
+        },
+      };
+    }
 
     // Responsable légal
     if (data.mainGuardianName !== undefined) updateData.mainGuardianName = data.mainGuardianName;
@@ -510,6 +552,11 @@ export class AdmissionService {
         classId: validClassId ?? undefined,  // ← null si classe supprimée
         // Propager isNewStudent → enrollmentType
         enrollmentType: effectiveEnrollmentType,
+        // ⭐ 2026-12-29 — Étape « Santé & Sport » : propagation de l'aptitude
+        // sportive et des données médicales collectées à l'admission.
+        sportAptitude: admission.sportAptitude || undefined,
+        sportAptitudeComment: admission.sportAptitudeComment || undefined,
+        medical: ((admission.metadata as any)?.medical) || undefined,
         // ⭐ 2026-11-17 — anti-doublon inscription : le module Admissions gère son
         //    propre contrôle applicatif (même email parent + même année bloqué
         //    à la création de l'admission). La conversion garde son comportement

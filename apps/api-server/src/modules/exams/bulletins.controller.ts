@@ -2084,6 +2084,9 @@ export class BulletinsController {
           qualitativeCode: null,
           isAbsent: false,
           appreciation: appreciation || '',
+          // ⭐ 2026-12-29 — EPS d'un élève inapte au sport (persistée avec
+          // comments='INAPTE') : affichée mais EXCLUE des totaux de moyennes.
+          isInapte: (appreciation || '').trim().toUpperCase() === 'INAPTE',
           cm: cm == null ? null : Number(cm),
           cp: cp == null ? null : Number(cp),
           coefficient: coefNum,
@@ -2109,10 +2112,11 @@ export class BulletinsController {
         };
       })
       .sort((a: any, b: any) => String(a.name).localeCompare(String(b.name)));
-    const totalCoefficient = subjects.reduce(
+    const countedSubjects = subjects.filter((x: any) => !x.isInapte);
+    const totalCoefficient = countedSubjects.reduce(
       (s: number, x: any) => s + (Number(x.coefficient) || 0), 0,
     );
-    const totalWeighted = subjects.reduce(
+    const totalWeighted = countedSubjects.reduce(
       (s: number, x: any) => s + (Number(x.score) || 0) * (Number(x.coefficient) || 0), 0,
     );
 
@@ -4165,13 +4169,17 @@ export class BulletinsController {
           : typeof s.secRank === 'number'
             ? s.secRank
             : null;
-        return average !== null ? {
+        // ⭐ 2026-12-29 — EPS d'un élève INAPTE au sport : pas de moyenne, mais
+        // on persiste la ligne avec comments='INAPTE' (portail parent + mobile
+        // afficheront « INAPTE ») sans fausser les moyennes générales.
+        const isInapte = s?.isInapte === true || String(s?.appreciation || '').trim().toUpperCase() === 'INAPTE';
+        return (average !== null || isInapte) ? {
           reportCardId,
           subjectId: String(s.id),
-          average,
+          average: average !== null ? average : 0,
           coefficient,
           rank: rank !== null ? Math.round(rank) : null,
-          comments: s.appreciation || null,
+          comments: isInapte ? 'INAPTE' : (s.appreciation || null),
         } : null;
       })
       .filter(Boolean) as any[];

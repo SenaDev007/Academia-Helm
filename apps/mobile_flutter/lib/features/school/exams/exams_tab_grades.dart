@@ -15,6 +15,7 @@ import '../../../shared/widgets/zoomable_table.dart';
 import 'exams_repository.dart';
 import 'exams_scope.dart';
 import 'exams_shared.dart';
+import 'eps_subject.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Module Examens — Onglet « Saisie des notes ».
@@ -424,6 +425,9 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
             name: '${g['studentName'] ?? g['fullName'] ?? 'Élève'}',
             matricule: g['matricule']?.toString(),
             gender: g['gender']?.toString(),
+            // ⭐ Santé & Sport : aptitude sportive ('APTE'|'INAPTE'|null) —
+            //    un élève INAPTE ne peut pas être noté en EPS.
+            sportAptitude: g['sportAptitude']?.toString(),
           ),
         );
         final bool absent = g['isAbsent'] == true;
@@ -483,9 +487,48 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
   _GradeCell _cellOf(_GradeStudent st, String subjectId) =>
       st.cells.putIfAbsent(subjectId, () => _GradeCell());
 
+  // ── ⭐ 2026-12-29 — Santé & Sport : EPS verrouillée pour les élèves INAPTE ──
+  /// La matière de cette évaluation est l'EPS (isEpsSubject — code /
+  /// abréviation / nom normalisé, eps_subject.dart).
+  bool _isEpsEval(ExamEvaluation ev) => isEpsSubject(
+      code: ev.subjectCode,
+      name: ev.subjectName,
+      abbreviation: ev.subjectAbbreviation);
+
+  /// Cellule EPS d'un élève INAPTE : verrouillée — badge « INAPTE » rouge,
+  /// aucune saisie, et EPS exclue de ses moyennes/totaux/rangs (même pattern
+  /// que isAbsent).
+  bool _inapteEps(_GradeStudent st, String subjectId) {
+    if (!isSportInapte(st.sportAptitude)) return false;
+    for (final ExamEvaluation ev in _sessionSubjects) {
+      if ((ev.subjectId ?? '') == subjectId) return _isEpsEval(ev);
+    }
+    return false;
+  }
+
+  /// Cellule « INAPTE » rouge (miroir _absentChip — Text w900 crimson600).
+  Widget _inapteChip() => Text(
+        'INAPTE',
+        overflow: TextOverflow.ellipsis,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: 8.5,
+          fontWeight: FontWeight.w900,
+          letterSpacing: 0.5,
+          color: HelmPalette.crimson600,
+        ),
+      );
+
+  /// Ligne 100 % EPS (toutes les matières de la session sont EPS) d'un élève
+  /// inapte → repère « INAPTE » en tête de ligne (badge rouge).
+  bool _allEpsInapte(_GradeStudent st) =>
+      _subjectIds.isNotEmpty &&
+      _subjectIds.every((String sid) => _inapteEps(st, sid));
+
   void _onScore(String studentId, String subjectId, String raw, num max) {
     final _GradeStudent? st = _studentById(studentId);
     if (st == null) return;
+    if (_inapteEps(st, subjectId)) return; // ⭐ EPS inapte — saisie bloquée
     final String cleaned = raw.trim().replaceAll(',', '.');
     num? v = cleaned.isEmpty ? null : num.tryParse(cleaned);
     if (v != null) {
@@ -505,6 +548,7 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
   void _onCm(String studentId, String subjectId, String raw) {
     final _GradeStudent? st = _studentById(studentId);
     if (st == null) return;
+    if (_inapteEps(st, subjectId)) return; // ⭐ EPS inapte — saisie bloquée
     final String cleaned = raw.trim().replaceAll(',', '.');
     num? cm = cleaned.isEmpty ? null : num.tryParse(cleaned);
     if (cm != null) cm = cm.clamp(0, 18);
@@ -525,6 +569,7 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
   void _onCp(String studentId, String subjectId, String raw) {
     final _GradeStudent? st = _studentById(studentId);
     if (st == null) return;
+    if (_inapteEps(st, subjectId)) return; // ⭐ EPS inapte — saisie bloquée
     final _GradeCell c = _cellOf(st, subjectId);
     if (c.cm == null || c.cm! < 10) return; // CP verrouillé si CM < 10
     final String cleaned = raw.trim().replaceAll(',', '.');
@@ -539,6 +584,7 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
   void _onQual(String studentId, String subjectId, String code) {
     final _GradeStudent? st = _studentById(studentId);
     if (st == null) return;
+    if (_inapteEps(st, subjectId)) return; // ⭐ EPS inapte — saisie bloquée
     setState(() {
       final _GradeCell c = _cellOf(st, subjectId);
       c.qualitative = c.qualitative == code ? null : code;
@@ -552,6 +598,9 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
   void _onObs(String studentId, String raw) {
     final _GradeStudent? st = _studentById(studentId);
     if (st == null || _obsSubjectId.isEmpty) return;
+    // ⭐ Santé & Sport : observation portée par la première matière — si cette
+    //    matière est EPS-inapte pour l'élève, l'observation est verrouillée.
+    if (_inapteEps(st, _obsSubjectId)) return;
     setState(() {
       _cellOf(st, _obsSubjectId).comment = raw;
     });
@@ -572,7 +621,10 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
       .toList();
 
   String _rowPresence(_GradeStudent st) {
-    final List<String> ids = _subjectIds;
+    // ⭐ Santé & Sport : cellules EPS d'un élève INAPTE hors présence
+    //    (verrouillées — ni présentes ni absentes).
+    final List<String> ids =
+        _subjectIds.where((String s) => !_inapteEps(st, s)).toList();
     if (ids.isEmpty) return 'PRESENT';
     final bool allAbsent = ids.every((String s) => st.cells[s]?.absent ?? false);
     final bool allSick = ids.every((String s) =>
@@ -587,6 +639,9 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
   void _setAllPresence(_GradeStudent st, String target) {
     setState(() {
       for (final String sid in _subjectIds) {
+        // ⭐ Santé & Sport : les cellules EPS d'un élève INAPTE ne sont JAMAIS
+        //    écrasées par « tout présent/absent/malade » — laissées intactes.
+        if (_inapteEps(st, sid)) continue;
         final _GradeCell c = _cellOf(st, sid);
         if (target == 'PRESENT') {
           c.absent = false;
@@ -632,6 +687,9 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
     for (final ExamEvaluation ev in _sessionSubjects) {
       final String sid = ev.subjectId ?? '';
       if (sid.isEmpty) continue;
+      // ⭐ Santé & Sport : EPS d'un élève INAPTE — cellule verrouillée, hors
+      //    détail de présence (le statut P/A/M ne s'applique pas).
+      if (_inapteEps(st, sid)) continue;
       final _GradeCell? c = st.cells[sid];
       final String status = (c == null || !c.absent)
           ? 'PRESENT'
@@ -650,6 +708,7 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
       onSet: (String subjectId, String newStatus) {
         final _GradeStudent? target = _studentById(st.id);
         if (target == null) return;
+        if (_inapteEps(target, subjectId)) return; // ⭐ EPS inapte — garde
         setState(() {
           final _GradeCell c = _cellOf(target, subjectId);
           if (newStatus == 'PRESENT') {
@@ -687,6 +746,9 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
         for (final String sid in _subjectIds) {
           final _GradeCell? c = st.cells[sid];
           if (c == null || c.absent) continue;
+          // ⭐ Santé & Sport : cellules EPS d'un élève INAPTE non saisissables
+          //    — jamais comptées comme hors barème (sinon blocage irrémédiable).
+          if (_inapteEps(st, sid)) continue;
           final num? sc = c.score;
           if (sc != null && sc > _maxScore) violations++;
         }
@@ -715,6 +777,9 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
       if (sid.isEmpty) continue;
       final List<Map<String, dynamic>> payload = <Map<String, dynamic>>[];
       for (final _GradeStudent st in _rows) {
+        // ⭐ Santé & Sport : les cellules EPS d'un élève INAPTE ne partent
+        //    JAMAIS dans le payload bulk (même filtre que les cellules vides).
+        if (_inapteEps(st, sid)) continue;
         final _GradeCell? c = st.cells[sid];
         if (c == null) continue;
         payload.add(<String, dynamic>{
@@ -1669,9 +1734,12 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
     int sickStudents = 0;
     final List<String> ids = _subjectIds;
     for (final _GradeStudent st in _rows) {
+      // ⭐ Santé & Sport : cellules EPS d'un élève INAPTE hors stats.
+      final List<String> effIds =
+          ids.where((String sid) => !_inapteEps(st, sid)).toList();
       bool anyAbsent = false;
-      bool allSick = ids.isNotEmpty;
-      for (final String sid in ids) {
+      bool allSick = effIds.isNotEmpty;
+      for (final String sid in effIds) {
         final _GradeCell? c = st.cells[sid];
         total++;
         if (c == null || !c.absent) {
@@ -1686,7 +1754,7 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
         if (c.absenceType != 'SICK') allSick = false;
       }
       if (anyAbsent) absentStudents++;
-      if (allSick && ids.isNotEmpty) sickStudents++;
+      if (allSick && effIds.isNotEmpty) sickStudents++;
     }
     final int pct = total > 0 ? ((filled / total) * 100).round() : 0;
     Widget chip(String label, Color bg, Color fg) => Container(
@@ -1915,6 +1983,9 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
 
   /// N° + Nom + crayon « Corriger la fiche élève » (miroir StudentNameCell).
   Widget _nameCell(_GradeStudent st, double w, {required bool lastCol, Color bg = Colors.white}) {
+    // ⭐ Santé & Sport : ligne 100 % EPS d'un élève inapte — repère « INAPTE »
+    //    rouge en tête de ligne (badge, même motif que le badge ABSENT).
+    final bool inapteRow = _allEpsInapte(st);
     return _gc(
       w,
       Row(
@@ -1932,6 +2003,22 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
               ),
             ),
           ),
+          if (inapteRow) ...<Widget>[
+            const SizedBox(width: 4),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFE4E6),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: const Text('INAPTE',
+                  style: TextStyle(
+                      fontSize: 7,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.4,
+                      color: Color(0xFF9F1239))),
+            ),
+          ],
           GestureDetector(
             onTap: () => _editStudentRecord(st),
             child: const Padding(
@@ -1992,6 +2079,11 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
       {required bool lastCol, required num max}) {
     final String sid = ev.subjectId ?? '';
     final _GradeCell? c = st.cells[sid];
+    // ⭐ Santé & Sport : EPS d'un élève INAPTE — badge « INAPTE » rouge à la
+    //    place du champ de saisie (aucune édition possible).
+    if (_inapteEps(st, sid)) {
+      return _gc(w, _inapteChip(), lastCol: lastCol, bg: const Color(0xFFFFF1F2));
+    }
     if (c != null && c.absent) {
       return _gc(w, _absentChip(c), lastCol: lastCol, bg: _absentBg(c));
     }
@@ -2015,6 +2107,19 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
       {required bool lastCol}) {
     final String sid = ev.subjectId ?? '';
     final _GradeCell? c = st.cells[sid];
+    // ⭐ Santé & Sport : EPS d'un élève INAPTE — CM/CP masqués (badge rouge
+    //    sur la cellule CM, tirets sur CP/Total).
+    if (_inapteEps(st, sid)) {
+      return <Widget>[
+        _gc(cmW, _inapteChip(), lastCol: false, bg: const Color(0xFFFFF1F2)),
+        _gc(cpW,
+            const Text('—', style: TextStyle(fontSize: 9, color: Color(0xFF94A3B8))),
+            lastCol: false, bg: const Color(0xFFFFF8F9)),
+        _gc(totW,
+            const Text('—', style: TextStyle(fontSize: 9, color: Color(0xFF94A3B8))),
+            lastCol: lastCol, bg: const Color(0xFFFFF8F9)),
+      ];
+    }
     if (c != null && c.absent) {
       final bool sick = c.absenceType == 'SICK';
       final Color bgFaded = sick ? const Color(0xFFFAF5FF) : const Color(0xFFFFF8F9);
@@ -2074,6 +2179,11 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
       {required bool lastCol}) {
     final String sid = ev.subjectId ?? '';
     final _GradeCell? c = st.cells[sid];
+    // ⭐ Santé & Sport : EPS d'un élève INAPTE — badge « INAPTE » rouge à la
+    //    place du sélecteur TS/S/PS.
+    if (_inapteEps(st, sid)) {
+      return _gc(w, _inapteChip(), lastCol: lastCol, bg: const Color(0xFFFFF1F2));
+    }
     if (c != null && c.absent) {
       return _gc(w, _absentChip(c), lastCol: lastCol, bg: _absentBg(c));
     }
@@ -2128,11 +2238,14 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
   /// Observation (FR maternelle/primaire) — commentaire de la première
   /// matière (miroir web Observation input).
   Widget _obsCell(_GradeStudent st, double w, {required bool lastCol}) {
+    // ⭐ Santé & Sport : observation portée par la première matière — si
+    //    celle-ci est EPS-inapte pour l'élève, l'édition est verrouillée.
+    final bool obsLocked = _inapteEps(st, _obsSubjectId);
     return _gc(
       w,
       TextField(
         controller: _ctrl('${st.id}|__obs__'),
-        enabled: _canEdit,
+        enabled: _canEdit && !obsLocked,
         textAlign: TextAlign.center,
         style: const TextStyle(fontSize: 10, color: HelmPalette.graphite900),
         decoration: const InputDecoration(
@@ -2173,6 +2286,8 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
   num _enTotalOf(_GradeStudent st) {
     num sum = 0;
     for (final ExamEvaluation ev in _sessionSubjects) {
+      // ⭐ Santé & Sport : EPS d'un élève INAPTE exclue du total.
+      if (_inapteEps(st, ev.subjectId ?? '')) continue;
       final _GradeCell? c = st.cells[ev.subjectId ?? ''];
       if (c != null && !c.absent && c.score != null) sum += c.score!;
     }
@@ -2180,13 +2295,17 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
   }
 
   num? _enAverageOf(_GradeStudent st) {
-    final int n = _sessionSubjects.length;
-    if (n == 0) return null;
+    // ⭐ Santé & Sport : le dénominateur ne compte QUE les matières réellement
+    //    notées — l'EPS d'un élève INAPTE est exclue (pattern isAbsent).
+    int n = 0;
     bool hasAny = false;
     for (final ExamEvaluation ev in _sessionSubjects) {
+      if (_inapteEps(st, ev.subjectId ?? '')) continue;
+      n++;
       final _GradeCell? c = st.cells[ev.subjectId ?? ''];
       if (c != null && c.score != null) hasAny = true;
     }
+    if (n == 0) return null;
     if (!hasAny) return null;
     return _enTotalOf(st) / n;
   }
@@ -2196,6 +2315,8 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
   num? _marksObtainedOf(String subjectId) {
     num? max;
     for (final _GradeStudent st in _rows) {
+      // ⭐ Santé & Sport : EPS d'un élève INAPTE — hors « Marks Obtained ».
+      if (_inapteEps(st, subjectId)) continue;
       final _GradeCell? c = st.cells[subjectId];
       if (c == null || c.absent || c.score == null) continue;
       if (max == null || c.score! > max) max = c.score!;
@@ -2340,6 +2461,8 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
   num? _secAverageOf(_GradeStudent st) {
     final List<num> vals = <num>[];
     for (final ExamEvaluation ev in _sessionSubjects) {
+      // ⭐ Santé & Sport : EPS d'un élève INAPTE exclue de la moyenne.
+      if (_inapteEps(st, ev.subjectId ?? '')) continue;
       final _GradeCell? c = st.cells[ev.subjectId ?? ''];
       if (c != null && !c.absent && c.score != null) vals.add(c.score!);
     }
@@ -2482,6 +2605,8 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
   num _qualPointsOf(_GradeStudent st) {
     num sum = 0;
     for (final ExamEvaluation ev in _sessionSubjects) {
+      // ⭐ Santé & Sport : EPS d'un élève INAPTE exclue du total qualitatif.
+      if (_inapteEps(st, ev.subjectId ?? '')) continue;
       final _GradeCell? c = st.cells[ev.subjectId ?? ''];
       if (c == null || c.absent) continue;
       if (c.qualitative == 'TS') sum += 3;
@@ -2497,6 +2622,8 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
   String _appreciationGlobaleOf(_GradeStudent st) {
     int ts = 0, s = 0, ps = 0, total = 0;
     for (final ExamEvaluation ev in _sessionSubjects) {
+      // ⭐ Santé & Sport : EPS d'un élève INAPTE exclue de l'appréciation.
+      if (_inapteEps(st, ev.subjectId ?? '')) continue;
       final _GradeCell? c = st.cells[ev.subjectId ?? ''];
       if (c == null || c.absent || c.qualitative == null) continue;
       total++;
@@ -2646,6 +2773,8 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
     num sum = 0;
     bool hasAny = false;
     for (final ExamEvaluation ev in _sessionSubjects) {
+      // ⭐ Santé & Sport : EPS d'un élève INAPTE exclue du total général.
+      if (_inapteEps(st, ev.subjectId ?? '')) continue;
       final _GradeCell? c = st.cells[ev.subjectId ?? ''];
       if (c == null || c.absent) continue;
       if (c.score != null || c.cm != null || c.cp != null) hasAny = true;
@@ -2660,6 +2789,8 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
     if (total == null) return null;
     int scored = 0;
     for (final ExamEvaluation ev in _sessionSubjects) {
+      // ⭐ Santé & Sport : EPS d'un élève INAPTE hors dénominateur.
+      if (_inapteEps(st, ev.subjectId ?? '')) continue;
       final _GradeCell? c = st.cells[ev.subjectId ?? ''];
       if (c != null && !c.absent && c.score != null) scored++;
     }
@@ -2726,14 +2857,18 @@ class _ExamsGradesTabState extends ConsumerState<ExamsGradesTab> {
 
     final List<Widget> body = <Widget>[];
     final List<_GradeStudent> visible = _visibleRows;
-    // ⭐ Miroir web : seuil FR = total ≥ 10 × matières × 0.5.
-    final num seuil = 10 * n * 0.5;
     for (int r = 0; r < visible.length; r++) {
       final _GradeStudent st = visible[r];
       final bool lastRow = r == visible.length - 1;
       final num? totalGen = _priTotalOf(st);
       final num? moyenne = _priAverageOf(st);
       final int rank = ranks[st.id] ?? 0;
+      // ⭐ Miroir web : seuil FR = total ≥ 10 × matières × 0.5 —
+      //    ⭐ Santé & Sport : seuil ramené aux matières réellement notées
+      //    (EPS de l'élève INAPTE exclue — pattern isAbsent).
+      final int effN =
+          _subjectIds.where((String sid) => !_inapteEps(st, sid)).length;
+      final num seuil = 10 * effN * 0.5;
       final bool reached = totalGen != null && totalGen >= seuil;
       final Color? tint = _rowTint(st);
       body.add(_grow(<Widget>[
@@ -3026,12 +3161,22 @@ class _GradeCell {
 
 /// Ligne élève de la fiche de saisie (miroir GradeRow web).
 class _GradeStudent {
-  _GradeStudent({required this.id, required this.name, this.matricule, this.gender});
+  _GradeStudent({
+    required this.id,
+    required this.name,
+    this.matricule,
+    this.gender,
+    this.sportAptitude,
+  });
 
   final String id;
   final String name;
   final String? matricule;
   final String? gender;
+  /// ⭐ 2026-12-29 — Santé & Sport : aptitude sportive de l'élève
+  /// ('APTE'|'INAPTE'|null) — un élève INAPTE ne peut pas être noté en EPS
+  /// (cellule verrouillée, EPS exclue de ses moyennes/totaux/rangs).
+  final String? sportAptitude;
   final Map<String, _GradeCell> cells = <String, _GradeCell>{};
 
   /// Présence agrégée de la ligne (miroir rowPresenceState web).

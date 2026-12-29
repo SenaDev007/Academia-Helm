@@ -5,7 +5,7 @@ import {
   User, Shield, Users, Mail, Phone, FileCheck, AlertCircle,
   Search, Loader2, Download, Eye, X, CreditCard, FileText,
   History, BookOpen, GraduationCap, Calendar, MapPin, Hash,
-  ArrowLeft, HeartPulse, Wallet, Activity, RotateCw,
+  ArrowLeft, HeartPulse, Wallet, RotateCw,
   ClipboardList, AlertTriangle, ChevronLeft, ChevronRight, MoreHorizontal,
 } from 'lucide-react';
 import { useModuleContext } from '@/hooks/useModuleContext';
@@ -16,6 +16,9 @@ import { toast } from '@/components/ui/toast';
 import { cn } from '@/lib/utils';
 import DocumentPreviewModal from './DocumentPreviewModal';
 import IdCardVisual, { type TenantInfo } from './IdCardVisual';
+// ⭐ 2026-12-29 — SANTÉ & SPORT : panneau médical réel (badge aptitude EPS +
+//    données médicales + édition inline), partagé avec StudentDossierContent.
+import StudentMedicalPanel from './StudentMedicalPanel';
 // ⭐ 1.0.10 — refonte « dossier numérique de l'élève » : le détail d'un élève
 //    est désormais rendu par le dossier unifié 7 sections (au lieu des
 //    10 onglets dispersés de l'ancien StudentDashboard).
@@ -808,16 +811,11 @@ function StudentDashboard({ student, academicYear, onBack, currentIndex, totalSt
             ) : <EmptyState icon={Wallet} text="Aucun compte financier trouvé pour cette année" />}
           </div>
         ) : activeTab === 'medical' ? (
-          <div className="space-y-4">
-            <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 flex items-start gap-3">
-              <HeartPulse className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-              <div><p className="text-sm font-bold text-amber-800">Dossier médical — En cours d'implémentation</p><p className="text-xs text-amber-700 mt-1">Cette section affichera les informations médicales : allergies, vaccinations, contact médecin, traitement en cours, régime alimentaire.</p></div>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="p-4 bg-slate-50 rounded-xl border border-dashed border-slate-200 text-center"><HeartPulse className="w-6 h-6 text-slate-300 mx-auto mb-2" /><p className="text-xs font-semibold text-slate-500">Allergies</p><p className="text-[10px] text-slate-400 mt-1">Bientôt disponible</p></div>
-              <div className="p-4 bg-slate-50 rounded-xl border border-dashed border-slate-200 text-center"><Activity className="w-6 h-6 text-slate-300 mx-auto mb-2" /><p className="text-xs font-semibold text-slate-500">Vaccinations</p><p className="text-[10px] text-slate-400 mt-1">Bientôt disponible</p></div>
-            </div>
-          </div>
+          /* ⭐ 2026-12-29 — SANTÉ & SPORT : panneau RÉEL (remplace le placeholder
+              « En cours d'implémentation ») — fetch GET /students/:id/medical,
+              badge d'aptitude sportive EPS (APTE/INAPTE) + données médicales,
+              édition inline via PUT /students/:id/medical. */
+          <StudentMedicalPanel studentId={student.id} />
         ) : activeTab === 'bulletins' ? (
           <div className="space-y-4">
             <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 flex items-start gap-3">

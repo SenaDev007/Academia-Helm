@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { User, MapPin, GraduationCap, Users, Shield, BookOpen, School, Save, Loader2 } from 'lucide-react';
+import { User, MapPin, GraduationCap, Users, Shield, BookOpen, School, Save, Loader2, HeartPulse } from 'lucide-react';
 import { useModuleContext } from '@/hooks/useModuleContext';
 import PhoneInput from '@/components/ui/phone-input';
 
@@ -9,6 +9,12 @@ interface AdmissionFormProps {
   initialData?: any;
   onSubmit: (data: any) => Promise<void>;
 }
+
+// ⭐ 2026-12-29 — SANTÉ & SPORT : groupes sanguins disponibles + conversion
+// « une valeur par ligne » → array (allergies / maladies chroniques / traitements).
+const BLOOD_TYPES = ['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'];
+const splitLines = (v: string): string[] =>
+  String(v || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 
 export default function AdmissionForm({ initialData, onSubmit }: AdmissionFormProps) {
   const { academicYear, schoolLevel, tenantId } = useModuleContext();
@@ -46,6 +52,16 @@ export default function AdmissionForm({ initialData, onSubmit }: AdmissionFormPr
     mainGuardianRelationship: initialData?.mainGuardianRelationship || 'PÈRE',
     mainGuardianAddress: initialData?.mainGuardianAddress || '',
     mainGuardianProfession: initialData?.mainGuardianProfession || '',
+    // ⭐ 2026-12-29 — SANTÉ & SPORT : données médicales + aptitude sportive EPS
+    bloodType: initialData?.bloodType || '',
+    allergies: Array.isArray(initialData?.allergies) ? initialData.allergies.join('\n') : (initialData?.allergies || ''),
+    chronicConditions: Array.isArray(initialData?.chronicConditions) ? initialData.chronicConditions.join('\n') : (initialData?.chronicConditions || ''),
+    medications: Array.isArray(initialData?.medications) ? initialData.medications.join('\n') : (initialData?.medications || ''),
+    emergencyContactName: initialData?.emergencyContactName || '',
+    emergencyContactPhone: initialData?.emergencyContactPhone || '',
+    medicalNotes: initialData?.medicalNotes || '',
+    sportAptitude: initialData?.sportAptitude === 'INAPTE' ? 'INAPTE' : 'APTE',
+    sportAptitudeComment: initialData?.sportAptitudeComment || '',
   });
 
   useEffect(() => {
@@ -151,7 +167,7 @@ export default function AdmissionForm({ initialData, onSubmit }: AdmissionFormPr
     }
   };
 
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     const { name, value, type } = e.target;
     setFormData(prev => ({
       ...prev,
@@ -200,6 +216,21 @@ export default function AdmissionForm({ initialData, onSubmit }: AdmissionFormPr
         mainGuardianRelationship: formData.mainGuardianRelationship || undefined,
         mainGuardianAddress: formData.mainGuardianAddress || undefined,
         mainGuardianProfession: formData.mainGuardianProfession || undefined,
+        // ⭐ 2026-12-29 — SANTÉ & SPORT : aptitude sportive EPS + données
+        //    médicales (POST /students/admissions et PATCH acceptent ces
+        //    champs — allergies/chronicConditions/medications : textarea
+        //    « une valeur par ligne » → array filtré).
+        sportAptitude: formData.sportAptitude,
+        // ⭐ null quand APTE : purge tout ancien motif d'inaptitude si
+        //    l'opérateur repasse INAPTE → APTE (contrat : sportAptitudeComment nullable).
+        sportAptitudeComment: formData.sportAptitude === 'INAPTE' ? (formData.sportAptitudeComment || undefined) : null,
+        bloodType: formData.bloodType || undefined,
+        allergies: splitLines(formData.allergies),
+        chronicConditions: splitLines(formData.chronicConditions),
+        medications: splitLines(formData.medications),
+        emergencyContactName: formData.emergencyContactName || undefined,
+        emergencyContactPhone: formData.emergencyContactPhone || undefined,
+        medicalNotes: formData.medicalNotes || undefined,
       };
 
       await onSubmit(payload);
@@ -532,6 +563,159 @@ export default function AdmissionForm({ initialData, onSubmit }: AdmissionFormPr
               />
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* ⭐ 2026-12-29 — Section 4 : Données médicales & aptitude sportive
+          (même formulaire de champs que l'étape « Santé & Sport » du wizard
+          d'inscription — les valeurs serviront au suivi médical (infirmerie)
+          et conditionnent la participation aux activités sportives (EPS)). */}
+      <div className="space-y-4">
+        <div className="flex items-center gap-2 pb-2 border-b border-slate-100">
+          <div className="p-1.5 bg-rose-50 rounded-lg">
+            <HeartPulse className="w-4 h-4 text-rose-600" />
+          </div>
+          <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">Données médicales & aptitude sportive</h3>
+        </div>
+
+        <p className="text-xs text-slate-500 leading-relaxed">
+          Ces informations serviront au suivi médical (infirmerie) et conditionnent la
+          participation aux activités sportives (EPS). Un élève déclaré inapte ne sera
+          pas noté en EPS. Tout est optionnel.
+        </p>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-slate-500 uppercase">Groupe sanguin</label>
+            <select
+              name="bloodType"
+              value={formData.bloodType}
+              onChange={handleInputChange}
+              className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm transition-all"
+            >
+              <option value="">— Non renseigné —</option>
+              {BLOOD_TYPES.map(bt => <option key={bt} value={bt}>{bt}</option>)}
+            </select>
+          </div>
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-slate-500 uppercase">Nom du contact d'urgence</label>
+            <input
+              name="emergencyContactName"
+              value={formData.emergencyContactName}
+              onChange={handleInputChange}
+              className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm transition-all"
+              placeholder="Ex: M. KOFFI Emmanuel (père)"
+            />
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="text-xs font-bold text-slate-500 uppercase">Téléphone du contact d'urgence</label>
+          <input
+            name="emergencyContactPhone"
+            value={formData.emergencyContactPhone}
+            onChange={handleInputChange}
+            className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm transition-all"
+            placeholder="Ex: +229 97 00 00 00"
+          />
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-slate-500 uppercase">Allergies <span className="normal-case font-normal text-slate-400">(une par ligne)</span></label>
+            <textarea
+              name="allergies"
+              value={formData.allergies}
+              onChange={handleInputChange}
+              rows={3}
+              className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm transition-all"
+              placeholder={'Ex :\nArachide\nPénicilline'}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-slate-500 uppercase">Maladies chroniques <span className="normal-case font-normal text-slate-400">(une par ligne)</span></label>
+            <textarea
+              name="chronicConditions"
+              value={formData.chronicConditions}
+              onChange={handleInputChange}
+              rows={3}
+              className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm transition-all"
+              placeholder={'Ex :\nAsthme\nDrépanocytose'}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-slate-500 uppercase">Traitements en cours <span className="normal-case font-normal text-slate-400">(une par ligne)</span></label>
+            <textarea
+              name="medications"
+              value={formData.medications}
+              onChange={handleInputChange}
+              rows={3}
+              className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm transition-all"
+              placeholder={'Ex :\nVentoline'}
+            />
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="text-xs font-bold text-slate-500 uppercase">Observations</label>
+          <textarea
+            name="medicalNotes"
+            value={formData.medicalNotes}
+            onChange={handleInputChange}
+            rows={2}
+            className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm transition-all"
+            placeholder="Observations complémentaires pour l'infirmerie..."
+          />
+        </div>
+
+        {/* Aptitude sportive (EPS) — APTE par défaut / INAPTE */}
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+          <div className="text-xs font-bold text-slate-700 uppercase">Aptitude sportive (EPS)</div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => setFormData({ ...formData, sportAptitude: 'APTE' })}
+              className={`text-left p-3 rounded-lg border transition-all ${
+                formData.sportAptitude === 'APTE'
+                  ? 'border-emerald-500 bg-emerald-50 ring-2 ring-emerald-200'
+                  : 'border-slate-200 bg-white hover:border-slate-300'
+              }`}
+            >
+              <div className="flex items-center gap-2 mb-1">
+                <div className={`w-4 h-4 rounded-full border-2 ${formData.sportAptitude === 'APTE' ? 'border-emerald-600 bg-emerald-600' : 'border-slate-300'}`} />
+                <span className="text-sm font-semibold text-slate-900">APTE</span>
+              </div>
+              <p className="text-xs text-slate-500 ml-6">L'élève peut participer aux activités sportives et être noté en EPS.</p>
+            </button>
+            <button
+              type="button"
+              onClick={() => setFormData({ ...formData, sportAptitude: 'INAPTE' })}
+              className={`text-left p-3 rounded-lg border transition-all ${
+                formData.sportAptitude === 'INAPTE'
+                  ? 'border-red-500 bg-red-50 ring-2 ring-red-200'
+                  : 'border-slate-200 bg-white hover:border-slate-300'
+              }`}
+            >
+              <div className="flex items-center gap-2 mb-1">
+                <div className={`w-4 h-4 rounded-full border-2 ${formData.sportAptitude === 'INAPTE' ? 'border-red-600 bg-red-600' : 'border-slate-300'}`} />
+                <span className="text-sm font-semibold text-slate-900">INAPTE</span>
+              </div>
+              <p className="text-xs text-slate-500 ml-6">L'élève ne sera pas noté en EPS (dispense médicale).</p>
+            </button>
+          </div>
+          {formData.sportAptitude === 'INAPTE' && (
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-slate-500 uppercase">Motif / précisions <span className="normal-case font-normal text-slate-400">(certificat médical, durée…)</span></label>
+              <textarea
+                name="sportAptitudeComment"
+                value={formData.sportAptitudeComment}
+                onChange={handleInputChange}
+                rows={2}
+                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm transition-all"
+                placeholder="Ex : inapte partielle au certificat médical du 12/09/2026, durée 3 mois"
+              />
+            </div>
+          )}
         </div>
       </div>
 

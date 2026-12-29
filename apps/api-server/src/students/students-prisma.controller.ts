@@ -33,6 +33,7 @@ import { IMAGE_ONLY_DATA_URL_PIPE } from '../common/pipes/data-url-validation.pi
 import {
   CreateStudentPrismaDto,
   UpdateStudentPrismaDto,
+  UpdateStudentMedicalDto,
   EnrollStudentDto,
   ArchiveStudentDto,
   BulkStatusUpdateDto,
@@ -219,6 +220,33 @@ export class StudentsPrismaController {
     //    son absence faisait crasher assertLevelInScope (500 « reading 'resolved' »)
     //    sur TOUTE modification d'élève (onglet Inscription).
     return this.studentsService.updateStudent(id, tenantId, updateDto, user?.scope ?? null);
+  }
+
+  /**
+   * ⭐ 2026-12-29 — GET /students/:id/medical — Données médicales + aptitude
+   * sportive (étape « Santé & Sport » ; serviront au module infirmerie).
+   */
+  @Get(':id/medical')
+  async getMedical(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @TenantId() tenantId: string,
+    @CurrentUser() user: any,
+  ) {
+    return this.studentsService.getStudentMedical(id, tenantId, user?.scope ?? null);
+  }
+
+  /**
+   * ⭐ 2026-12-29 — PUT /students/:id/medical — Mise à jour des données
+   * médicales et de l'aptitude sportive (post-inscription — fiche élève).
+   */
+  @Put(':id/medical')
+  async updateMedical(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @TenantId() tenantId: string,
+    @CurrentUser() user: any,
+    @Body() body: UpdateStudentMedicalDto,
+  ) {
+    return this.studentsService.updateStudentMedical(id, tenantId, body, user?.scope ?? null);
   }
 
   @Post(':id/archive')

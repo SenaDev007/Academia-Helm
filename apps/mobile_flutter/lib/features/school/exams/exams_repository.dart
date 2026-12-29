@@ -23,6 +23,10 @@ class ExamEvaluation {
   final String? className;
   final String? subjectId;
   final String? subjectName;
+  /// ⭐ 2026-12-29 — Santé & Sport : code/abréviation de la matière (objet
+  /// `subject` imbriqué) — détection EPS (isEpsSubject, eps_subject.dart).
+  final String? subjectCode;
+  final String? subjectAbbreviation;
   final String? evaluationTypeId;
   final String? evaluationTypeName;
   final String? evaluationTypeCode;
@@ -52,6 +56,8 @@ class ExamEvaluation {
     this.className,
     this.subjectId,
     this.subjectName,
+    this.subjectCode,
+    this.subjectAbbreviation,
     this.evaluationTypeId,
     this.evaluationTypeName,
     this.evaluationTypeCode,
@@ -87,6 +93,8 @@ class ExamEvaluation {
       className: _s(cls['name'] ?? json['className']),
       subjectId: _s(subject['id'] ?? json['subjectId']),
       subjectName: _s(subject['name'] ?? json['subjectName']),
+      subjectCode: _s(subject['code'] ?? json['subjectCode']),
+      subjectAbbreviation: _s(subject['abbreviation'] ?? json['subjectAbbreviation']),
       evaluationTypeId: _s(etype['id'] ?? json['evaluationTypeId']),
       evaluationTypeName: _s(etype['name'] ?? json['evaluationTypeName']),
       evaluationTypeCode: _s(etype['code'] ?? json['evaluationTypeCode']),
@@ -224,6 +232,11 @@ class GradeRow {
   final num? cp;
   /// Genre de l'élève (payloads PDF vue par matière — rang « 1ᵉʳ/1ʳᵉ »).
   final String? gender;
+  /// ⭐ 2026-12-29 — Santé & Sport : aptitude sportive de l'élève
+  /// ('APTE'|'INAPTE'|null) — un élève INAPTE ne peut pas recevoir de note
+  /// en EPS (cellule rouge non saisissable) et son EPS est exclue de ses
+  /// moyennes (pattern isAbsent).
+  final String? sportAptitude;
 
   const GradeRow({
     required this.studentId,
@@ -236,6 +249,7 @@ class GradeRow {
     this.cm,
     this.cp,
     this.gender,
+    this.sportAptitude,
   });
 
   factory GradeRow.fromJson(Map<String, dynamic> json) {
@@ -256,6 +270,8 @@ class GradeRow {
       cm: json['cm'] == null ? null : _n(json['cm']),
       cp: json['cp'] == null ? null : _n(json['cp']),
       gender: _s(student['gender'] ?? json['gender']),
+      // ⭐ Santé & Sport : porté par la ligne (aplati) OU par l'objet student.
+      sportAptitude: _s(json['sportAptitude'] ?? student['sportAptitude']),
     );
   }
 }
@@ -280,6 +296,10 @@ class RetakeRow {
   final String? retakeAbsenceType;
   /// null = aucune note de rattrapage enregistrée · 'DRAFT' · 'VALIDATED'.
   final String? status;
+  /// ⭐ 2026-12-29 — Santé & Sport : aptitude sportive ('APTE'|'INAPTE'|null).
+  /// Les élèves inaptes EPS sont déjà exclus côté serveur des fiches de
+  /// rattrapage — champ conservé pour un traitement défensif identique.
+  final String? sportAptitude;
 
   const RetakeRow({
     required this.studentId,
@@ -293,6 +313,7 @@ class RetakeRow {
     this.retakeAbsent = false,
     this.retakeAbsenceType,
     this.status,
+    this.sportAptitude,
   });
 
   factory RetakeRow.fromJson(Map<String, dynamic> json) {
@@ -310,6 +331,9 @@ class RetakeRow {
       retakeAbsent: retake['isAbsent'] == true,
       retakeAbsenceType: _s(retake['absenceType']),
       status: _s(retake['status']),
+      // ⭐ Santé & Sport : ligne aplatie (ou objet student imbriqué).
+      sportAptitude:
+          _s(json['sportAptitude'] ?? (json['student'] is Map<String, dynamic> ? (json['student'] as Map<String, dynamic>)['sportAptitude'] : null)),
     );
   }
 }

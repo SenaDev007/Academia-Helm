@@ -14,6 +14,7 @@ import '../../../shared/widgets/student_record_edit_dialog.dart';
 import 'exams_repository.dart';
 import 'exams_scope.dart';
 import 'exams_shared.dart';
+import 'eps_subject.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Module Examens — ONGLET « RATTRAPAGE » (absence / maladie) — lot 2026-12-12.
@@ -415,6 +416,29 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
     }
     return null;
   }
+
+  // ── ⭐ 2026-12-29 — Santé & Sport : EPS verrouillée pour les élèves INAPTE ──
+  /// La matière de cette évaluation est l'EPS (isEpsSubject — code /
+  /// abréviation / nom normalisé, eps_subject.dart).
+  bool _isEpsEval(ExamEvaluation ev) => isEpsSubject(
+      code: ev.subjectCode,
+      name: ev.subjectName,
+      abbreviation: ev.subjectAbbreviation);
+
+  /// Cellule EPS d'un élève INAPTE — verrouillée défensivement (le serveur
+  /// exclut déjà les inaptes des fiches de rattrapage ; garde locale au
+  /// même pattern que la saisie des notes).
+  bool _inapteEpsCell(String studentId, String evalId) {
+    for (final ExamEvaluation ev in _groupEvals) {
+      if (ev.id != evalId) continue;
+      final RetakeRow? row = _rowOf(studentId, evalId);
+      return row != null &&
+          isSportInapte(row.sportAptitude) &&
+          _isEpsEval(ev);
+    }
+    return false;
+  }
+
   bool get _canEdit => !_validated || _adminEdit;
 
   Future<void> _load() async {
@@ -667,6 +691,7 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
   }
 
   void _editScore(String studentId, String evalId, String raw, num max) {
+    if (_inapteEpsCell(studentId, evalId)) return; // ⭐ EPS inapte — bloqué
     final String cleaned = raw.trim().replaceAll(',', '.');
     final RetakeEdit cur = _editFor(studentId, evalId);
     if (cleaned.isEmpty) {
@@ -682,6 +707,7 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
   }
 
   void _editCm(String studentId, String evalId, String raw) {
+    if (_inapteEpsCell(studentId, evalId)) return; // ⭐ EPS inapte — bloqué
     final String cleaned = raw.trim().replaceAll(',', '.');
     final num? v = cleaned.isEmpty ? null : num.tryParse(cleaned);
     if (cleaned.isNotEmpty && v == null) return;
@@ -702,6 +728,7 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
   }
 
   void _editCp(String studentId, String evalId, String raw) {
+    if (_inapteEpsCell(studentId, evalId)) return; // ⭐ EPS inapte — bloqué
     final String cleaned = raw.trim().replaceAll(',', '.');
     final num? v = cleaned.isEmpty ? null : num.tryParse(cleaned);
     if (cleaned.isNotEmpty && v == null) return;
@@ -712,6 +739,7 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
   }
 
   void _setQualitative(String studentId, String evalId, String code) {
+    if (_inapteEpsCell(studentId, evalId)) return; // ⭐ EPS inapte — bloqué
     final RetakeEdit cur = _editFor(studentId, evalId);
     setState(() => _edits['$studentId|$evalId'] = RetakeEdit(
         score: cur.score, cm: cur.cm, cp: cur.cp, qualitative: code, absent: null));
@@ -743,6 +771,8 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
     bool any = false;
     for (final ExamEvaluation ev in _groupEvals) {
       if (_rowOf(studentId, ev.id) == null) continue;
+      // ⭐ Santé & Sport : EPS d'un élève INAPTE — hors statut agrégé.
+      if (_inapteEpsCell(studentId, ev.id)) continue;
       final String st = _statusOf(studentId, ev.id);
       if (!any) {
         uniform = st;
@@ -758,6 +788,7 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
   /// miroir web setCell (RetakeSheet) : re-cliquer le même statut remet à
   /// Présent (valeurs ENREGISTRÉES restaurées) ; absent/malade vide la saisie.
   void _setCellAway(String studentId, String evalId, String target) {
+    if (_inapteEpsCell(studentId, evalId)) return; // ⭐ EPS inapte — bloqué
     final bool backToPresent = _statusOf(studentId, evalId) == target;
     final RetakeRow? row = _rowOf(studentId, evalId);
     final RetakeEdit base = row != null ? _baseEdit(row) : const RetakeEdit();
@@ -786,6 +817,9 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
       for (final ExamEvaluation ev in _groupEvals) {
         final RetakeRow? row = _rowOf(studentId, ev.id);
         if (row == null) continue;
+        // ⭐ Santé & Sport : les cellules EPS d'un élève INAPTE ne sont JAMAIS
+        //    écrasées par « tout présent/absent/malade » — laissées intactes.
+        if (_inapteEpsCell(studentId, ev.id)) continue;
         final String key = '$studentId|${ev.id}';
         if (kind == null) {
           final RetakeEdit base = _baseEdit(row);
@@ -802,6 +836,8 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
       }
     });
     for (final ExamEvaluation ev in _groupEvals) {
+      // ⭐ Santé & Sport : cellules EPS d'un élève INAPTE intactes.
+      if (_inapteEpsCell(studentId, ev.id)) continue;
       final RetakeEdit? e = _edits['$studentId|${ev.id}'];
       if (e == null) continue;
       _syncCtrl(_scoreCtrls['$studentId|${ev.id}'], e.score);
@@ -824,6 +860,8 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
     final List<PresenceSubject> subjects = <PresenceSubject>[];
     for (final ExamEvaluation ev in _groupEvals) {
       if (_rowOf(studentId, ev.id) == null) continue;
+      // ⭐ Santé & Sport : EPS d'un élève INAPTE — hors détail de présence.
+      if (_inapteEpsCell(studentId, ev.id)) continue;
       subjects.add(PresenceSubject(
         id: ev.id,
         name: (ev.subjectName?.trim().isNotEmpty ?? false)
@@ -899,6 +937,9 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
       _edits.forEach((String key, RetakeEdit e) {
         final List<String> parts = key.split('|');
         if (parts.length != 2 || parts[1] != ev.id) return;
+        // ⭐ Santé & Sport : les cellules EPS d'un élève INAPTE ne partent
+        //    JAMAIS dans le payload (même filtre que les saisies vides).
+        if (_inapteEpsCell(parts[0], ev.id)) return;
         final bool hasValue = e.absent != null ||
             e.score != null ||
             e.qualitative != null ||
@@ -1559,6 +1600,9 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
               row: row,
               edit: baseEdit,
               status: _statusOf(student.studentId, ev.id),
+              // ⭐ Santé & Sport : EPS d'un élève INAPTE — cellule verrouillée
+              //    (badge « INAPTE » rouge à la place de la saisie).
+              lockedInapte: _inapteEpsCell(student.studentId, ev.id),
               maxScore: _sheets[ev.id]?.maxScore ?? ev.maxScore,
               // putIfAbsent : contrôleurs PERSISTÉS dans les maps (stables
               // entre les rebuilds, disposés au reset) — jamais recréés.
@@ -1586,6 +1630,9 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
                 : (student.absenceType == 'SICK' ? 'Malade (session)' : 'Absent (session)'),
             subjects: cells,
             studentStatus: _studentStatus(student.studentId),
+            // ⭐ Santé & Sport : au moins une matière EPS verrouillée pour
+            //    cet élève → repère « INAPTE » rouge en tête de carte.
+            hasInapteEps: cells.any((_RetakeSubjectCell c) => c.lockedInapte),
             isMaternelle: _isMaternelle,
             useCmCp: _useCmCp,
             readOnly: !_canEdit,
@@ -1653,6 +1700,8 @@ class _RetakeSubjectCell {
     required this.onCm,
     required this.onCp,
     required this.onQualitative,
+    // ⭐ Santé & Sport : EPS d'un élève INAPTE — cellule verrouillée.
+    this.lockedInapte = false,
   });
 
   final String evalId;
@@ -1670,6 +1719,10 @@ class _RetakeSubjectCell {
   final ValueChanged<String> onCp;
   final ValueChanged<String> onQualitative;
 
+  /// ⭐ Santé & Sport : matière EPS d'un élève INAPTE — badge « INAPTE »
+  ///    rouge à la place de la saisie, aucune édition possible.
+  final bool lockedInapte;
+
   bool get isAbsent => status == 'ABSENT';
   bool get isSick => status == 'SICK';
   bool get isAway => isAbsent || isSick;
@@ -1682,6 +1735,7 @@ class _RetakeStudentCard extends StatelessWidget {
     required this.identityLine,
     required this.subjects,
     required this.studentStatus,
+    required this.hasInapteEps,
     required this.isMaternelle,
     required this.useCmCp,
     required this.readOnly,
@@ -1701,6 +1755,9 @@ class _RetakeStudentCard extends StatelessWidget {
   final List<_RetakeSubjectCell> subjects;
   /// 'PRESENT' · 'ABSENT' · 'SICK' · 'MIXED' — agrégé sur toutes les matières.
   final String studentStatus;
+  /// ⭐ Santé & Sport : au moins une matière EPS verrouillée (élève INAPTE)
+  ///    → repère « INAPTE » rouge en tête de carte.
+  final bool hasInapteEps;
   final bool isMaternelle;
   final bool useCmCp;
   final bool readOnly;
@@ -1779,20 +1836,22 @@ class _RetakeStudentCard extends StatelessWidget {
         c.edit.cp != null ||
         c.row.cm != null ||
         c.row.cp != null;
+    // ⭐ Santé & Sport : fond de ligne EPS-inapte (motif absent — rose).
+    final bool epsLocked = c.lockedInapte;
     return Container(
       margin: const EdgeInsets.only(top: 6),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       decoration: BoxDecoration(
         color: c.isSick
             ? const Color(0xFFF5F3FF)
-            : c.isAbsent
+            : (c.isAbsent || epsLocked)
                 ? const Color(0xFFFFF1F2)
                 : const Color(0xFFF8FAFC),
         borderRadius: BorderRadius.circular(8),
         border: Border.all(
           color: c.isSick
               ? const Color(0xFFDDD6FE)
-              : c.isAbsent
+              : (c.isAbsent || epsLocked)
                   ? const Color(0xFFFECDD3)
                   : HelmPalette.borderLight,
         ),
@@ -1825,6 +1884,29 @@ class _RetakeStudentCard extends StatelessWidget {
               ),
               child: Text(
                 c.isSick ? 'MALADE' : 'ABSENT',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 2,
+                  color: Colors.white.withValues(alpha: 0.96),
+                ),
+              ),
+            )
+          else if (epsLocked)
+            // ⭐ Santé & Sport : EPS d'un élève INAPTE — bandeau « INAPTE »
+            //    rouge pleine largeur (fond 0xFFB91C1C, texte blanc), saisie
+            //    et CM/CP masqués.
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: const Color(0xFFB91C1C),
+                borderRadius: BorderRadius.circular(7),
+              ),
+              child: Text(
+                'INAPTE',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 10.5,
@@ -1990,6 +2072,25 @@ class _RetakeStudentCard extends StatelessWidget {
                             ),
                           ),
                         ),
+                        // ⭐ Santé & Sport : repère « INAPTE » rouge en tête
+                        //    de carte quand une matière EPS est verrouillée.
+                        if (hasInapteEps) ...<Widget>[
+                          const SizedBox(width: 2),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 5, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFFE4E6),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: const Text('INAPTE',
+                                style: TextStyle(
+                                    fontSize: 7.5,
+                                    fontWeight: FontWeight.w900,
+                                    letterSpacing: 0.4,
+                                    color: Color(0xFF9F1239))),
+                          ),
+                        ],
                       ],
                     ),
                     Text(

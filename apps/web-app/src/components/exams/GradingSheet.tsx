@@ -35,6 +35,10 @@ import { cn } from '@/lib/utils';
 import {
   getLabels, getMaxScoreForType, translatePeriodName,
 } from '@/lib/exam-anglophone-config';
+// ⭐ 2026-12-29 — SANTÉ & SPORT : détection de la matière EPS + aptitude
+//    sportive (un élève INAPTE n'est pas noté en EPS — badge rouge,
+//    inputs verrouillés, exclus des calculs et du payload de sauvegarde).
+import { isEpsSubject, isSportInapte } from '@/lib/eps';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -108,6 +112,15 @@ export interface GradeRow {
   studentName: string;
   matricule?: string;
   gender?: string;
+  /**
+   * ⭐ 2026-12-29 — SANTÉ & SPORT : aptitude sportive de l'élève
+   * ('APTE' | 'INAPTE' | null) renvoyée par GET /institutional-exams/grades/
+   * evaluation/:id. Optionnel pour rétrocompatibilité avec les autres
+   * constructeurs de GradeRow (registre EN, pédagogie, rattrapage).
+   * Pour une évaluation EPS, un élève INAPTE : badge « INAPTE » rouge,
+   * cellule verrouillée, exclusion des calculs et du payload de sauvegarde.
+   */
+  sportAptitude?: string | null;
   scores: Record<string, {
     score: number | null;
     cm: number | null;
@@ -278,6 +291,7 @@ export function GradingSheet({
   scopedSubModules,
   onBack,
   language,
+  isEpsEvaluation: isEpsEvaluationProp,
 }: {
   group: GroupedEvaluation;
   isMaternelle: boolean;
@@ -286,9 +300,36 @@ export function GradingSheet({
   scopedSubModules: any;
   onBack: () => void;
   language?: 'FR' | 'EN';
+  /**
+   * ⭐ 2026-12-29 — SANTÉ & SPORT : true si l'évaluation en cours est une
+   * évaluation d'EPS (calculé par le parent via isEpsSubject(subject)).
+   * Non fourni → recalculé localement depuis les matières du groupe.
+   */
+  isEpsEvaluation?: boolean;
 }) {
   const isEN = language === 'EN';
   const labels = getLabels(language);
+  // ⭐ 2026-12-29 — SANTÉ & SPORT : l'évaluation courante est-elle une EPS ?
+  //    Prop fournie par le parent (isEpsSubject du subject de l'évaluation)
+  //    sinon recalculée depuis les matières du groupe. Un élève INAPTE sur
+  //    une évaluation EPS : cellule « INAPTE » rouge, saisie verrouillée,
+  //    présence gelée, exclusion des calculs (pattern isAbsent).
+  const isEpsEvaluation = isEpsEvaluationProp ?? group.subjects.some((s) => isEpsSubject(s));
+  //    Session 100 % EPS (toutes les matières du groupe sont EPS) : les
+  //    boutons de présence de la ligne sont gelés pour un élève INAPTE.
+  //    Dans une session MIXTE (EPS + autres matières), la présence des autres
+  //    matières reste gérable normalement — la cellule EPS reste protégée
+  //    par epsCellLocked dans chaque boucle de présence et dans le payload.
+  const epsOnlySession = group.subjects.length > 0 && group.subjects.every((s) => isEpsSubject(s));
+  const epsRowLocked = (row: GradeRow) => epsOnlySession && isSportInapte(row.sportAptitude);
+  /**
+   * ⭐ true si la cellule (élève × matière) est verrouillée « INAPTE » (EPS).
+   * Détection PAR MATIÈRE (isEpsSubject du subject de la cellule) : robuste
+   * même dans une session mixte où firstEvaluation n'est pas l'EPS. Sans
+   * subject → retombe sur le drapeau de session (isEpsEvaluation).
+   */
+  const epsCellLocked = (row: GradeRow, subject?: { id?: string; name?: string; code?: string } | null) =>
+    isSportInapte(row.sportAptitude) && (subject ? isEpsSubject(subject) : isEpsEvaluation);
   // ⭐ Déterminer le barème maximal selon le type d'évaluation
   //    1. Priorité : maxScore stocké sur l'évaluation (group.firstEvaluation.maxScore)
   //       — c'est la valeur configurée par l'école dans Settings > Calculation Rules
@@ -448,6 +489,9 @@ export function GradingSheet({
                 studentName: student.studentName || 'Inconnu',
                 matricule: student.matricule,
                 gender: student.gender,
+                // ⭐ 2026-12-29 — SANTÉ & SPORT : aptitude sportive renvoyée
+                //    par l'API ('APTE' | 'INAPTE' | null).
+                sportAptitude: student.sportAptitude ?? null,
                 scores: {},
                 status: student.status || 'NEW',
               });
@@ -658,6 +702,8 @@ export function GradingSheet({
       }
 
       // 1. Sauvegarder les notes
+      // ⭐ 2026-12-29 — SANTÉ & SPORT : les élèves INAPTES en EPS sont EXCLUS
+      //    du payload de sauvegarde (pattern isAbsent — aucune ligne écrite).
       await Promise.all(
         group.evaluationIds.map(async (evId) => {
           const subjectId = getSubjectIdForEvaluation(group, evId);
@@ -665,8 +711,12 @@ export function GradingSheet({
             console.warn(`No subjectId found for evaluation ${evId}, skipping`);
             return;
           }
+          // ⭐ SANTÉ & SPORT : exclusion PAR MATIÈRE — seule la ligne EPS d'un
+          //    élève INAPTE est retirée du lot (les autres matières d'une
+          //    session mixte sont sauvegardées normalement).
+          const evalSubject = group.subjects.find((s) => s.id === subjectId) || null;
           const gradesForEval = rows
-            .filter((row) => row.scores[subjectId])
+            .filter((row) => row.scores[subjectId] && !epsCellLocked(row, evalSubject))
             .map((row) => ({
               studentId: row.studentId,
               subjectId,
@@ -826,23 +876,29 @@ export function GradingSheet({
   // classe pour la matière · MARKS OBTAINABLE = barème (First/Second CA /20, Examination /60).
   const enTotalOf = useCallback((row: GradeRow): number =>
     sortedSubjects.reduce((sum, subj) => {
+      // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève inapte exclue (pattern isAbsent).
+      if (epsCellLocked(row, subj)) return sum;
       const s = row.scores[subj.id];
       return sum + (s && typeof s.score === 'number' && !s.isAbsent ? s.score : 0);
-    }, 0), [sortedSubjects]);
+    }, 0), [sortedSubjects, isEpsEvaluation]);
 
   // ⭐ 2026-10-01 — Moyenne = Total / nombre TOTAL de matières (pas seulement
   //    les matières avec note). Un élève absent à une matière a 0 pour cette
   //    matière → sa moyenne est pénalisée. C'est la règle du système anglophone.
   const enAverageOf = useCallback((row: GradeRow): number | null => {
-    const totalSubjects = sortedSubjects.length;
+    // ⭐ 2026-12-29 — SANTÉ & SPORT : pour un élève inapte, l'EPS est retirée
+    //    du barème (ni le total ni le nombre de matières ne la comptent).
+    //    Détection par cellule → correct aussi pour une session mixte.
+    const countedSubjects = sortedSubjects.filter((subj) => !epsCellLocked(row, subj));
+    const totalSubjects = countedSubjects.length;
     if (totalSubjects === 0) return null;
-    const hasAnyScore = sortedSubjects.some((subj) => {
+    const hasAnyScore = countedSubjects.some((subj) => {
       const s = row.scores[subj.id];
       return s && typeof s.score === 'number';
     });
     if (!hasAnyScore) return null;
     return enTotalOf(row) / totalSubjects;
-  }, [sortedSubjects, enTotalOf]);
+  }, [sortedSubjects, enTotalOf, isEpsEvaluation]);
 
   // ⭐ 2026-10-01 — Rang basé sur la MOYENNE (pas le total). Le classement
   //    est dynamique : tri par moyenne décroissante → 1er = meilleure moyenne.
@@ -899,13 +955,15 @@ export function GradingSheet({
     rows.forEach((r) => {
       const vals: number[] = [];
       sortedSubjects.forEach((subj) => {
+        // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève inapte exclue de la moyenne.
+        if (epsCellLocked(r, subj)) return;
         const s = r.scores[subj.id];
         if (s && !s.isAbsent && typeof s.score === 'number') vals.push(s.score);
       });
       map[r.studentId] = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
     });
     return map;
-  }, [rows, sortedSubjects]);
+  }, [rows, sortedSubjects, isEpsEvaluation]);
 
   // ═══ SECONDARY — Rang dense par moyenne (ex æquo) ═══════════════════════
   // Seuls les élèves ayant au moins une note sont classés.
@@ -1533,11 +1591,17 @@ export function GradingSheet({
                                   const allAbsent = sortedSubjects.every((subj) => row.scores[subj.id]?.isAbsent);
                                   const allSick = sortedSubjects.every((subj) => row.scores[subj.id]?.isAbsent && row.scores[subj.id]?.absenceType === 'SICK');
                                   const isMixed = !allPresent && !allAbsent && !allSick;
+                                  // ⭐ 2026-12-29 — SANTÉ & SPORT : présence GELÉE pour
+                                  //    un élève INAPTE sur une évaluation EPS.
+                                  const rowLocked = epsRowLocked(row);
                                   const setAll = (isAbsent: boolean, absenceType: 'ABSENT' | 'SICK' | null) => {
+                                    if (rowLocked) return;
                                     setRows((prev) => prev.map((r) => {
                                       if (r.studentId !== row.studentId) return r;
                                       const newScores = { ...r.scores };
                                       sortedSubjects.forEach((subj) => {
+                                        // ⭐ SANTÉ & SPORT : cellule EPS d'un élève INAPTE — jamais basculée.
+                                        if (epsCellLocked(r, subj)) return;
                                         newScores[subj.id] = { ...newScores[subj.id], isAbsent, absenceType, score: isAbsent ? null : newScores[subj.id]?.score ?? null, qualitativeCode: isAbsent ? null : newScores[subj.id]?.qualitativeCode ?? null };
                                       });
                                       return { ...r, scores: newScores };
@@ -1547,46 +1611,46 @@ export function GradingSheet({
                                     <div className="flex gap-0.5 justify-center items-center">
                                       <button
                                         type="button"
-                                        disabled={!canEdit}
+                                        disabled={!canEdit || rowLocked}
                                         onClick={() => setAll(false, null)}
                                         title={isEN ? 'Present (all subjects)' : 'Présent (toutes matières)'}
                                         className={cn(
                                           'px-2 py-1 rounded text-xs font-bold transition',
                                           allPresent ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-emerald-100',
-                                          !canEdit && 'opacity-40 cursor-not-allowed'
+                                          (!canEdit || rowLocked) && 'opacity-40 cursor-not-allowed'
                                         )}
                                       >P</button>
                                       <button
                                         type="button"
-                                        disabled={!canEdit}
+                                        disabled={!canEdit || rowLocked}
                                         onClick={() => setAll(true, 'ABSENT')}
                                         title={isEN ? 'Absent (all subjects)' : 'Absent (toutes matières)'}
                                         className={cn(
                                           'px-2 py-1 rounded text-xs font-bold transition',
                                           allAbsent ? 'bg-red-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-red-100',
-                                          !canEdit && 'opacity-40 cursor-not-allowed'
+                                          (!canEdit || rowLocked) && 'opacity-40 cursor-not-allowed'
                                         )}
                                       >A</button>
                                       <button
                                         type="button"
-                                        disabled={!canEdit}
+                                        disabled={!canEdit || rowLocked}
                                         onClick={() => setAll(true, 'SICK')}
                                         title={isEN ? 'Sick (all subjects)' : 'Malade (toutes matières)'}
                                         className={cn(
                                           'px-2 py-1 rounded text-xs font-bold transition',
                                           allSick ? 'bg-violet-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-violet-100',
-                                          !canEdit && 'opacity-40 cursor-not-allowed'
+                                          (!canEdit || rowLocked) && 'opacity-40 cursor-not-allowed'
                                         )}
                                       >M</button>
                                       <button
                                         type="button"
-                                        disabled={!canEdit}
+                                        disabled={!canEdit || rowLocked}
                                         onClick={() => setPresenceModalStudent(row)}
                                         title={isEN ? 'Detail attendance by subject (D)' : 'Détailler la présence par matière (D)'}
                                         className={cn(
-                                          'px-2 py-1 rounded text-xs font-bold transition',
+                                          'px-2 py-1 rounded text-xs font-bold transition inline-flex items-center justify-center',
                                           isMixed ? 'bg-amber-500 text-white' : 'bg-slate-200 text-slate-800 hover:bg-amber-100',
-                                          !canEdit && 'opacity-40 cursor-not-allowed'
+                                          (!canEdit || rowLocked) && 'opacity-40 cursor-not-allowed'
                                         )}
                                       >D</button>
                                       {isMixed && (
@@ -1607,6 +1671,22 @@ export function GradingSheet({
                                 // ⭐ 2026-12-10 — Cas de maladie : « SICK »/« ABSENT » écrit
                                 //    sur la ligne de l'élève (cellules verrouillées).
                                 const isSickCell = score.isAbsent && score.absenceType === 'SICK';
+                                // ⭐ 2026-12-29 — SANTÉ & SPORT : élève INAPTE en EPS →
+                                //    badge « INAPTE » rouge, input remplacé (non noté).
+                                if (epsCellLocked(row, subject)) {
+                                  return (
+                                    <td key={subject.id} className="border border-slate-300 p-0 bg-red-50/40">
+                                      <span
+                                        className="block w-full px-1 py-1.5 text-center"
+                                        title="Élève déclaré INAPTE en EPS — non noté, EPS exclue de sa moyenne générale"
+                                      >
+                                        <span className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-red-50 text-red-600 border border-red-200">
+                                          INAPTE
+                                        </span>
+                                      </span>
+                                    </td>
+                                  );
+                                }
                                 if (score.isAbsent) {
                                   return (
                                     <td key={subject.id} className="border border-slate-300 p-0">
@@ -1743,16 +1823,22 @@ export function GradingSheet({
                                 const allAbsent = sortedSubjects.every((subj) => row.scores[subj.id]?.isAbsent);
                                 const allSick = sortedSubjects.every((subj) => row.scores[subj.id]?.isAbsent && row.scores[subj.id]?.absenceType === 'SICK');
                                 const isMixed = !allPresent && !allAbsent && !allSick;
+                                // ⭐ 2026-12-29 — SANTÉ & SPORT : présence GELÉE pour un
+                                //    élève INAPTE sur une évaluation EPS (badge INAPTE).
+                                const rowLocked = epsRowLocked(row);
                                 return (
                                   <div className="flex gap-0.5 justify-center items-center">
                                     <button
                                       type="button"
-                                      disabled={!canEdit}
+                                      disabled={!canEdit || rowLocked}
                                       onClick={() => {
+                                        if (rowLocked) return;
                                         setRows((prev) => prev.map((r) => {
                                           if (r.studentId !== row.studentId) return r;
                                           const newScores = { ...r.scores };
                                           sortedSubjects.forEach((subj) => {
+                                            // ⭐ SANTÉ & SPORT : cellule EPS d'un élève INAPTE — jamais basculée.
+                                            if (epsCellLocked(r, subj)) return;
                                             newScores[subj.id] = { ...newScores[subj.id], isAbsent: false, absenceType: null };
                                           });
                                           return { ...r, scores: newScores };
@@ -1762,17 +1848,20 @@ export function GradingSheet({
                                       className={cn(
                                         'px-2 py-1 rounded text-xs font-bold transition',
                                         allPresent ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-emerald-100',
-                                        !canEdit && 'opacity-40 cursor-not-allowed'
+                                        (!canEdit || rowLocked) && 'opacity-40 cursor-not-allowed'
                                       )}
                                     >P</button>
                                     <button
                                       type="button"
-                                      disabled={!canEdit}
+                                      disabled={!canEdit || rowLocked}
                                       onClick={() => {
+                                        if (rowLocked) return;
                                         setRows((prev) => prev.map((r) => {
                                           if (r.studentId !== row.studentId) return r;
                                           const newScores = { ...r.scores };
                                           sortedSubjects.forEach((subj) => {
+                                            // ⭐ SANTÉ & SPORT : cellule EPS d'un élève INAPTE — jamais basculée.
+                                            if (epsCellLocked(r, subj)) return;
                                             newScores[subj.id] = { ...newScores[subj.id], isAbsent: true, absenceType: 'ABSENT', score: null, qualitativeCode: null };
                                           });
                                           return { ...r, scores: newScores };
@@ -1782,7 +1871,7 @@ export function GradingSheet({
                                       className={cn(
                                         'px-2 py-1 rounded text-xs font-bold transition',
                                         allAbsent ? 'bg-red-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-red-100',
-                                        !canEdit && 'opacity-40 cursor-not-allowed'
+                                        (!canEdit || rowLocked) && 'opacity-40 cursor-not-allowed'
                                       )}
                                     >A</button>
                                     {/* ⭐ 2026-12-10 — Cas de maladie : M = malade. L'élève malade
@@ -1790,12 +1879,15 @@ export function GradingSheet({
                                         ligne affiche « MALADE » — teinte violette. */}
                                     <button
                                       type="button"
-                                      disabled={!canEdit}
+                                      disabled={!canEdit || rowLocked}
                                       onClick={() => {
+                                        if (rowLocked) return;
                                         setRows((prev) => prev.map((r) => {
                                           if (r.studentId !== row.studentId) return r;
                                           const newScores = { ...r.scores };
                                           sortedSubjects.forEach((subj) => {
+                                            // ⭐ SANTÉ & SPORT : cellule EPS d'un élève INAPTE — jamais basculée.
+                                            if (epsCellLocked(r, subj)) return;
                                             newScores[subj.id] = { ...newScores[subj.id], isAbsent: true, absenceType: 'SICK', score: null, qualitativeCode: null };
                                           });
                                           return { ...r, scores: newScores };
@@ -1805,18 +1897,18 @@ export function GradingSheet({
                                       className={cn(
                                         'px-2 py-1 rounded text-xs font-bold transition',
                                         allSick ? 'bg-violet-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-violet-100',
-                                        !canEdit && 'opacity-40 cursor-not-allowed'
+                                        (!canEdit || rowLocked) && 'opacity-40 cursor-not-allowed'
                                       )}
                                     >M</button>
                                     <button
                                       type="button"
-                                      disabled={!canEdit}
+                                      disabled={!canEdit || rowLocked}
                                       onClick={() => setPresenceModalStudent(row)}
                                       title={isEN ? 'Detail attendance by subject (D)' : 'Détailler la présence par matière (D)'}
                                       className={cn(
-                                        'px-2 py-1 rounded text-xs font-bold transition',
+                                        'px-2 py-1 rounded text-xs font-bold transition inline-flex items-center justify-center',
                                         isMixed ? 'bg-amber-500 text-white' : 'bg-slate-200 text-slate-800 hover:bg-amber-100',
-                                        !canEdit && 'opacity-40 cursor-not-allowed'
+                                        (!canEdit || rowLocked) && 'opacity-40 cursor-not-allowed'
                                       )}
                                     >D</button>
                                     {isMixed && (
@@ -1840,6 +1932,22 @@ export function GradingSheet({
                               //    toute la ligne de l'élève (demande promoteur) — cellules
                               //    verrouillées avec teinte violette (malade) ou rouge (absent).
                               const isSickCell = score.isAbsent && score.absenceType === 'SICK';
+                              // ⭐ 2026-12-29 — SANTÉ & SPORT : élève INAPTE en EPS →
+                              //    badge « INAPTE » rouge, input remplacé (non noté).
+                              if (epsCellLocked(row, subject)) {
+                                return (
+                                  <td key={subject.id} className="border border-slate-300 p-0 bg-red-50/40">
+                                    <span
+                                      className="block w-full px-1 py-1.5 text-center"
+                                      title="Élève déclaré INAPTE en EPS — non noté, EPS exclue de sa moyenne générale"
+                                    >
+                                      <span className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-red-50 text-red-600 border border-red-200">
+                                        INAPTE
+                                      </span>
+                                    </span>
+                                  </td>
+                                );
+                              }
                               if (score.isAbsent) {
                                 return (
                                   <td key={subject.id} className="border border-slate-300 p-0">
@@ -1970,14 +2078,21 @@ export function GradingSheet({
                     <tbody>
                       {paginatedRows.map((row, idx) => {
                         const totalGeneral = isMaternelle ? null : sortedSubjects.reduce((sum, subj) => {
+                          // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève inapte exclue (pattern isAbsent).
+                          if (epsCellLocked(row, subj)) return sum;
                           const s = row.scores[subj.id];
                           return sum + (s && typeof s.score === 'number' && !s.isAbsent ? s.score : 0);
                         }, 0);
-                        const seuilAtteint = isMaternelle ? null : (
-                          isEN
-                            ? (totalGeneral !== null && totalGeneral >= (maxScore * 0.5 * sortedSubjects.length))
-                            : (totalGeneral !== null && totalGeneral >= (10 * sortedSubjects.length * 0.5))
-                        );
+                        // ⭐ 2026-12-29 — SANTÉ & SPORT : seuil rapporté aux matières
+                        //    COMPTÉES pour l'élève (l'EPS d'un inapte est exclue du
+                        //    calcul — pattern isAbsent du total).
+                        const seuilAtteint = isMaternelle ? null : (() => {
+                          const countedSubjects = sortedSubjects.filter((subj) => !epsCellLocked(row, subj)).length;
+                          if (countedSubjects === 0) return false;
+                          return isEN
+                            ? (totalGeneral !== null && totalGeneral >= (maxScore * 0.5 * countedSubjects))
+                            : (totalGeneral !== null && totalGeneral >= (10 * countedSubjects * 0.5));
+                        })();
                         // ⭐ Calcul du rang avec formatRang
                         const rang = (() => {
                           // Pour Maternelle : calculer avec valeurs qualitatives TS=3, S=2, PS=1
@@ -1986,6 +2101,8 @@ export function GradingSheet({
                             .map((r) => ({
                               id: r.studentId,
                               total: sortedSubjects.reduce((sum, subj) => {
+                                // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève inapte exclue du rang.
+                                if (epsCellLocked(r, subj)) return sum;
                                 const s = r.scores[subj.id];
                                 if (!s || s.isAbsent) return sum;
                                 if (isMaternelle) {
@@ -2034,16 +2151,22 @@ export function GradingSheet({
                                 const allAbsent = sortedSubjects.every((subj) => row.scores[subj.id]?.isAbsent);
                                 const allSick = sortedSubjects.every((subj) => row.scores[subj.id]?.isAbsent && row.scores[subj.id]?.absenceType === 'SICK');
                                 const isMixed = !allPresent && !allAbsent && !allSick;
+                                // ⭐ 2026-12-29 — SANTÉ & SPORT : présence GELÉE pour un
+                                //    élève INAPTE sur une évaluation EPS (badge INAPTE).
+                                const rowLocked = epsRowLocked(row);
                                 return (
                                   <div className="flex gap-0.5 justify-center items-center">
                                     <button
                                       type="button"
-                                      disabled={!canEdit}
+                                      disabled={!canEdit || rowLocked}
                                       onClick={() => {
+                                        if (rowLocked) return;
                                         setRows((prev) => prev.map((r) => {
                                           if (r.studentId !== row.studentId) return r;
                                           const newScores = { ...r.scores };
                                           sortedSubjects.forEach((subj) => {
+                                            // ⭐ SANTÉ & SPORT : cellule EPS d'un élève INAPTE — jamais basculée.
+                                            if (epsCellLocked(r, subj)) return;
                                             newScores[subj.id] = { ...newScores[subj.id], isAbsent: false, absenceType: null };
                                           });
                                           return { ...r, scores: newScores };
@@ -2053,17 +2176,20 @@ export function GradingSheet({
                                       className={cn(
                                         'px-2 py-1 rounded text-xs font-bold transition',
                                         allPresent ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-emerald-100',
-                                        !canEdit && 'opacity-40 cursor-not-allowed'
+                                        (!canEdit || rowLocked) && 'opacity-40 cursor-not-allowed'
                                       )}
                                     >P</button>
                                     <button
                                       type="button"
-                                      disabled={!canEdit}
+                                      disabled={!canEdit || rowLocked}
                                       onClick={() => {
+                                        if (rowLocked) return;
                                         setRows((prev) => prev.map((r) => {
                                           if (r.studentId !== row.studentId) return r;
                                           const newScores = { ...r.scores };
                                           sortedSubjects.forEach((subj) => {
+                                            // ⭐ SANTÉ & SPORT : cellule EPS d'un élève INAPTE — jamais basculée.
+                                            if (epsCellLocked(r, subj)) return;
                                             newScores[subj.id] = { ...newScores[subj.id], isAbsent: true, absenceType: 'ABSENT', score: null, cm: null, cp: null, qualitativeCode: null };
                                           });
                                           return { ...r, scores: newScores };
@@ -2073,19 +2199,22 @@ export function GradingSheet({
                                       className={cn(
                                         'px-2 py-1 rounded text-xs font-bold transition',
                                         allAbsent ? 'bg-red-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-red-100',
-                                        !canEdit && 'opacity-40 cursor-not-allowed'
+                                        (!canEdit || rowLocked) && 'opacity-40 cursor-not-allowed'
                                       )}
                                     >A</button>
                                     {/* ⭐ 2026-12-10 — Cas de maladie : M = malade — « MALADE » sur
                                         toute la ligne de l'élève, teinte violette. */}
                                     <button
                                       type="button"
-                                      disabled={!canEdit}
+                                      disabled={!canEdit || rowLocked}
                                       onClick={() => {
+                                        if (rowLocked) return;
                                         setRows((prev) => prev.map((r) => {
                                           if (r.studentId !== row.studentId) return r;
                                           const newScores = { ...r.scores };
                                           sortedSubjects.forEach((subj) => {
+                                            // ⭐ SANTÉ & SPORT : cellule EPS d'un élève INAPTE — jamais basculée.
+                                            if (epsCellLocked(r, subj)) return;
                                             newScores[subj.id] = { ...newScores[subj.id], isAbsent: true, absenceType: 'SICK', score: null, cm: null, cp: null, qualitativeCode: null };
                                           });
                                           return { ...r, scores: newScores };
@@ -2095,18 +2224,18 @@ export function GradingSheet({
                                       className={cn(
                                         'px-2 py-1 rounded text-xs font-bold transition',
                                         allSick ? 'bg-violet-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-violet-100',
-                                        !canEdit && 'opacity-40 cursor-not-allowed'
+                                        (!canEdit || rowLocked) && 'opacity-40 cursor-not-allowed'
                                       )}
                                     >M</button>
                                     <button
                                       type="button"
-                                      disabled={!canEdit}
+                                      disabled={!canEdit || rowLocked}
                                       onClick={() => setPresenceModalStudent(row)}
                                       title={isEN ? 'Detail attendance by subject (D)' : 'Détailler la présence par matière (D)'}
                                       className={cn(
-                                        'px-2 py-1 rounded text-xs font-bold transition',
+                                        'px-2 py-1 rounded text-xs font-bold transition inline-flex items-center justify-center',
                                         isMixed ? 'bg-amber-500 text-white' : 'bg-slate-200 text-slate-800 hover:bg-amber-100',
-                                        !canEdit && 'opacity-40 cursor-not-allowed'
+                                        (!canEdit || rowLocked) && 'opacity-40 cursor-not-allowed'
                                       )}
                                     >D</button>
                                     {isMixed && (
@@ -2129,7 +2258,26 @@ export function GradingSheet({
                               //    toute la ligne de l'élève (maternelle ET primaire).
                               const isSickCell = score.isAbsent && score.absenceType === 'SICK';
                               const absenceText = isSickCell ? (isEN ? 'SICK' : 'MALADE') : 'ABSENT';
+                              // ⭐ 2026-12-29 — SANTÉ & SPORT : élève INAPTE en EPS →
+                              //    badge « INAPTE » rouge (tous formats : maternelle TS/S/PS
+                              //    et primaire CM/CP/Total), saisie verrouillée.
+                              const epsInapte = epsCellLocked(row, subject);
+                              const inapteBadge = (
+                                <span
+                                  className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-red-50 text-red-600 border border-red-200"
+                                  title="Élève déclaré INAPTE en EPS — non noté, EPS exclue de sa moyenne générale"
+                                >
+                                  INAPTE
+                                </span>
+                              );
                               if (isMaternelle) {
+                                if (epsInapte) {
+                                  return (
+                                    <td key={subject.id} className="border border-slate-300 px-1 py-1 text-center bg-red-50/40">
+                                      {inapteBadge}
+                                    </td>
+                                  );
+                                }
                                 if (score.isAbsent) {
                                   return (
                                     <td key={subject.id} className={cn('border border-slate-300 px-1 py-1 text-center', isSickCell ? 'bg-violet-50' : 'bg-red-50')}>
@@ -2172,6 +2320,19 @@ export function GradingSheet({
                               }
                               // Primaire : CM/CP/Total (maternelle traité ci-dessus,
                               // secondaire et piste EN gérés par leurs tables dédiées)
+                              // ⭐ 2026-12-29 — SANTÉ & SPORT : badge « INAPTE » rouge sur la
+                              //    cellule CM (CP et Total laissés vides) — élève non noté.
+                              if (epsInapte) {
+                                return (
+                                  <Fragment key={`inapte-${subject.id}`}>
+                                    <td className="border border-slate-300 p-0 text-center py-1.5 bg-red-50/40">
+                                      {inapteBadge}
+                                    </td>
+                                    <td className="border border-slate-300 px-2 py-1 text-center text-slate-300 bg-red-50/40">—</td>
+                                    <td className="border border-slate-300 px-2 py-1 text-center text-slate-300 bg-red-50/40">—</td>
+                                  </Fragment>
+                                );
+                              }
                               // ⭐ 2026-12-10 — Cas de maladie : « MALADE »/« ABSENT » sur la
                               //    ligne (cellule CM) ; CP et Total laissés vides.
                               if (score.isAbsent) {
@@ -2254,6 +2415,8 @@ export function GradingSheet({
                             {/* Moyenne = totalGeneral / nombre de matières évaluées */}
                             {!isMaternelle && (() => {
                               const subjectsWithScores = sortedSubjects.filter(subj => {
+                                // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève inapte exclue du diviseur.
+                                if (epsCellLocked(row, subj)) return false;
                                 const s = row.scores[subj.id];
                                 return s && typeof s.score === 'number' && !s.isAbsent;
                               }).length;
@@ -2436,6 +2599,11 @@ export function GradingSheet({
         readOnly={!canEdit}
         onClose={() => setPresenceModalStudent(null)}
         onUpdate={(studentId, subjectId, isAbsent, absenceType) => {
+          // ⭐ 2026-12-29 — SANTÉ & SPORT : la cellule EPS d'un élève INAPTE
+          //    n'est jamais basculée présente/absente (non noté, non absent).
+          const modalRow = rowsRef.current.find((r) => r.studentId === studentId);
+          const modalSubject = sortedSubjects.find((s) => s.id === subjectId);
+          if (modalRow && epsCellLocked(modalRow, modalSubject)) return;
           // ⭐ 2026-12-10 — Cas de maladie : la modale pose ABSENT/SICK par matière
           setRows((prev) => prev.map((r) => {
             if (r.studentId !== studentId) return r;
@@ -2475,6 +2643,8 @@ export function GradingSheet({
             if (r.studentId !== studentId) return r;
             const newScores = { ...r.scores };
             sortedSubjects.forEach((subj) => {
+              // ⭐ SANTÉ & SPORT : cellule EPS d'un élève INAPTE — jamais basculée.
+              if (epsCellLocked(r, subj)) return;
               newScores[subj.id] = { ...newScores[subj.id], isAbsent: false, absenceType: null };
             });
             return { ...r, scores: newScores };
@@ -2483,6 +2653,8 @@ export function GradingSheet({
             if (!prev || prev.studentId !== studentId) return prev;
             const newScores = { ...prev.scores };
             sortedSubjects.forEach((subj) => {
+              // ⭐ SANTÉ & SPORT : cellule EPS d'un élève INAPTE — jamais basculée.
+              if (epsCellLocked(prev, subj)) return;
               newScores[subj.id] = { ...newScores[subj.id], isAbsent: false, absenceType: null };
             });
             return { ...prev, scores: newScores };
@@ -2493,6 +2665,8 @@ export function GradingSheet({
             if (r.studentId !== studentId) return r;
             const newScores = { ...r.scores };
             sortedSubjects.forEach((subj) => {
+              // ⭐ SANTÉ & SPORT : cellule EPS d'un élève INAPTE — jamais basculée.
+              if (epsCellLocked(r, subj)) return;
               newScores[subj.id] = { ...newScores[subj.id], isAbsent: true, absenceType: 'ABSENT', score: null, cm: null, cp: null, qualitativeCode: null };
             });
             return { ...r, scores: newScores };
@@ -2501,6 +2675,8 @@ export function GradingSheet({
             if (!prev || prev.studentId !== studentId) return prev;
             const newScores = { ...prev.scores };
             sortedSubjects.forEach((subj) => {
+              // ⭐ SANTÉ & SPORT : cellule EPS d'un élève INAPTE — jamais basculée.
+              if (epsCellLocked(prev, subj)) return;
               newScores[subj.id] = { ...newScores[subj.id], isAbsent: true, absenceType: 'ABSENT', score: null, cm: null, cp: null, qualitativeCode: null };
             });
             return { ...prev, scores: newScores };
@@ -2512,6 +2688,8 @@ export function GradingSheet({
             if (r.studentId !== studentId) return r;
             const newScores = { ...r.scores };
             sortedSubjects.forEach((subj) => {
+              // ⭐ SANTÉ & SPORT : cellule EPS d'un élève INAPTE — jamais basculée.
+              if (epsCellLocked(r, subj)) return;
               newScores[subj.id] = { ...newScores[subj.id], isAbsent: true, absenceType: 'SICK', score: null, cm: null, cp: null, qualitativeCode: null };
             });
             return { ...r, scores: newScores };
@@ -2520,6 +2698,8 @@ export function GradingSheet({
             if (!prev || prev.studentId !== studentId) return prev;
             const newScores = { ...prev.scores };
             sortedSubjects.forEach((subj) => {
+              // ⭐ SANTÉ & SPORT : cellule EPS d'un élève INAPTE — jamais basculée.
+              if (epsCellLocked(prev, subj)) return;
               newScores[subj.id] = { ...newScores[subj.id], isAbsent: true, absenceType: 'SICK', score: null, cm: null, cp: null, qualitativeCode: null };
             });
             return { ...prev, scores: newScores };

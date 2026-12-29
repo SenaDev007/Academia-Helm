@@ -523,10 +523,58 @@ class StudentsService {
 
   /**
    * Pré-inscription
+   * ⭐ 2026-12-29 — Santé & Sport : accepte en plus sportAptitude
+   *    ('APTE'|'INAPTE'|null), sportAptitudeComment et medical
+   *    { bloodType, allergies, chronicConditions, medications,
+   *      emergencyContactName, emergencyContactPhone, notes } (tout optionnel).
+   *    Le payload est transmis tel quel (aucun mapping strict).
    */
   async preRegister(data: any): Promise<any> {
     return apiFetch(`${BASE_URL}/pre-register`, {
       method: "POST",
+      body: data,
+    });
+  }
+
+  /**
+   * ⭐ 2026-12-29 — SANTÉ & SPORT — dossier médical + aptitude sportive EPS.
+   * GET /students/:id/medical →
+   *   { sportAptitude, sportAptitudeComment, sportAptitudeDate,
+   *     medical: { bloodType, allergies, chronicConditions, medications,
+   *                emergencyContact, emergencyPhone, notes } | null }
+   */
+  async getStudentMedical(studentId: string): Promise<any> {
+    return apiFetch(`${BASE_URL}/${encodeURIComponent(studentId)}/medical`, {
+      noCache: true,
+    });
+  }
+
+  /**
+   * ⭐ 2026-12-29 — SANTÉ & SPORT — mise à jour du dossier médical et/ou de
+   * l'aptitude sportive EPS.
+   * PUT /students/:id/medical — body :
+   *   { sportAptitude?: 'APTE'|'INAPTE'|null, sportAptitudeComment?: string|null,
+   *     medical?: partiel des mêmes champs }
+   * → même forme de réponse que getStudentMedical.
+   */
+  async updateStudentMedical(
+    studentId: string,
+    data: {
+      sportAptitude?: 'APTE' | 'INAPTE' | null;
+      sportAptitudeComment?: string | null;
+      medical?: {
+        bloodType?: string | null;
+        allergies?: string[];
+        chronicConditions?: string[];
+        medications?: string[];
+        emergencyContactName?: string | null;
+        emergencyContactPhone?: string | null;
+        notes?: string | null;
+      };
+    },
+  ): Promise<any> {
+    return apiFetch(`${BASE_URL}/${encodeURIComponent(studentId)}/medical`, {
+      method: "PUT",
       body: data,
     });
   }

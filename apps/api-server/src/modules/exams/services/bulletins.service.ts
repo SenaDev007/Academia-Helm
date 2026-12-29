@@ -22,6 +22,7 @@ import { AcademicRulesEngine, SubjectAverageRule, AppreciationScale, PromotionRu
 import { AcademicSettingsService } from '../../../exams-grades/academic-settings.service';
 import { HelmConnectNotificationBridgeService } from '../../../communication/services/helm-connect-bridge.service';
 import { BulletinDeliveryService, type BulletinDeliveryTarget } from './bulletin-delivery.service';
+import { isEpsSubject, isSportInapte } from '../../../common/utils/eps-subject.util';
 
 @Injectable()
 export class BulletinsService {
@@ -230,10 +231,21 @@ export class BulletinsService {
       include: { schoolLevel: true }
     });
 
+    // ⭐ 2026-12-29 — Élève INAPTE au sport : son EPS est exclue de ses moyennes
+    // (pas de StudentSubjectAverage EPS, totaux/coefficient non cumulés, moyenne
+    // générale recalculée sans l'EPS — cohérent avec le calcul web/mobile).
+    const sportStudent = await this.prisma.student.findUnique({
+      where: { id: studentId },
+      select: { sportAptitude: true },
+    });
+    const sportInapte = isSportInapte(sportStudent?.sportAptitude);
+
     const subjectsMap = new Map();
 
     // Grouper par matière
     grades.forEach(g => {
+      // ⭐ 2026-12-29 — EPS d'un élève inapte au sport : jamais cumulée.
+      if (sportInapte && isEpsSubject(g.subject)) return;
       if (!subjectsMap.has(g.subjectId)) {
         // ⭐ Coefficient vient du subject (plus de forçage PRIMAIRE=1 hardcodé)
         const coefficient = Number(g.subject.coefficient || 1);

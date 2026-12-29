@@ -15,6 +15,7 @@ import '../../../shared/widgets/zoomable_table.dart';
 import '../../../shared/widgets/official_icons.dart'; // ⭐ icônes officielles WhatsApp/Gmail/SMS/HelmConnect (miroir web)
 import 'exams_repository.dart';
 import 'exams_shared.dart';
+import 'eps_subject.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Onglet Bulletins — sous-onglet « Bulletin trimestriel et annuel »
@@ -120,6 +121,9 @@ class _VmStudent {
   final String studentName;
   final String? matricule;
   final String? gender;
+  /// ⭐ 2026-12-29 — Santé & Sport : aptitude sportive ('APTE'|'INAPTE'|null)
+  /// — EPS d'un élève INAPTE affichée « INAPTE » et exclue des moyennes.
+  String? sportAptitude;
   final Map<String, _VmSubject> subjectScores = <String, _VmSubject>{};
   double? generalAverage;
   String? appreciationGlobale;
@@ -414,6 +418,15 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
           final (double, int, int, int, int) prev = scores[g.studentId] ?? (0, 0, 0, 0, 0);
           names.putIfAbsent(g.studentId, () => g.studentName);
           if (g.isAbsent) continue;
+          // ⭐ Santé & Sport : EPS d'un élève INAPTE exclue des moyennes
+          //    (pattern isAbsent — isEpsSubject + isSportInapte).
+          if (isEpsSubject(
+                  code: ev.subjectCode,
+                  name: ev.subjectName,
+                  abbreviation: ev.subjectAbbreviation) &&
+              isSportInapte(g.sportAptitude)) {
+            continue;
+          }
           if (_isMat) {
             final int v = g.qualitativeCode == 'TS'
                 ? 3
@@ -688,6 +701,9 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
         subjectList.add(<String, dynamic>{
           'id': sid,
           'name': ev.subjectName ?? 'Matière',
+          // ⭐ Santé & Sport : code/abréviation — détection EPS (inapte).
+          'code': ev.subjectCode,
+          'abbr': ev.subjectAbbreviation,
         });
       }
     }
@@ -728,9 +744,20 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
           g.studentId,
           () => _VmStudent(g.studentId, g.studentName, g.matricule, g.gender),
         );
+        // ⭐ Santé & Sport : mémorise l'aptitude sportive (badge « INAPTE »).
+        if (isSportInapte(g.sportAptitude)) student.sportAptitude = g.sportAptitude;
         student.subjectScores.putIfAbsent(
             subjectId, () => _VmSubject(subjectId, ev.subjectName ?? 'Matière'));
         if (g.isAbsent) continue;
+        // ⭐ Santé & Sport : EPS d'un élève INAPTE exclue des moyennes
+        //    (pattern isAbsent) — la cellule reste affichée « INAPTE ».
+        if (isEpsSubject(
+                code: ev.subjectCode,
+                name: ev.subjectName,
+                abbreviation: ev.subjectAbbreviation) &&
+            isSportInapte(g.sportAptitude)) {
+          continue;
+        }
         final double? val = _isMat
             ? switch (g.qualitativeCode) {
                 'TS' => 3.0,
@@ -816,6 +843,15 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
       for (final Map<String, dynamic> subject in subjectList) {
         final _VmSubject? sc = student.subjectScores['${subject['id']}'];
         if (sc == null) continue;
+        // ⭐ Santé & Sport : EPS d'un élève INAPTE exclue de la moyenne
+        //    générale (pattern isAbsent).
+        if (isSportInapte(student.sportAptitude) &&
+            isEpsSubject(
+                code: subject['code'] as String?,
+                name: '${subject['name']}',
+                abbreviation: subject['abbr'] as String?)) {
+          continue;
+        }
         final double? m = annual ? sc.moyenne : sc.moyenne;
         if (m != null) moyennes.add(m);
       }
@@ -892,6 +928,9 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
         subjectList.add(<String, dynamic>{
           'id': sid,
           'name': ev.subjectName ?? 'Matière',
+          // ⭐ Santé & Sport : code/abréviation — détection EPS (inapte).
+          'code': ev.subjectCode,
+          'abbr': ev.subjectAbbreviation,
         });
       }
     }
@@ -918,6 +957,8 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
             g.studentId,
             () => _VmStudent(g.studentId, g.studentName, g.matricule, g.gender),
           );
+          // ⭐ Santé & Sport : mémorise l'aptitude sportive (badge « INAPTE »).
+          if (isSportInapte(g.sportAptitude)) student.sportAptitude = g.sportAptitude;
           student.subjectScores.putIfAbsent(
               subjectId, () => _VmSubject(subjectId, ev.subjectName ?? 'Matière'));
           acc.putIfAbsent(g.studentId, () => <String, List<List<double>>>{})
@@ -929,6 +970,15 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
             return trimesters;
           });
           if (g.isAbsent) continue;
+          // ⭐ Santé & Sport : EPS d'un élève INAPTE exclue des moyennes
+          //    (pattern isAbsent) — la cellule reste affichée « INAPTE ».
+          if (isEpsSubject(
+                  code: ev.subjectCode,
+                  name: ev.subjectName,
+                  abbreviation: ev.subjectAbbreviation) &&
+              isSportInapte(g.sportAptitude)) {
+            continue;
+          }
           final double? val = _isMat
               ? switch (g.qualitativeCode) {
                   'TS' => 3.0,
@@ -1163,18 +1213,27 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
         final double? moyEm = (em1 != null && em2 != null)
             ? (em1 + em2) / 2
             : (em1 ?? em2);
+        // ⭐ Santé & Sport : EPS d'un élève INAPTE — score null + isInapte
+        //    + appréciation « INAPTE » (la moyenne générale est déjà calculée
+        //    sans l'EPS) ; les autres clés (vueParMatiere…) restent inchangées.
+        final bool epsInapte = isSportInapte(student.sportAptitude) &&
+            isEpsSubject(
+                code: s['code'] as String?,
+                name: '${s['name']}',
+                abbreviation: s['abbr'] as String?);
         return <String, dynamic>{
           'name': s['name'],
-          'score': sc?.moyenne,
-          'qualitativeCode': _isMat ? sc?.moyenneCode : null,
+          'score': epsInapte ? null : sc?.moyenne,
+          'qualitativeCode': epsInapte ? null : (_isMat ? sc?.moyenneCode : null),
           'isAbsent': false,
-          'appreciation': sc?.appreciation ?? '—',
+          if (epsInapte) 'isInapte': true,
+          'appreciation': epsInapte ? 'INAPTE' : (sc?.appreciation ?? '—'),
           'vueParMatiere': <String, dynamic>{
             'em1': em1,
             'em2': em2,
             'moyEm': moyEm,
             'ec': sc?.ec,
-            'moyenne': sc?.moyenne,
+            'moyenne': epsInapte ? null : sc?.moyenne,
           },
         };
       }).toList(),
@@ -1233,18 +1292,27 @@ class _ExamsMoyennesViewState extends ConsumerState<ExamsMoyennesView> {
       'isVueParMatiere': true,
       'subjects': _vmSubjects.map((Map<String, dynamic> s) {
         final _VmSubject? sc = student.subjectScores['${s['id']}'];
+        // ⭐ Santé & Sport : EPS d'un élève INAPTE — score null + isInapte
+        //    + appréciation « INAPTE » ; les autres clés (vueParMatiere…)
+        //    restent inchangées.
+        final bool epsInapte = isSportInapte(student.sportAptitude) &&
+            isEpsSubject(
+                code: s['code'] as String?,
+                name: '${s['name']}',
+                abbreviation: s['abbr'] as String?);
         return <String, dynamic>{
           'name': s['name'],
-          'score': sc?.moyenne,
+          'score': epsInapte ? null : sc?.moyenne,
           'qualitativeCode': null,
           'isAbsent': false,
-          'appreciation': sc?.appreciation ?? '—',
+          if (epsInapte) 'isInapte': true,
+          'appreciation': epsInapte ? 'INAPTE' : (sc?.appreciation ?? '—'),
           'vueParMatiere': <String, dynamic>{
             'em1': sc?.emAnnuel,
             'em2': null,
             'moyEm': sc?.emAnnuel,
             'ec': sc?.ecAnnuel,
-            'moyenne': sc?.moyenne,
+            'moyenne': epsInapte ? null : sc?.moyenne,
           },
         };
       }).toList(),
@@ -2858,6 +2926,45 @@ class _VmSubjectTable extends StatelessWidget {
         ),
       );
 
+  /// ⭐ Santé & Sport — cellule « INAPTE » (élève inapte en EPS) : rouge
+  ///    gras (crimson600) à la place de la moyenne.
+  Widget _inapteCell(double w, {bool big = false}) => Container(
+        width: w,
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+        decoration: const BoxDecoration(
+          border: Border(
+            right: BorderSide(color: Colors.black26),
+            bottom: BorderSide(color: Color(0xFFE2E8F0)),
+          ),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          'INAPTE',
+          style: TextStyle(
+            fontSize: big ? 11.5 : 10,
+            fontWeight: FontWeight.w900,
+            color: HelmPalette.crimson600,
+          ),
+        ),
+      );
+
+  /// Largeurs des colonnes de données (miroir des branches isEn/isAnnual
+  /// du rendu) — utilisées pour rendre les cellules « INAPTE » d'un élève
+  /// inapte en EPS sans dupliquer les branches.
+  List<(double, bool)> get _dataCols => isEn && isAnnual
+      ? const <(double, bool)>[(100, false), (100, false), (95, true)]
+      : isEn
+          ? const <(double, bool)>[
+              (100, false), (100, false), (100, false), (90, true)
+            ]
+          : isAnnual
+              ? const <(double, bool)>[
+                  (100, false), (100, false), (90, false), (95, true)
+                ]
+              : const <(double, bool)>[
+                  (100, false), (100, false), (90, false), (100, false), (90, true)
+                ];
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -2891,6 +2998,13 @@ class _VmSubjectTable extends StatelessWidget {
         for (final Map<String, dynamic> s in subjects)
           Builder(builder: (BuildContext ctx) {
             final _VmSubject? sc = student.subjectScores['${s['id']}'];
+            // ⭐ Santé & Sport : EPS d'un élève INAPTE — « INAPTE » rouge gras
+            //    au lieu des moyennes, appréciation « INAPTE ».
+            final bool epsInapte = isSportInapte(student.sportAptitude) &&
+                isEpsSubject(
+                    code: s['code'] as String?,
+                    name: '${s['name']}',
+                    abbreviation: s['abbr'] as String?);
             return Row(children: <Widget>[
               Container(
                 width: 140,
@@ -2910,7 +3024,10 @@ class _VmSubjectTable extends StatelessWidget {
                       color: Color(0xFF0F172A)),
                 ),
               ),
-              if (isEn && isAnnual) ...<Widget>[
+              if (epsInapte)
+                for (final (double, bool) c in _dataCols)
+                  _inapteCell(c.$1, big: c.$2)
+              else if (isEn && isAnnual) ...<Widget>[
                 _cell(sc?.emAnnuel, w: 100),
                 _cell(sc?.ecAnnuel, w: 100),
                 _cell(sc?.moyenne, w: 95, big: true),
@@ -2943,12 +3060,14 @@ class _VmSubjectTable extends StatelessWidget {
                 ),
                 alignment: Alignment.center,
                 child: Text(
-                  sc?.appreciation ?? '—',
+                  epsInapte ? 'INAPTE' : (sc?.appreciation ?? '—'),
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 9,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF334155)),
+                      fontWeight: epsInapte ? FontWeight.w900 : FontWeight.w700,
+                      color: epsInapte
+                          ? HelmPalette.crimson600
+                          : const Color(0xFF334155)),
                 ),
               ),
             ]);

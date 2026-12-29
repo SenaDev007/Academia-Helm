@@ -6,7 +6,12 @@
  * Nouveau formulaire basé sur le pattern AdmissionForm.tsx qui fonctionne.
  * Utilise useModuleContext() + fetch() direct (pas de financeService).
  *
- * 4 étapes : Identité → Parents → Classe → Validation
+ * Étapes : Identité → Photo → Parents → Classe → Santé & Sport → Validation
+ * ⭐ 2026-12-29 — Nouvelle étape « Santé & Sport » (demande promoteur) :
+ *   données médicales (groupe sanguin, allergies, maladies chroniques,
+ *   traitements, contact d'urgence — futur module infirmerie) + aptitude
+ *   sportive EPS (APTE / INAPTE). Un élève INAPTE ne sera pas noté en EPS
+ *   (voir lib/eps.ts).
  * ============================================================================
  */
 'use client';
@@ -66,6 +71,22 @@ export interface EnrollmentSubmitData {
    * créable depuis l'onglet Famille → sous-onglet « Création de compte ».
    */
   createParentAccounts?: boolean;
+  /**
+   * ⭐ 2026-12-29 — SANTÉ & SPORT (étape 5 du wizard) — aptitude sportive EPS
+   * et données médicales. Tout est optionnel (étape non bloquante).
+   * Le backend POST /students/pre-register accepte ces champs tels quels.
+   */
+  sportAptitude?: 'APTE' | 'INAPTE' | null;
+  sportAptitudeComment?: string | null;
+  medical?: {
+    bloodType?: string;
+    allergies?: string[];
+    chronicConditions?: string[];
+    medications?: string[];
+    emergencyContactName?: string;
+    emergencyContactPhone?: string;
+    notes?: string;
+  };
 }
 
 interface StudentEnrollmentFormProps {
@@ -149,6 +170,36 @@ export default function StudentEnrollmentForm({
     classId: initialData?.classId || '',
     enrollmentType: (initialData?.enrollmentType as 'NEW' | 'REPEAT') || 'NEW',
   });
+
+  // ─── ⭐ 2026-12-29 — SANTÉ & SPORT (étape 5) — états du formulaire ───
+  // Tout est optionnel (étape non bloquante). En mode édition, les valeurs
+  // sont pré-remplies via GET /students/:id/medical (effet au montage).
+  // allergies/chronicConditions/medications : saisies « une valeur par
+  // ligne » puis converties en tableau au moment de la soumission.
+  const BLOOD_TYPES = ['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'];
+  const [bloodType, setBloodType] = useState<string>(initialData?.medical?.bloodType || '');
+  const [allergies, setAllergies] = useState<string>(
+    Array.isArray(initialData?.medical?.allergies) ? initialData.medical.allergies.join('\n') : '',
+  );
+  const [chronicConditions, setChronicConditions] = useState<string>(
+    Array.isArray(initialData?.medical?.chronicConditions) ? initialData.medical.chronicConditions.join('\n') : '',
+  );
+  const [medications, setMedications] = useState<string>(
+    Array.isArray(initialData?.medical?.medications) ? initialData.medical.medications.join('\n') : '',
+  );
+  const [emergencyContactName, setEmergencyContactName] = useState<string>(initialData?.medical?.emergencyContactName || '');
+  const [emergencyContactPhone, setEmergencyContactPhone] = useState<string>(initialData?.medical?.emergencyContactPhone || '');
+  const [medicalNotes, setMedicalNotes] = useState<string>(initialData?.medical?.notes || '');
+  // Aptitude sportive EPS : APTE par défaut (l'élève peut participer) —
+  // le promoteur déclare INAPTE explicitement (motif demandé).
+  const [sportAptitude, setSportAptitude] = useState<'APTE' | 'INAPTE'>(
+    initialData?.sportAptitude === 'INAPTE' ? 'INAPTE' : 'APTE',
+  );
+  const [sportAptitudeComment, setSportAptitudeComment] = useState<string>(initialData?.sportAptitudeComment || '');
+
+  /** Lignes non vides d'une textarea « une valeur par ligne » → array filtré. */
+  const splitLines = (v: string): string[] =>
+    String(v || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 
   // Parents — pré-rempli depuis initialData si mode édition
   // ⭐ FIX : inclure l'adresse du guardian (manquait avant)
@@ -282,6 +333,34 @@ export default function StudentEnrollmentForm({
       </div>
     );
   };
+
+  // ─── ⭐ 2026-12-29 — MODE ÉDITION : pré-remplir « Santé & Sport » ───
+  // Un seul fetch au montage (GET /students/:id/medical) — pas de boucle :
+  // le ref medicalLoadedRef empêche toute re-soumission.
+  // medical.emergencyContact (réponse API) → emergencyContactName (formulaire).
+  const medicalLoadedRef = useRef(false);
+  useEffect(() => {
+    if (!isEditMode || !initialData?.studentId || medicalLoadedRef.current) return;
+    medicalLoadedRef.current = true;
+    studentsService.getStudentMedical(initialData.studentId)
+      .then((res: any) => {
+        setBloodType(res?.medical?.bloodType || '');
+        setAllergies(Array.isArray(res?.medical?.allergies) ? res.medical.allergies.join('\n') : '');
+        setChronicConditions(Array.isArray(res?.medical?.chronicConditions) ? res.medical.chronicConditions.join('\n') : '');
+        setMedications(Array.isArray(res?.medical?.medications) ? res.medical.medications.join('\n') : '');
+        // ⭐ Le champ API s'appelle emergencyContact — le formulaire
+        //    l'appelle emergencyContactName.
+        setEmergencyContactName(res?.medical?.emergencyContact || '');
+        setEmergencyContactPhone(res?.medical?.emergencyPhone || '');
+        setMedicalNotes(res?.medical?.notes || '');
+        if (res?.sportAptitude === 'APTE' || res?.sportAptitude === 'INAPTE') setSportAptitude(res.sportAptitude);
+        setSportAptitudeComment(res?.sportAptitudeComment || '');
+      })
+      .catch(() => {
+        // Données médicales optionnelles — pas de blocage du wizard.
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // ─── Chargement des niveaux scolaires depuis /api/academic-classes ───
   // ⭐ On utilise les classes OFFICIELLES (AcademicClass) pour l'inscription.
@@ -456,12 +535,19 @@ export default function StudentEnrollmentForm({
     return true;
   };
 
+  // ⭐ 2026-12-29 — Étape « Santé & Sport » NON BLOQUANTE : tout est
+  //    optionnel (le motif n'est demandé qu'à titre indicatif pour INAPTE).
+  const validateStep5 = () => {
+    return true;
+  };
+
   const handleNext = () => {
     setError(null);
     if (step === 1 && !validateStep1()) return;
     if (step === 3 && !validateStep3()) return;
     if (step === 4 && !validateStep4()) return;
-    setStep(s => Math.min(5, s + 1));
+    if (step === 5 && !validateStep5()) return;
+    setStep(s => Math.min(6, s + 1));
   };
 
   const handleBack = () => {
@@ -523,6 +609,22 @@ export default function StudentEnrollmentForm({
         // (uniquement en wizard de création — pas en « Modifier l'inscription »,
         // où les comptes parents se gèrent dans Familles → Création de compte)
         createParentAccounts: showParentAccountStep ? createParentAccounts : undefined,
+        // ⭐ 2026-12-29 — SANTÉ & SPORT : aptitude sportive EPS + données
+        // médicales (futur module infirmerie). Tout optionnel ; les
+        // textareas multi-lignes sont convertis en tableaux.
+        sportAptitude,
+        // ⭐ null quand APTE : purge tout ancien motif d'inaptitude si
+        //    l'opérateur repasse INAPTE → APTE (contrat : string|null).
+        sportAptitudeComment: sportAptitude === 'INAPTE' ? (sportAptitudeComment || null) : null,
+        medical: {
+          bloodType: bloodType || undefined,
+          allergies: splitLines(allergies),
+          chronicConditions: splitLines(chronicConditions),
+          medications: splitLines(medications),
+          emergencyContactName: emergencyContactName || undefined,
+          emergencyContactPhone: emergencyContactPhone || undefined,
+          notes: medicalNotes || undefined,
+        },
       });
     } catch (err: any) {
       setError(err.message || "Erreur lors de l'inscription");
@@ -580,13 +682,17 @@ export default function StudentEnrollmentForm({
   // enregistrés par le backend) — même règle partout (étape 3, récap, submit).
   const completeGuardians = guardians.filter(g => g.firstName?.trim() && g.lastName?.trim());
 
+  // ⭐ 2026-12-29 — Nouvelle étape « Santé & Sport » insérée entre « Classe »
+  //    et « Validation » (Validation devient l'étape 6).
   const steps = [
     { num: 1, label: 'Identité' },
     { num: 2, label: 'Photo' },
     { num: 3, label: 'Parents' },
     { num: 4, label: 'Classe' },
-    { num: 5, label: 'Validation' },
+    { num: 5, label: 'Santé & Sport' },
+    { num: 6, label: 'Validation' },
   ];
+  const LAST_STEP = 6;
 
   return (
     <div className="space-y-6">
@@ -598,7 +704,7 @@ export default function StudentEnrollmentForm({
               {step > num ? <CheckCircle className="w-4 h-4" /> : num}
             </div>
             <span className="ml-1 sm:ml-2 text-xs sm:text-sm font-medium">{label}</span>
-            {num < 5 && <div className="w-2 sm:w-3 h-0.5 bg-gray-200 ml-1" />}
+            {num < LAST_STEP && <div className="w-2 sm:w-3 h-0.5 bg-gray-200 ml-1" />}
           </div>
         ))}
       </div>
@@ -991,8 +1097,137 @@ export default function StudentEnrollmentForm({
         </div>
       )}
 
-      {/* ─── Étape 5 : Validation ─── */}
+      {/* ─── ⭐ 2026-12-29 Étape 5 : Santé & Sport ─── */}
       {step === 5 && (
+        <div className="space-y-5">
+          {/* Note discrète — usage des données */}
+          <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 text-slate-400 mt-0.5 flex-shrink-0" />
+            <p className="text-xs text-slate-500 leading-relaxed">
+              Ces informations serviront au suivi médical (infirmerie) et conditionnent la
+              participation aux activités sportives (EPS). Un élève déclaré inapte ne sera
+              pas noté en EPS.
+            </p>
+          </div>
+
+          {/* Section : Données médicales */}
+          <div className="rounded-lg border border-slate-200 overflow-hidden">
+            <div className="px-4 py-2 bg-slate-100 border-b border-slate-200">
+              <h4 className="text-sm font-semibold text-slate-700">Données médicales</h4>
+            </div>
+            <div className="p-4 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Groupe sanguin</label>
+                  <select value={bloodType} onChange={e => setBloodType(e.target.value)}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    <option value="">— Non renseigné —</option>
+                    {BLOOD_TYPES.map(bt => <option key={bt} value={bt}>{bt}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Nom du contact d'urgence</label>
+                  <input type="text" value={emergencyContactName} onChange={e => setEmergencyContactName(e.target.value)}
+                    placeholder="Ex: M. KOFFI Emmanuel (père)"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Téléphone du contact d'urgence</label>
+                  <input type="tel" value={emergencyContactPhone} onChange={e => setEmergencyContactPhone(e.target.value)}
+                    placeholder="Ex: +229 97 00 00 00"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                </div>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Allergies <span className="text-gray-400 font-normal">(une valeur par ligne)</span>
+                </label>
+                <textarea value={allergies} onChange={e => setAllergies(e.target.value)} rows={2}
+                  placeholder={'Ex :\nArachide\nPénicilline'}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Maladies chroniques <span className="text-gray-400 font-normal">(une valeur par ligne)</span>
+                </label>
+                <textarea value={chronicConditions} onChange={e => setChronicConditions(e.target.value)} rows={2}
+                  placeholder={'Ex :\nAsthme\nDrépanocytose'}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Traitements en cours <span className="text-gray-400 font-normal">(une valeur par ligne)</span>
+                </label>
+                <textarea value={medications} onChange={e => setMedications(e.target.value)} rows={2}
+                  placeholder={'Ex :\nVentoline'}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Observations</label>
+                <textarea value={medicalNotes} onChange={e => setMedicalNotes(e.target.value)} rows={2}
+                  placeholder="Observations complémentaires pour l'infirmerie..."
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              </div>
+            </div>
+          </div>
+
+          {/* Section : Aptitude sportive (EPS) */}
+          <div className="rounded-lg border border-slate-200 overflow-hidden">
+            <div className="px-4 py-2 bg-slate-100 border-b border-slate-200">
+              <h4 className="text-sm font-semibold text-slate-700">Aptitude sportive (EPS)</h4>
+            </div>
+            <div className="p-4 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setSportAptitude('APTE')}
+                  className={`text-left p-3 rounded-lg border transition-all ${
+                    sportAptitude === 'APTE'
+                      ? 'border-emerald-500 bg-emerald-50 ring-2 ring-emerald-200'
+                      : 'border-slate-200 bg-white hover:border-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 mb-1">
+                    <div className={`w-4 h-4 rounded-full border-2 ${sportAptitude === 'APTE' ? 'border-emerald-600 bg-emerald-600' : 'border-slate-300'}`} />
+                    <span className="text-sm font-semibold text-slate-900">APTE</span>
+                  </div>
+                  <p className="text-xs text-slate-500 ml-6">L'élève peut participer aux activités sportives et être noté en EPS.</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSportAptitude('INAPTE')}
+                  className={`text-left p-3 rounded-lg border transition-all ${
+                    sportAptitude === 'INAPTE'
+                      ? 'border-red-500 bg-red-50 ring-2 ring-red-200'
+                      : 'border-slate-200 bg-white hover:border-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 mb-1">
+                    <div className={`w-4 h-4 rounded-full border-2 ${sportAptitude === 'INAPTE' ? 'border-red-600 bg-red-600' : 'border-slate-300'}`} />
+                    <span className="text-sm font-semibold text-slate-900">INAPTE</span>
+                  </div>
+                  <p className="text-xs text-slate-500 ml-6">L'élève ne sera pas noté en EPS (dispense médicale).</p>
+                </button>
+              </div>
+              {sportAptitude === 'INAPTE' && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Motif / précisions <span className="text-gray-400 font-normal">(certificat médical, durée…)</span>
+                  </label>
+                  <textarea value={sportAptitudeComment} onChange={e => setSportAptitudeComment(e.target.value)} rows={2}
+                    placeholder="Ex : inapte partielle au certificat médical du 12/09/2026, durée 3 mois"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ─── Étape 6 : Validation ─── */}
+      {step === 6 && (
         <div className="space-y-4">
           <h3 className="font-semibold text-gray-800">Récapitulatif</h3>
           {/* ⭐ 2026-11-17 — anti-doublon temps réel (rappel avant validation) */}
@@ -1035,6 +1270,25 @@ export default function StudentEnrollmentForm({
               </span>
             </div>
             )}
+            {/* ⭐ 2026-12-29 — Santé & Sport (récap) */}
+            <div className="flex justify-between">
+              <span className="text-gray-500">Aptitude sportive (EPS):</span>
+              <span className={`font-medium ${sportAptitude === 'INAPTE' ? 'text-red-700' : 'text-emerald-700'}`}>
+                {sportAptitude}{sportAptitude === 'INAPTE' && sportAptitudeComment ? ` — ${sportAptitudeComment}` : ''}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-gray-500">Données médicales:</span>
+              <span className="font-medium">
+                {[
+                  bloodType ? `Groupe sanguin ${bloodType}` : '',
+                  splitLines(allergies).length ? `${splitLines(allergies).length} allergie(s)` : '',
+                  splitLines(chronicConditions).length ? `${splitLines(chronicConditions).length} maladie(s) chronique(s)` : '',
+                  splitLines(medications).length ? `${splitLines(medications).length} traitement(s)` : '',
+                  (emergencyContactName || emergencyContactPhone) ? 'Contact d\'urgence renseigné' : '',
+                ].filter(Boolean).join(' · ') || 'Non renseignées'}
+              </span>
+            </div>
           </div>
         </div>
       )}
@@ -1052,7 +1306,7 @@ export default function StudentEnrollmentForm({
               ici sans poursuivre inutilement. Toutes les données du
               formulaire (celles des étapes déjà vues ET celles pré-remplies
               des étapes restantes) sont enregistrées en l'état. */}
-          {isEditMode && step < 5 && (
+          {isEditMode && step < LAST_STEP && (
             <button
               onClick={handleSubmit}
               disabled={isSubmitting}
@@ -1063,7 +1317,7 @@ export default function StudentEnrollmentForm({
               Terminer à cette étape
             </button>
           )}
-          {step < 5 ? (
+          {step < LAST_STEP ? (
             <button onClick={handleNext}
               className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-medium transition">
               Suivant →

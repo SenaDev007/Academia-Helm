@@ -2352,6 +2352,15 @@ model Student {
   ///    élèves de 6e vers la plateforme gouvernementale.
   ///    Format : 13 chiffres (ex: 1130424010714).
   educMasterMatricule          String?                       @map("educ_master_matricule")
+  /// ⭐ 2026-12-29 — Aptitude sportive de l'élève (étape « Santé & Sport » de
+  ///    l'inscription/admission — demande promoteur). 'APTE' | 'INAPTE'
+  ///    (null = non renseigné → traité comme APTE). Un élève INAPTE ne peut
+  ///    pas recevoir de note en EPS : les cellules EPS affichent « INAPTE »
+  ///    en rouge partout (saisie, validation, déverrouillage, rattrapage,
+  ///    registre, bulletin) et l'EPS est exclue de ses moyennes générales.
+  sportAptitude                String?
+  sportAptitudeComment         String?
+  sportAptitudeDate            DateTime?
   enrollmentYear               Int?
   photoUrl                     String?
   address                      String?
@@ -4790,6 +4799,13 @@ model Admission {
   //   isNewStudent = true  → frais d'INSCRIPTION (première inscription)
   //   isNewStudent = false → frais de RÉINSCRIPTION (élève déjà dans l'école)
   isNewStudent Boolean @default(true)
+
+  // ─── Données médicales & aptitude sportive (⭐ 2026-12-29 étape « Santé & Sport ») ───
+  // Les détails médicaux (groupe sanguin, allergies, traitements, contact
+  // d'urgence…) sont stockés dans `metadata.medical` et convertis vers
+  // MedicalRecord lors de la conversion admission → élève.
+  sportAptitude        String?
+  sportAptitudeComment String?
 
   // ─── Responsable légal (Phase 1) ─────────────────────────────────────────
   mainGuardianName         String?

@@ -45,6 +45,8 @@ import { translatePeriodName, getLabels } from '@/lib/exam-anglophone-config';
 import { translateClassName } from '@/lib/pedagogy/class-name-en';
 import { cn } from '@/lib/utils';
 import { GradingSheet, type GroupedEvaluation } from '@/components/exams/GradingSheet';
+// ⭐ 2026-12-29 — SANTÉ & SPORT : détection de la matière EPS (badge INAPTE).
+import { isEpsSubject } from '@/lib/eps';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -411,6 +413,11 @@ export default function GradesPage() {
     return (
       <GradingSheet
         group={selectedGroup}
+        // ⭐ 2026-12-29 — SANTÉ & SPORT : la session contient-elle une EPS ?
+        //    (calculée via isEpsSubject sur les matières de la session —
+        //    un élève INAPTE affichera « INAPTE » en rouge sur sa cellule EPS ;
+        //    la détection fine PAR MATIÈRE est refaite dans GradingSheet)
+        isEpsEvaluation={selectedGroup.subjects.some((s) => isEpsSubject(s))}
         isMaternelle={isMaternelle}
         isPrimaire={isPrimaire}
         isSecondaire={isSecondaire}

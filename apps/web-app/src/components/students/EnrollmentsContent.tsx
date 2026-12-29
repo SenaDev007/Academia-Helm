@@ -347,6 +347,14 @@ export default function EnrollmentsContent() {
       academicClassId: data.classId || undefined,
       // ⭐ enrollmentType : 'NEW' (frais INSCRIPTION) ou 'REPEAT' (frais RÉINSCRIPTION)
       enrollmentType: data.enrollmentType,
+      // ⭐ 2026-12-29 — SANTÉ & SPORT (étape « Santé & Sport » du wizard) :
+      //    aptitude sportive EPS (APTE/INAPTE) + données médicales transmises
+      //    tels quels au backend (POST /students/pre-register) — tout
+      //    optionnel, aucune valeur ne doit être perdue entre le wizard,
+      //    ce handler et l'API.
+      ...(data.sportAptitude !== undefined ? { sportAptitude: data.sportAptitude } : {}),
+      ...(data.sportAptitudeComment !== undefined ? { sportAptitudeComment: data.sportAptitudeComment } : {}),
+      ...(data.medical ? { medical: data.medical } : {}),
       // ⭐ 2026-11-17 — ANTI-DOUBLON : true UNIQUEMENT après confirmation
       //    explicite de l'opérateur sur la liste d'homonymes (modal de
       //    conflit) — le garde-fou serveur reste actif sinon.
@@ -2192,6 +2200,9 @@ export default function EnrollmentsContent() {
             // Familles → sous-onglet « Création de compte ».
             showParentAccountStep={false}
             initialData={{
+              // ⭐ 2026-12-29 — id de l'élève : permet au wizard de pré-remplir
+              //    l'étape « Santé & Sport » via GET /students/:id/medical.
+              studentId: editEnrollment.student.id,
               firstName: editEnrollment.student.firstName || '',
               lastName: editEnrollment.student.lastName || '',
               gender: (editEnrollment.student.gender as any) || '',
@@ -2235,6 +2246,23 @@ export default function EnrollmentsContent() {
                   address: data.student.address || undefined,
                   // ⚠️ PAS de photoUrl ici — la photo est uploadée via uploadPhoto (endpoint dédié)
                 });
+                // ⭐ 2026-12-29 — SANTÉ & SPORT (mode édition) : l'aptitude
+                //    sportive EPS et les données médicales passent par le
+                //    endpoint dédié PUT /students/:id/medical (même forme de
+                //    payload que la création — aucune donnée perdue). En cas
+                //    d'échec : erreur explicite (pas d'avalaison silencieuse).
+                if (data.sportAptitude !== undefined || data.medical) {
+                  try {
+                    await studentsService.updateStudentMedical(editEnrollment.student.id, {
+                      ...(data.sportAptitude !== undefined ? { sportAptitude: data.sportAptitude } : {}),
+                      ...(data.sportAptitudeComment !== undefined ? { sportAptitudeComment: data.sportAptitudeComment } : {}),
+                      ...(data.medical ? { medical: data.medical } : {}),
+                    });
+                  } catch (medicalErr: any) {
+                    console.error('updateStudentMedical failed:', medicalErr?.message);
+                    throw new Error(`Échec de l'enregistrement Santé & Sport: ${medicalErr?.message || 'Erreur inconnue'}`);
+                  }
+                }
                 // Photo — 3 cas distincts (⭐ FIX 2026-09-23 « photo impossible à supprimer ») :
                 //   1. SUPPRIMÉE par l'utilisateur (bouton ✕ du formulaire → photoUrl '')
                 //      alors qu'une photo existait → DELETE côté serveur.

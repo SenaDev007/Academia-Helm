@@ -1,4 +1,4 @@
-import { IsString, IsOptional, IsIn, IsDateString, IsBoolean, IsNumber, Matches } from 'class-validator';
+import { IsString, IsOptional, IsIn, IsDateString, IsBoolean, IsNumber, Matches, IsArray } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ValidBeninPhone } from '../../common/validators/phone.validator';
 
@@ -103,6 +103,46 @@ export class CreateAdmissionDto {
   // ─── Divers ──────────────────────────────────────────────────────────────
   @IsOptional() @IsString()
   notes?: string;
+
+  // ─── ⭐ 2026-12-29 Données médicales & aptitude sportive (étape « Santé & Sport ») ───
+  // L'aptitude est persistée sur Admission.sportAptitude ; les détails
+  // médicaux vont dans Admission.metadata.medical et sont convertis vers
+  // MedicalRecord lors de la conversion admission → élève.
+  @IsOptional() @IsIn(['APTE', 'INAPTE'])
+  sportAptitude?: string;
+
+  /** Motif d'inaptitude (certificat médical, durée…). */
+  @IsOptional() @IsString()
+  sportAptitudeComment?: string;
+
+  /** Groupe sanguin (A+, A-, B+, B-, AB+, AB-, O+, O-). */
+  @IsOptional() @IsString()
+  bloodType?: string;
+
+  @IsOptional() @IsArray()
+  @IsString({ each: true })
+  allergies?: string[];
+
+  /** Maladies chroniques / connues (asthme, drépanocytose…). */
+  @IsOptional() @IsArray()
+  @IsString({ each: true })
+  chronicConditions?: string[];
+
+  /** Traitements en cours. */
+  @IsOptional() @IsArray()
+  @IsString({ each: true })
+  medications?: string[];
+
+  /** Personne à contacter en cas d'urgence. */
+  @IsOptional() @IsString()
+  emergencyContactName?: string;
+
+  @IsOptional() @IsString()
+  emergencyContactPhone?: string;
+
+  /** Observations médicales libres. */
+  @IsOptional() @IsString()
+  medicalNotes?: string;
 
   /** Frontend peut envoyer tenantId — ignoré (résolu server-side) */
   @IsOptional() @IsString()

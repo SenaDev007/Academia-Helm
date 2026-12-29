@@ -15,6 +15,7 @@ import { MatriculeService } from './services/matricule.service';
 import { AccessScope } from '../common/context/access-scope.service';
 import { levelWhere, studentTrackRelation, assertLevelInScope } from '../common/context/scope-where';
 import { resolveSchoolLevelFilter } from '../common/context/resolve-school-level';
+import { normalizeSportAptitude } from '../common/utils/eps-subject.util';
 import { PublicVerificationService } from './services/public-verification.service';
 import { StudentCountVerifierService } from '../billing/services/student-count-verifier.service';
 // ⭐ PERF 2026-12 — compression serveur des photos (plainte « chargement > minutes ») :
@@ -448,6 +449,9 @@ export class StudentsPrismaService {
       currentAcademicYearId?: string;
       // ⭐ 2026-10-01 — Numéro Educmaster (requis pour l'export des 6e vers MEMP)
       educMasterMatricule?: string | null;
+      // ⭐ 2026-12-29 — Étape « Santé & Sport » : aptitude sportive
+      sportAptitude?: string | null;
+      sportAptitudeComment?: string | null;
     },
     scope?: AccessScope | null,
   ) {
@@ -488,6 +492,13 @@ export class StudentsPrismaService {
       safeData.dateOfBirth = new Date(safeData.dateOfBirth);
     }
 
+    // ⭐ 2026-12-29 — Aptitude sportive : normalisation + horodatage à chaque
+    // changement de valeur (étape « Santé & Sport »).
+    if (safeData.sportAptitude !== undefined) {
+      safeData.sportAptitude = normalizeSportAptitude(safeData.sportAptitude);
+      safeData.sportAptitudeDate = safeData.sportAptitude ? new Date() : null;
+    }
+
     const updated = await this.prisma.student.update({
       where: { id },
       data: safeData,
@@ -500,6 +511,117 @@ export class StudentsPrismaService {
       this.publicVerificationService.deactivateTokensForStudent(id).catch(() => {});
     }
     return updated;
+  }
+
+  /**
+   * ⭐ 2026-12-29 — Données médicales + aptitude sportive d'un élève
+   * (étape « Santé & Sport » de l'inscription/admission). Le MedicalRecord
+   * est lu sur l'année académique courante de l'élève (pattern 1/an).
+   */
+  async getStudentMedical(id: string, tenantId: string, scope?: AccessScope | null) {
+    await this.findStudentById(id, tenantId, scope);
+    const fresh = await this.prisma.student.findUnique({
+      where: { id },
+      select: {
+        academicYearId: true,
+        sportAptitude: true,
+        sportAptitudeComment: true,
+        sportAptitudeDate: true,
+      },
+    });
+    if (!fresh) throw new NotFoundException('Élève introuvable');
+    const medical = await this.prisma.medicalRecord.findFirst({
+      where: { tenantId, studentId: id, academicYearId: fresh.academicYearId },
+    });
+    return {
+      sportAptitude: fresh.sportAptitude ?? null,
+      sportAptitudeComment: fresh.sportAptitudeComment ?? null,
+      sportAptitudeDate: fresh.sportAptitudeDate ?? null,
+      medical: medical ?? null,
+    };
+  }
+
+  /**
+   * ⭐ 2026-12-29 — Mise à jour des données médicales + de l'aptitude sportive
+   * (post-inscription — fiche élève, onglet Médical). Mise à jour partielle :
+   * seuls les champs fournis sont modifiés. L'aptitude est horodatée à chaque
+   * changement et son motif est purgé si l'élève redevient APTE sans nouveau
+   * motif fourni.
+   */
+  async updateStudentMedical(
+    id: string,
+    tenantId: string,
+    data: {
+      sportAptitude?: string | null;
+      sportAptitudeComment?: string | null;
+      medical?: {
+        bloodType?: string | null;
+        allergies?: string[] | null;
+        chronicConditions?: string[] | null;
+        medications?: string[] | null;
+        emergencyContactName?: string | null;
+        emergencyContactPhone?: string | null;
+        notes?: string | null;
+      };
+    },
+    scope?: AccessScope | null,
+  ) {
+    const student = await this.findStudentById(id, tenantId, scope);
+    const fresh = await this.prisma.student.findUnique({
+      where: { id },
+      select: { academicYearId: true },
+    });
+    if (!fresh) throw new NotFoundException('Élève introuvable');
+    void student;
+
+    const studentUpdate: any = {};
+    if (data.sportAptitude !== undefined) {
+      const apt = normalizeSportAptitude(data.sportAptitude);
+      studentUpdate.sportAptitude = apt;
+      studentUpdate.sportAptitudeDate = apt ? new Date() : null;
+      if (apt !== 'INAPTE' && data.sportAptitudeComment === undefined) {
+        // Retour à APTE / non renseigné → purge du motif d'inaptitude
+        studentUpdate.sportAptitudeComment = null;
+      }
+    }
+    if (data.sportAptitudeComment !== undefined) {
+      studentUpdate.sportAptitudeComment = data.sportAptitudeComment;
+    }
+    if (Object.keys(studentUpdate).length > 0) {
+      await this.prisma.student.update({ where: { id }, data: studentUpdate });
+    }
+
+    if (data.medical) {
+      const m = data.medical;
+      const recordData: any = {};
+      if (m.bloodType !== undefined) recordData.bloodType = m.bloodType || null;
+      if (m.allergies !== undefined) recordData.allergies = m.allergies ?? [];
+      if (m.chronicConditions !== undefined) recordData.chronicConditions = m.chronicConditions ?? [];
+      if (m.medications !== undefined) recordData.medications = m.medications ?? [];
+      if (m.emergencyContactName !== undefined) recordData.emergencyContact = m.emergencyContactName || null;
+      if (m.emergencyContactPhone !== undefined) recordData.emergencyPhone = m.emergencyContactPhone || null;
+      if (m.notes !== undefined) recordData.notes = m.notes || null;
+      if (Object.keys(recordData).length > 0) {
+        await this.prisma.medicalRecord.upsert({
+          where: {
+            tenantId_academicYearId_studentId: {
+              tenantId,
+              academicYearId: fresh.academicYearId,
+              studentId: id,
+            },
+          },
+          update: recordData,
+          create: {
+            tenantId,
+            academicYearId: fresh.academicYearId,
+            studentId: id,
+            ...recordData,
+          },
+        });
+      }
+    }
+
+    return this.getStudentMedical(id, tenantId, scope);
   }
 
   /**

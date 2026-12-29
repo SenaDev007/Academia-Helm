@@ -10,6 +10,7 @@
 
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../../../database/prisma.service';
+import { isEpsSubject, isSportInapte } from '../../../common/utils/eps-subject.util';
 
 @Injectable()
 export class GradesService {
@@ -102,7 +103,10 @@ export class GradesService {
   async bulkSave(tenantId: string, academicYearId: string, evaluationId: string, grades: any[]) {
     const evaluation = await this.prisma.evaluation.findFirst({
       where: { id: evaluationId, tenantId },
-      include: { class: { select: { id: true, schoolLevelId: true } } },
+      include: {
+        class: { select: { id: true, schoolLevelId: true } },
+        subject: { select: { code: true, name: true, abbreviation: true } },
+      },
     });
 
     if (!evaluation) throw new NotFoundException('Evaluation not found');
@@ -128,9 +132,17 @@ export class GradesService {
     const studentIds = grades.map((g) => g.studentId).filter(Boolean);
     const validStudents = await this.prisma.student.findMany({
       where: { id: { in: studentIds } },
-      select: { id: true },
+      select: { id: true, sportAptitude: true },
     });
     const validStudentIds = new Set(validStudents.map((s) => s.id));
+
+    // ⭐ 2026-12-29 — Élève INAPTE au sport : aucune note EPS ne doit être
+    // enregistrée (le frontend masque la saisie ; le serveur protège aussi
+    // contre un client obsolète — les lignes EPS d'un inapte sont ignorées).
+    const epsEvaluation = isEpsSubject((evaluation as any).subject);
+    const inapteStudentIds = new Set(
+      validStudents.filter((s: any) => isSportInapte(s.sportAptitude)).map((s: any) => s.id),
+    );
 
     // On utilise une transaction pour tout mettre à jour d'un coup
     // ⭐ 2026-12-10 — Dégradation propre : si la colonne absenceType n'existe
@@ -191,7 +203,10 @@ export class GradesService {
       });
     };
 
-    const eligible = grades.filter((g) => validStudentIds.has(g.studentId)); // Skip invalid students
+    const eligible = grades.filter((g) =>
+      validStudentIds.has(g.studentId) &&
+      !(epsEvaluation && inapteStudentIds.has(g.studentId)),
+    ); // Skip invalid students + EPS d'un élève inapte au sport
     try {
       return await this.prisma.$transaction(eligible.map((g) => buildUpsert(g, true)));
     } catch (e) {
@@ -301,6 +316,9 @@ export class GradesService {
         studentName: `${student.lastName} ${student.firstName}`.trim(),
         matricule: student.matricule ?? null,
         gender: student.gender ?? null,
+        // ⭐ 2026-12-29 — Aptitude sportive ('APTE'|'INAPTE'|null) — la fiche
+        // de saisie affiche « INAPTE » en rouge sur l'EPS d'un élève inapte.
+        sportAptitude: (student as any).sportAptitude ?? null,
         birthDate: student.dateOfBirth ?? null,   // ⭐ V10h — âge du Report Book EN
         score: grade?.score ?? null,
         cm,
@@ -480,6 +498,9 @@ export class GradesService {
           studentName: `${student.lastName} ${student.firstName}`.trim(),
           matricule: student.matricule ?? null,
           gender: student.gender ?? null,
+          // ⭐ 2026-12-29 — Aptitude sportive ('APTE'|'INAPTE'|null) — registre,
+          // bulletins et mobile affichent « INAPTE » en rouge sur l'EPS.
+          sportAptitude: (student as any).sportAptitude ?? null,
           birthDate: student.dateOfBirth ?? null,
           score: grade?.score ?? null,
           cm,

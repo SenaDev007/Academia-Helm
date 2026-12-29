@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'exams_repository.dart';
+import 'eps_subject.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Repository PDF du module Examens — Procès-verbal & Statistiques.
@@ -46,6 +47,9 @@ class PdfGradeRow {
   final String? gender; // 'M' | 'F' | null
   final num? score;
   final bool isAbsent;
+  /// ⭐ 2026-12-29 — Santé & Sport : aptitude sportive ('APTE'|'INAPTE'|null)
+  /// — l'EPS des élèves INAPTE est exclue des agrégats PV/statistiques.
+  final String? sportAptitude;
 
   const PdfGradeRow({
     required this.studentId,
@@ -54,6 +58,7 @@ class PdfGradeRow {
     this.gender,
     this.score,
     this.isAbsent = false,
+    this.sportAptitude,
   });
 
   factory PdfGradeRow.fromJson(Map<String, dynamic> json) {
@@ -66,6 +71,7 @@ class PdfGradeRow {
       gender: normalizeGender(student['gender'] ?? json['gender']),
       score: json['score'] == null ? null : _num(json['score']),
       isAbsent: json['isAbsent'] == true,
+      sportAptitude: _str(json['sportAptitude'] ?? student['sportAptitude']),
     );
   }
 
@@ -406,6 +412,19 @@ class ExamsPdfRepository {
     final Map<String, Map<String, _ScoreAcc>> accum = <String, Map<String, _ScoreAcc>>{};
     final Map<String, Map<String, _EnComponents>> enAccum = <String, Map<String, _EnComponents>>{};
 
+    // ⭐ 2026-12-29 — Santé & Sport : matières EPS présentes dans la
+    //    sélection → les élèves INAPTE en ont une note traitée comme nulle
+    //    (EPS exclue de leurs totaux/moyennes/rangs — pattern isAbsent).
+    final Set<String> epsSubjectIds = <String>{
+      for (final ExamEvaluation ev in filtered)
+        if (isEpsSubject(
+          code: ev.subjectCode,
+          name: ev.subjectName,
+          abbreviation: ev.subjectAbbreviation,
+        ))
+          ev.subjectId!,
+    };
+
     for (final ExamEvaluation ev in filtered) {
       final String sid = ev.subjectId!;
       for (final PdfGradeRow g in sheets[ev.id] ?? const <PdfGradeRow>[]) {
@@ -422,7 +441,9 @@ class ExamsPdfRepository {
         );
         accum.putIfAbsent(g.studentId, () => <String, _ScoreAcc>{});
         enAccum.putIfAbsent(g.studentId, () => <String, _EnComponents>{});
-        final num? score = g.isAbsent ? null : g.score;
+        final bool epsInapte =
+            epsSubjectIds.contains(sid) && isSportInapte(g.sportAptitude);
+        final num? score = (g.isAbsent || epsInapte) ? null : g.score;
         if (mode == 'evaluation') {
           // 1 seule évaluation → note telle quelle (absent → null).
           st.subjectScores[sid] = score;
@@ -540,10 +561,24 @@ class ExamsPdfRepository {
     ]);
 
     // Notes regroupées par matière (toutes les évaluations de la matière).
+    // ⭐ 2026-12-29 — Santé & Sport : notes EPS des élèves INAPTE écartées
+    //    dès le regroupement (aucune statistique PV ne les compte).
+    final Set<String> epsSubjectIds = <String>{
+      for (final ExamEvaluation ev in filtered)
+        if (isEpsSubject(
+          code: ev.subjectCode,
+          name: ev.subjectName,
+          abbreviation: ev.subjectAbbreviation,
+        ))
+          ev.subjectId!,
+    };
     final Map<String, List<PdfGradeRow>> bySubject = <String, List<PdfGradeRow>>{};
     for (final ExamEvaluation ev in filtered) {
       final String sid = ev.subjectId!;
-      bySubject.putIfAbsent(sid, () => <PdfGradeRow>[]).addAll(sheets[ev.id] ?? const <PdfGradeRow>[]);
+      final Iterable<PdfGradeRow> rows = (sheets[ev.id] ?? const <PdfGradeRow>[])
+          .where((PdfGradeRow g) =>
+              !(epsSubjectIds.contains(sid) && isSportInapte(g.sportAptitude)));
+      bySubject.putIfAbsent(sid, () => <PdfGradeRow>[]).addAll(rows);
     }
 
     // Élèves distincts avec au moins une note valide (effectif global).

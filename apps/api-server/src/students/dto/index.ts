@@ -6,7 +6,8 @@ export * from './update-admission.dto';
 export * from './update-card-design.dto';
 
 // New DTOs for Prisma controller endpoints
-import { IsString, IsOptional, IsDateString, IsIn, IsUUID, IsBoolean, IsArray, ArrayMinSize, ArrayMaxSize } from 'class-validator';
+import { IsString, IsOptional, IsDateString, IsIn, IsUUID, IsBoolean, IsArray, ArrayMinSize, ArrayMaxSize, ValidateNested } from 'class-validator';
+import { Type } from 'class-transformer';
 
 export class CreateStudentPrismaDto {
   @IsString() firstName: string;
@@ -46,6 +47,32 @@ export class UpdateStudentPrismaDto {
   @IsOptional() @IsUUID() currentAcademicYearId?: string;
   /** Frontend may send tenantId — ignored */
   @IsOptional() @IsString() tenantId?: string;
+
+  /** ⭐ 2026-12-29 — Aptitude sportive ('APTE'|'INAPTE') — étape « Santé & Sport »
+   *  de l'inscription. Un élève INAPTE ne sera pas noté en EPS. */
+  @IsOptional() @IsIn(['APTE', 'INAPTE']) sportAptitude?: string;
+  /** Motif d'inaptitude (certificat médical…) — purgé au retour à APTE sans nouveau motif. */
+  @IsOptional() @IsString() sportAptitudeComment?: string;
+}
+
+/** ⭐ 2026-12-29 — Données médicales de l'élève (étape « Santé & Sport » ;
+ *  serviront au futur module infirmerie). Stockées dans MedicalRecord. */
+export class StudentMedicalDataDto {
+  @IsOptional() @IsString() bloodType?: string;
+  @IsOptional() @IsArray() @IsString({ each: true }) allergies?: string[];
+  @IsOptional() @IsArray() @IsString({ each: true }) chronicConditions?: string[];
+  @IsOptional() @IsArray() @IsString({ each: true }) medications?: string[];
+  @IsOptional() @IsString() emergencyContactName?: string;
+  @IsOptional() @IsString() emergencyContactPhone?: string;
+  @IsOptional() @IsString() notes?: string;
+}
+
+/** PUT /students/:id/medical — mise à jour partielle (tout est optionnel). */
+export class UpdateStudentMedicalDto {
+  @IsOptional() @IsIn(['APTE', 'INAPTE']) sportAptitude?: string;
+  @IsOptional() @IsString() sportAptitudeComment?: string;
+  @IsOptional() @ValidateNested() @Type(() => StudentMedicalDataDto)
+  medical?: StudentMedicalDataDto;
 }
 
 export class EnrollStudentDto {

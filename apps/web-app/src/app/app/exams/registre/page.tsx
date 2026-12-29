@@ -47,6 +47,8 @@ import {
 } from '@/components/exams/GradingSheet';
 import { getMaxScoreForType, translatePeriodName } from '@/lib/exam-anglophone-config';
 import { translateClassName } from '@/lib/pedagogy/class-name-en';
+// ⭐ 2026-12-29 — SANTÉ & SPORT : détection EPS + aptitude sportive (badge INAPTE).
+import { isEpsSubject, isSportInapte } from '@/lib/eps';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { cn } from '@/lib/utils';
@@ -421,6 +423,12 @@ interface SecondaryRegRow {
   studentId: string;
   studentName: string;
   gender?: string | null;
+  /**
+   * ⭐ 2026-12-29 — SANTÉ & SPORT : aptitude sportive ('APTE'|'INAPTE'|null)
+   * renvoyée par l'API — un élève INAPTE affiche « INAPTE » (rouge) sur ses
+   * cellules EPS et son EPS est exclue de ses moyennes (aucune note saisie).
+   */
+  sportAptitude?: string | null;
   // ⭐ 2026-12-10 — Parité absent/malade : absenceType ('ABSENT' | 'SICK')
   notes: Partial<Record<SecondaryNoteKey, { score: number | null; isAbsent: boolean; absenceType?: string | null }>>;
 }
@@ -453,6 +461,8 @@ function computeSubjectModel(
           studentId: student.studentId,
           studentName: student.studentName || 'Inconnu',
           gender: student.gender,
+          // ⭐ 2026-12-29 — SANTÉ & SPORT : aptitude sportive renvoyée par l'API.
+          sportAptitude: student.sportAptitude ?? null,
           notes: {},
         });
       }
@@ -594,6 +604,20 @@ function RegistreSecondaireView({
   const selectedPeriod = periods.find((p) => p.id === selectedPeriodId) || null;
   const selectedClassName = classes.find((c: any) => c.id === selectedClassId)?.name || '';
   const isJunior = isJuniorSecondaryClass(selectedClassName);
+
+  // ⭐ 2026-12-29 — SANTÉ & SPORT : badge « INAPTE » rouge pour la cellule EPS
+  //    d'un élève déclaré inapte (aucune note saisie, moyennes '—', EPS exclue
+  //    de sa moyenne générale — calculs déjà naturels via moyenne null).
+  const epsInapteBadge = (
+    <span
+      className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-red-50 text-red-600 border border-red-200"
+      title="Élève déclaré INAPTE en EPS — non noté, EPS exclue de sa moyenne générale"
+    >
+      INAPTE
+    </span>
+  );
+  const isEpsInapteStudent = (subject: { id?: string; name?: string } | null | undefined, sportAptitude?: string | null) =>
+    !!subject && isEpsSubject(subject) && isSportInapte(sportAptitude);
 
   // ── Type de vue : par matière (lignes = élèves) ou par élève (lignes = matières) ──
   const [viewMode, setViewMode] = useState<'matiere' | 'eleve'>('matiere');
@@ -741,6 +765,8 @@ function RegistreSecondaireView({
       return {
         subject: s,
         notes: p?.row.notes ?? {},
+        // ⭐ 2026-12-29 — SANTÉ & SPORT : aptitude sportive de l'élève sélectionné.
+        sportAptitude: p?.row.sportAptitude ?? null,
         moyInter: p?.moyInter ?? null,
         moyenne,
         noteCoef,
@@ -1040,6 +1066,9 @@ function RegistreSecondaireView({
                         const rang = model.rankMap.get(row.studentId);
                         const appreciation = computeAppreciationSecondaire(moyenne);
                         const noteCoef = moyenne !== null ? moyenne * coefficient : null;
+                        // ⭐ 2026-12-29 — SANTÉ & SPORT : matière affichée = EPS et
+                        //    élève INAPTE → cellules de notes « INAPTE » (rouge).
+                        const epsInapte = isEpsInapteStudent(selectedSubject, row.sportAptitude);
                         // ⭐ 2026-12-11 — Parité absent/malade sur la ligne (miroir
                         //    saisie/validation) : teinte violet (malade partout) ou
                         //    rouge (absent partout) + badge après le nom.
@@ -1067,6 +1096,14 @@ function RegistreSecondaireView({
                             {/* Notes : INT1, INT2 */}
                             {(['INT1', 'INT2'] as SecondaryNoteKey[]).map((key) => {
                               const n = row.notes[key];
+                              // ⭐ SANTÉ & SPORT : EPS d'un élève INAPTE — « INAPTE » (rouge).
+                              if (epsInapte) {
+                                return (
+                                  <td key={key} className="border border-slate-300 px-2 py-1 text-center bg-red-50/40">
+                                    {epsInapteBadge}
+                                  </td>
+                                );
+                              }
                               return (
                                 <td key={key} className={cn(
                                   'border border-slate-300 px-2 py-1 text-center font-bold',
@@ -1085,6 +1122,14 @@ function RegistreSecondaireView({
                             {/* Notes : DS1, DS2 */}
                             {(['DS1', 'DS2'] as SecondaryNoteKey[]).map((key) => {
                               const n = row.notes[key];
+                              // ⭐ SANTÉ & SPORT : EPS d'un élève INAPTE — « INAPTE » (rouge).
+                              if (epsInapte) {
+                                return (
+                                  <td key={key} className="border border-slate-300 px-2 py-1 text-center bg-red-50/40">
+                                    {epsInapteBadge}
+                                  </td>
+                                );
+                              }
                               return (
                                 <td key={key} className={cn(
                                   'border border-slate-300 px-2 py-1 text-center font-bold',
@@ -1145,6 +1190,9 @@ function RegistreSecondaireView({
                       /* ═══ VUE PAR ÉLÈVE — une ligne par matière ═══ */
                       studentRows.map((r, idx) => {
                         const appreciation = computeAppreciationSecondaire(r.moyenne);
+                        // ⭐ 2026-12-29 — SANTÉ & SPORT : ligne EPS d'un élève INAPTE →
+                        //    cellules de notes « INAPTE » (rouge), moyennes '—'.
+                        const epsInapte = isEpsInapteStudent(r.subject, r.sportAptitude);
                         // ⭐ 2026-12-11 — Parité absent/malade : teinte de ligne
                         //    (malade partout = violet, absent partout = rouge).
                         const presence = secondaryRowPresence(r.notes, ['INT1', 'INT2', 'DS1', 'DS2']);
@@ -1172,6 +1220,14 @@ function RegistreSecondaireView({
                             {/* Notes : INT1, INT2 */}
                             {(['INT1', 'INT2'] as SecondaryNoteKey[]).map((key) => {
                               const n = r.notes[key];
+                              // ⭐ SANTÉ & SPORT : EPS d'un élève INAPTE — « INAPTE » (rouge).
+                              if (epsInapte) {
+                                return (
+                                  <td key={key} className="border border-slate-300 px-2 py-1 text-center bg-red-50/40">
+                                    {epsInapteBadge}
+                                  </td>
+                                );
+                              }
                               return (
                                 <td key={key} className={cn(
                                   'border border-slate-300 px-2 py-1 text-center font-bold',
@@ -1190,6 +1246,14 @@ function RegistreSecondaireView({
                             {/* Notes : DS1, DS2 */}
                             {(['DS1', 'DS2'] as SecondaryNoteKey[]).map((key) => {
                               const n = r.notes[key];
+                              // ⭐ SANTÉ & SPORT : EPS d'un élève INAPTE — « INAPTE » (rouge).
+                              if (epsInapte) {
+                                return (
+                                  <td key={key} className="border border-slate-300 px-2 py-1 text-center bg-red-50/40">
+                                    {epsInapteBadge}
+                                  </td>
+                                );
+                              }
                               return (
                                 <td key={key} className={cn(
                                   'border border-slate-300 px-2 py-1 text-center font-bold',
@@ -1405,6 +1469,11 @@ function RegistreDetailSheet({
   const evalTypeCode = group.evaluationTypeCode || '';
   const maxScore = isEN ? getMaxScoreForType(evalTypeCode, language) : 20;
 
+  // ⭐ 2026-12-29 — SANTÉ & SPORT : cellule EPS d'un élève INAPTE → « INAPTE »
+  //    rouge, exclue des calculs (total, moyenne, rang, seuil — pattern isAbsent).
+  const epsCellLocked = (row: GradeRow, subject?: { id?: string; name?: string; code?: string } | null) =>
+    !!subject && isEpsSubject(subject) && isSportInapte(row.sportAptitude);
+
   const sortedSubjects = useMemo(() => {
     return [...group.subjects].sort((a, b) =>
       getSubjectOrderIndex(a.name, isMaternelle, isPrimaire) -
@@ -1448,6 +1517,8 @@ function RegistreDetailSheet({
                 studentName: student.studentName || 'Inconnu',
                 matricule: student.matricule,
                 gender: student.gender,
+                // ⭐ 2026-12-29 — SANTÉ & SPORT : aptitude sportive renvoyée par l'API.
+                sportAptitude: student.sportAptitude ?? null,
                 scores: {},
                 status: student.status || 'NEW',
               });
@@ -1504,6 +1575,8 @@ function RegistreDetailSheet({
       const hasScore = sortedSubjects.some((subj) => {
         const s = row.scores[subj.id];
         if (!s || s.isAbsent) return false;
+        // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève inapte ne compte pas.
+        if (epsCellLocked(row, subj)) return false;
         return isMaternelle ? !!s.qualitativeCode : (s.cm !== null || s.score !== null);
       });
 
@@ -1521,10 +1594,14 @@ function RegistreDetailSheet({
           // ⭐ Fix 2026-09-25 — seuil de réussite basé sur la MOYENNE ≥ 10
           //    (pas totalGeneral >= 10 × nbMatieres qui était trop strict)
           const totalGeneral = sortedSubjects.reduce((sum, subj) => {
+            // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève inapte exclue du calcul.
+            if (epsCellLocked(row, subj)) return sum;
             const s = row.scores[subj.id];
             return sum + (s && typeof s.score === 'number' && !s.isAbsent ? s.score : 0);
           }, 0);
           const subjectsWithScores = sortedSubjects.filter(subj => {
+            // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève inapte exclue du diviseur.
+            if (epsCellLocked(row, subj)) return false;
             const s = row.scores[subj.id];
             return s && typeof s.score === 'number' && !s.isAbsent;
           }).length;
@@ -1564,6 +1641,8 @@ function RegistreDetailSheet({
       .map((r) => ({
         id: r.studentId,
         total: sortedSubjects.reduce((sum, subj) => {
+          // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève inapte exclue du rang.
+          if (epsCellLocked(r, subj)) return sum;
           const s = r.scores[subj.id];
           if (!s || s.isAbsent) return sum;
           if (isMaternelle) {
@@ -1599,14 +1678,19 @@ function RegistreDetailSheet({
   // Examination /60).
   const enTotalOf = useCallback((row: GradeRow): number =>
     sortedSubjects.reduce((sum, subj) => {
+      // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève inapte exclue (pattern isAbsent).
+      if (epsCellLocked(row, subj)) return sum;
       const s = row.scores[subj.id];
       return sum + (s && typeof s.score === 'number' && !s.isAbsent ? s.score : 0);
     }, 0), [sortedSubjects]);
 
   const enAverageOf = useCallback((row: GradeRow): number | null => {
-    const totalSubjects = sortedSubjects.length;
+    // ⭐ 2026-12-29 — SANTÉ & SPORT : pour un élève inapte, l'EPS est retirée
+    //    du barème (ni le total ni le nombre de matières ne la comptent).
+    const countedSubjects = sortedSubjects.filter((subj) => !epsCellLocked(row, subj));
+    const totalSubjects = countedSubjects.length;
     if (totalSubjects === 0) return null;
-    const hasAnyScore = sortedSubjects.some((subj) => {
+    const hasAnyScore = countedSubjects.some((subj) => {
       const s = row.scores[subj.id];
       return s && typeof s.score === 'number';
     });
@@ -1808,6 +1892,20 @@ function RegistreDetailSheet({
                             {sortedSubjects.map((subject) => {
                               const score = row.scores[subject.id] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, absenceType: null, comment: '' };
                               const t = typeof score.score === 'number' && !score.isAbsent ? score.score : null;
+                              // ⭐ 2026-12-29 — SANTÉ & SPORT : cellule EPS d'un élève INAPTE →
+                              //    badge « INAPTE » rouge (broadsheet EN, lecture seule).
+                              if (epsCellLocked(row, subject)) {
+                                return (
+                                  <td key={subject.id} className="border border-slate-300 px-2 py-1 text-center bg-red-50/40">
+                                    <span
+                                      className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-red-50 text-red-600 border border-red-200"
+                                      title="Élève déclaré INAPTE en EPS — non noté, EPS exclue de sa moyenne générale"
+                                    >
+                                      INAPTE
+                                    </span>
+                                  </td>
+                                );
+                              }
                               return (
                                 <td key={subject.id} className={cn(
                                   'border border-slate-300 px-2 py-1 text-center font-bold',
@@ -1897,6 +1995,8 @@ function RegistreDetailSheet({
                   <tbody>
                     {rows.map((row, idx) => {
                       const totalGeneral = isMaternelle ? null : sortedSubjects.reduce((sum, subj) => {
+                        // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève inapte exclue (pattern isAbsent).
+                        if (epsCellLocked(row, subj)) return sum;
                         const s = row.scores[subj.id];
                         return sum + (s && typeof s.score === 'number' && !s.isAbsent ? s.score : 0);
                       }, 0);
@@ -1905,6 +2005,8 @@ function RegistreDetailSheet({
                       //    (pas totalGeneral >= 10 * nbMatieres)
                       const isAllAbsent = sortedSubjects.every((subj) => row.scores[subj.id]?.isAbsent);
                       const subjectsWithScoresEval = sortedSubjects.filter(subj => {
+                        // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève inapte exclue du diviseur.
+                        if (epsCellLocked(row, subj)) return false;
                         const s = row.scores[subj.id];
                         return s && typeof s.score === 'number' && !s.isAbsent;
                       }).length;
@@ -1927,6 +2029,36 @@ function RegistreDetailSheet({
                           {/* Notes en lecture seule */}
                           {sortedSubjects.map((subject) => {
                             const score = row.scores[subject.id] || { score: null, cm: null, cp: null, qualitativeCode: null, isAbsent: false, comment: '' };
+                            // ⭐ 2026-12-29 — SANTÉ & SPORT : cellule EPS d'un élève INAPTE →
+                            //    badge « INAPTE » rouge, tous formats (TS/S/PS, Note/20, CM/CP/Total).
+                            if (epsCellLocked(row, subject)) {
+                              if (isPrimaire && !isSecondaire && !isMaternelle) {
+                                return (
+                                  <Fragment key={`inapte-${subject.id}`}>
+                                    <td className="border border-slate-300 px-2 py-1 text-center bg-red-50/40">
+                                      <span
+                                        className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-red-50 text-red-600 border border-red-200"
+                                        title="Élève déclaré INAPTE en EPS — non noté, EPS exclue de sa moyenne générale"
+                                      >
+                                        INAPTE
+                                      </span>
+                                    </td>
+                                    <td className="border border-slate-300 px-2 py-1 text-center text-slate-300 bg-red-50/40">—</td>
+                                    <td className="border border-slate-300 px-2 py-1 text-center text-slate-300 bg-red-50/40">—</td>
+                                  </Fragment>
+                                );
+                              }
+                              return (
+                                <td key={subject.id} className="border border-slate-300 px-2 py-1 text-center bg-red-50/40">
+                                  <span
+                                    className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-red-50 text-red-600 border border-red-200"
+                                    title="Élève déclaré INAPTE en EPS — non noté, EPS exclue de sa moyenne générale"
+                                  >
+                                    INAPTE
+                                  </span>
+                                </td>
+                              );
+                            }
                             if (isMaternelle) {
                               return (
                                 <td key={subject.id} className="border border-slate-300 px-2 py-1 text-center">
@@ -1977,6 +2109,8 @@ function RegistreDetailSheet({
                           {/* Moyenne (primaire) = total / nombre de matières évaluées */}
                           {!isMaternelle && !isSecondaire && (() => {
                             const subjectsWithScores = sortedSubjects.filter(subj => {
+                              // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève inapte exclue du diviseur.
+                              if (epsCellLocked(row, subj)) return false;
                               const s = row.scores[subj.id];
                               return s && typeof s.score === 'number' && !s.isAbsent;
                             }).length;
@@ -1996,6 +2130,8 @@ function RegistreDetailSheet({
                           {/* Moyenne (secondaire) = total / nombre de matières évaluées */}
                           {!isMaternelle && isSecondaire && (() => {
                             const subjectsWithScores = sortedSubjects.filter(subj => {
+                              // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève inapte exclue du diviseur.
+                              if (epsCellLocked(row, subj)) return false;
                               const s = row.scores[subj.id];
                               return s && typeof s.score === 'number' && !s.isAbsent;
                             }).length;

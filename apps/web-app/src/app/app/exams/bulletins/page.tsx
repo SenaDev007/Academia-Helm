@@ -83,6 +83,10 @@ import { useAppSessionOptional } from '@/contexts/AppSessionContext';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { enUS as enUSLocale } from 'date-fns/locale';
+// ⭐ 2026-12-29 — SANTÉ & SPORT : détection de la matière EPS + aptitude
+//    sportive (un élève INAPTE n'est pas noté en EPS — badge rouge, EPS
+//    exclue des moyennes/totaux/rangs et du payload PDF).
+import { isEpsSubject, isSportInapte } from '@/lib/eps';
 
 // ─── Pedagogical class ordering ──────────────────────────────────────────────
 const PEDAGOGICAL_ORDER = ['CI', 'CP', 'CE1', 'CE2', 'CM1', 'CM2', '6E', '5E', '4E', '3E', '2NDE', '1ERE', 'TERM'];
@@ -135,6 +139,9 @@ interface SubjectScore {
   noteCoef?: number | null;
   subjectRank?: number | null;
   secHasSlot?: boolean;      // l'élève apparaît dans au moins une fiche de la matière
+  // ⭐ 2026-12-29 — SANTÉ & SPORT : true si la matière est l'EPS et l'élève
+  //    est déclaré INAPTE → « INAPTE » (rouge), non noté, exclu des calculs.
+  isInapte?: boolean;
   // ⭐ 2026-12-10 — Parité absent/malade : absenceType PAR SLOT du bulletin
   //    trimestriel secondaire (INT1/INT2/DS1/DS2) — « MALADE » sur le slot
   //    où l'élève était malade, « ABS » sur un slot simplement vide/absent.
@@ -324,6 +331,8 @@ interface StudentResult {
   studentName: string;
   matricule?: string;
   gender?: string;
+  /** ⭐ 2026-12-29 — SANTÉ & SPORT : aptitude sportive ('APTE'|'INAPTE'|null). */
+  sportAptitude?: string | null;
   birthDate?: string | null;   // ⭐ V10h — pour l'âge du Report Book
   age?: number | null;         // ⭐ V10h — calculé côté front
   subjectScores: Record<string, SubjectScore>;
@@ -425,9 +434,13 @@ async function computeSecondaryPeriodAverages(
   periodEvals.forEach((ev: any) => {
     const subjId = ev.subject?.id;
     if (!subjId) return;
+    // ⭐ 2026-12-29 — SANTÉ & SPORT : les slots EPS d'un élève INAPTE ne
+    //    sont PAS alimentés (l'EPS est exclue de sa moyenne — pattern isAbsent).
+    const isEpsSubjectEval = isEpsSubject(ev.subject);
     const secKey = secondaryNoteKey2(ev.evaluationType?.code, ev.evaluationType?.name);
     if (!secKey) return;
     (gradesByEval.get(ev.id) || []).forEach((g: any) => {
+      if (isEpsSubjectEval && isSportInapte(g.sportAptitude)) return;
       if (!slotsByStudent.has(g.studentId)) slotsByStudent.set(g.studentId, new Map());
       const subjMap = slotsByStudent.get(g.studentId)!;
       if (!subjMap.has(subjId)) subjMap.set(subjId, {});
@@ -880,6 +893,9 @@ function BulletinsContent() {
               studentName: grade.studentName || 'Inconnu',
               matricule: grade.matricule,
               gender: grade.gender,
+              // ⭐ 2026-12-29 — SANTÉ & SPORT : aptitude sportive ('APTE'|'INAPTE'|null)
+              //    portée par chaque ligne de la grille batch.
+              sportAptitude: grade.sportAptitude ?? null,
               birthDate: grade.birthDate ?? null,   // ⭐ V10h — âge du Report Book
               age: ageFromBirthDate(grade.birthDate ?? null),
               subjectScores: {},
@@ -889,6 +905,8 @@ function BulletinsContent() {
             });
           }
           const student = studentMap.get(grade.studentId)!;
+          // ⭐ 2026-12-29 — SANTÉ & SPORT : aptitude revue à chaque ligne (robuste).
+          if (!student.sportAptitude && grade.sportAptitude) student.sportAptitude = grade.sportAptitude;
 
           // ⭐ SECONDAIRE (Bulletin trimestriel) — slots INT1/INT2/DS1/DS2 par
           //    matière : le bulletin consolide les 4 évaluations —
@@ -898,7 +916,11 @@ function BulletinsContent() {
             const existing: SubjectScore = student.subjectScores[subjectId] || {
               score: null, qualitativeCode: null, isAbsent: false, absenceType: null, appreciation: '—',
             };
-            const val = grade.isAbsent
+            // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève INAPTE → flag isInapte,
+            //    aucune valeur de slot, « INAPTE » (rouge), exclu des calculs.
+            const epsInapte = isEpsSubject(ev.subject) && isSportInapte(grade.sportAptitude);
+            if (epsInapte) existing.isInapte = true;
+            const val = (grade.isAbsent || epsInapte)
               ? null
               : (grade.score !== null ? Number(grade.score) : null);
             // ⭐ 2026-12-10 — Parité absent/malade : slot exact (INT1/INT2/DS1/DS2)
@@ -932,6 +954,18 @@ function BulletinsContent() {
               score: null, qualitativeCode: null, isAbsent: false, absenceType: null, appreciation: '—',
               firstCA: null, secondCA: null, exam: null, total: null,
             };
+            // ⭐ 2026-12-29 — SANTÉ & SPORT : élève INAPTE en EPS → non noté.
+            if (isEpsSubject(ev.subject) && isSportInapte(grade.sportAptitude)) {
+              existing.isInapte = true;
+              existing.score = null;
+              existing.firstCA = null;
+              existing.secondCA = null;
+              existing.exam = null;
+              existing.total = null;
+              existing.appreciation = 'INAPTE';
+              student.subjectScores[subjectId] = existing;
+              continue;
+            }
             const scoreVal = grade.isAbsent
               ? null
               : (grade.score !== null ? Number(grade.score) : null);
@@ -980,6 +1014,14 @@ function BulletinsContent() {
               score: null, qualitativeCode: null, isAbsent: true,
               absenceType: sick ? 'SICK' : 'ABSENT',
               appreciation: sick ? (scopeLang === 'EN' ? 'Sick' : 'Malade') : 'Absent',
+            };
+          } else if (isEpsSubject(ev.subject) && isSportInapte(grade.sportAptitude)) {
+            // ⭐ 2026-12-29 — SANTÉ & SPORT : élève INAPTE en EPS → non noté,
+            //    badge « INAPTE », EPS exclue de sa moyenne générale.
+            student.subjectScores[subjectId] = {
+              score: null, qualitativeCode: null, isAbsent: false,
+              isInapte: true,
+              appreciation: 'INAPTE',
             };
           } else if (isMaternelle) {
             const code = grade.qualitativeCode;
@@ -1051,21 +1093,33 @@ function BulletinsContent() {
         for (const student of results) {
           for (const subject of subjects) {
             const s = student.subjectScores[subject.id] || { score: null, qualitativeCode: null, isAbsent: false, appreciation: '—' };
+            // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève INAPTE → non notée.
+            //    Slots vidés, moyenne null, « INAPTE » — exclue des calculs.
+            const epsInapte = isEpsSubject(subject) && isSportInapte(student.sportAptitude);
+            if (epsInapte) {
+              s.isInapte = true;
+              s.int1 = null;
+              s.int2 = null;
+              s.ds1 = null;
+              s.ds2 = null;
+              s.secSlotAbsence = undefined;
+            }
             const { moyInter, moyenne } = secondaryMoyenneFromSlots({
               INT1: s.int1, INT2: s.int2, DS1: s.ds1, DS2: s.ds2,
             });
             s.moyInter = moyInter;
             s.moyenne = moyenne;
             s.score = moyenne; // pour les chemins génériques (stats classe)
-            s.isAbsent = s.secHasSlot === true && moyenne === null;
+            s.isAbsent = !epsInapte && s.secHasSlot === true && moyenne === null;
             const coef = subject.coefficient ?? 1;
             s.coefficient = isJuniorSec ? null : coef;
             s.noteCoef = !isJuniorSec && moyenne !== null ? moyenne * coef : null;
-            s.appreciation = computeAppreciationSecondaire(moyenne);
+            s.appreciation = epsInapte ? 'INAPTE' : computeAppreciationSecondaire(moyenne);
             student.subjectScores[subject.id] = s;
           }
         }
-        // Rang dense par matière (ex æquo gérés)
+        // Rang dense par matière (ex æquo gérés) — ⭐ SANTÉ & SPORT : l'EPS d'un
+        // élève inapte (moyenne null) est naturellement exclue du classement.
         for (const subject of subjects) {
           const scored = results
             .map((st) => ({ id: st.id, moyenne: st.subjectScores[subject.id]?.moyenne ?? null }))
@@ -1097,7 +1151,9 @@ function BulletinsContent() {
 
         for (const subject of subjects) {
           const s = student.subjectScores[subject.id];
-          if (!s || s.isAbsent) continue;
+          // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève inapte exclue
+          //    (pattern isAbsent — maternelle TS/S/PS comprise).
+          if (!s || s.isAbsent || s.isInapte) continue;
           if (isMaternelle) {
             if (s.qualitativeCode === 'TS') { tsCount++; validCount++; }
             else if (s.qualitativeCode === 'S') { sCount++; validCount++; }
@@ -1122,7 +1178,8 @@ function BulletinsContent() {
           let sumCoef = 0, sumNoteCoef = 0, sumMoy = 0, countMoy = 0;
           for (const subject of subjects) {
             const s = student.subjectScores[subject.id];
-            if (!s || s.moyenne === null || s.moyenne === undefined) continue;
+            // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève inapte exclue de la moyenne.
+            if (!s || s.isInapte || s.moyenne === null || s.moyenne === undefined) continue;
             if (isJuniorSec) { sumMoy += s.moyenne; countMoy++; }
             else {
               const coef = s.coefficient ?? subject.coefficient ?? 1;
@@ -1563,6 +1620,10 @@ function BulletinsContent() {
         const sc = student.subjectScores[s.id];
         // ⭐ V10h — stats par matière (Highest/Lowest in class + Position)
         const stats = isEn ? enSubjectClassStats(bulletinData!, s.id, student.id) : null;
+        // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève INAPTE → score null,
+        //    appreciation 'INAPTE', isInapte: true → le PDF affiche « INAPTE »
+        //    en rouge ; l'EPS est déjà exclue des totaux/moyennes envoyés.
+        const epsInapte = !!sc?.isInapte || (isEpsSubject(s) && isSportInapte(student.sportAptitude));
         return {
           // ⭐ id (subjectId) envoyé au backend pour qu'il
           //    puisse résoudre le nom de l'enseignant de la matière via
@@ -1570,41 +1631,47 @@ function BulletinsContent() {
           //    colonne « Professeur » du bulletin secondaire.
           id: s.id,
           name: s.name,
-          score: sc?.score ?? null,
-          qualitativeCode: sc?.qualitativeCode ?? null,
-          isAbsent: sc?.isAbsent ?? false,
+          score: epsInapte ? null : (sc?.score ?? null),
+          qualitativeCode: epsInapte ? null : (sc?.qualitativeCode ?? null),
+          isAbsent: epsInapte ? false : (sc?.isAbsent ?? false),
+          // ⭐ 2026-12-29 — SANTÉ & SPORT : le backend affiche « INAPTE » en
+          //    rouge sur la ligne (backend géré).
+          isInapte: epsInapte ? true : undefined,
           // ⭐ 2026-12-10 — Parité absent/malade : absenceType propagé au PDF/composants
-          absenceType: sc?.absenceType ?? null,
-          appreciation: sc?.appreciation ?? '—',
+          absenceType: epsInapte ? null : (sc?.absenceType ?? null),
+          appreciation: epsInapte ? 'INAPTE' : (sc?.appreciation ?? '—'),
           // ⭐ Primaire — CM/CP envoyés par le frontend (valeurs réelles depuis le grade)
-          cm: !isEn && !secondaryConsolidated && !isMaternelle ? (sc?.cm ?? null) : undefined,
-          cp: !isEn && !secondaryConsolidated && !isMaternelle ? (sc?.cp ?? null) : undefined,
+          cm: !isEn && !secondaryConsolidated && !isMaternelle && !epsInapte ? (sc?.cm ?? null) : undefined,
+          cp: !isEn && !secondaryConsolidated && !isMaternelle && !epsInapte ? (sc?.cp ?? null) : undefined,
           // ⭐ EN: 3-component scores per subject
-          firstCA: isEn ? (sc?.firstCA ?? null) : undefined,
-          secondCA: isEn ? (sc?.secondCA ?? null) : undefined,
-          exam: isEn ? (sc?.exam ?? null) : undefined,
-          total: isEn ? (sc?.total ?? null) : undefined,
+          firstCA: isEn && !epsInapte ? (sc?.firstCA ?? null) : undefined,
+          secondCA: isEn && !epsInapte ? (sc?.secondCA ?? null) : undefined,
+          exam: isEn && !epsInapte ? (sc?.exam ?? null) : undefined,
+          total: isEn && !epsInapte ? (sc?.total ?? null) : undefined,
           // ⭐ V10h — colonnes Report Book : Grade + Remark + stats classe
-          grade: isEn ? enGradeFor(sc?.total ?? null) : undefined,
-          remark: isEn ? (enTierFor(sc?.total ?? null)?.label ?? '—') : undefined,
-          highestInClass: isEn ? stats?.highest ?? null : undefined,
-          lowestInClass: isEn ? stats?.lowest ?? null : undefined,
-          subjectPosition: (isEn || (isSecondaryTrack && !secondaryConsolidated))
+          grade: isEn && !epsInapte ? enGradeFor(sc?.total ?? null) : undefined,
+          remark: isEn && !epsInapte ? (enTierFor(sc?.total ?? null)?.label ?? '—') : undefined,
+          highestInClass: isEn && !epsInapte ? stats?.highest ?? null : undefined,
+          lowestInClass: isEn && !epsInapte ? stats?.lowest ?? null : undefined,
+          subjectPosition: (isEn || (isSecondaryTrack && !secondaryConsolidated)) && !epsInapte
             ? (isEn ? (stats?.position ?? null) : (sc?.subjectRank ?? null))
             : undefined,
           // ⭐ SECONDAIRE (Bulletin trimestriel) — slots + moyennes + coefficient
           //    + rang (modèle CEG). undefined = évaluation sans donnée pour
           //    l'élève → clé absente du JSON ; null = absent → ABS ; number = note
-          secInt1: secondaryConsolidated ? sc?.int1 : undefined,
-          secInt2: secondaryConsolidated ? sc?.int2 : undefined,
-          secDs1: secondaryConsolidated ? sc?.ds1 : undefined,
-          secDs2: secondaryConsolidated ? sc?.ds2 : undefined,
-          secMoyInter: secondaryConsolidated ? (sc?.moyInter ?? null) : undefined,
-          secMoyenne: secondaryConsolidated ? (sc?.moyenne ?? null) : undefined,
-          secCoef: secondaryConsolidated ? (sc?.coefficient ?? s.coefficient ?? null) : undefined,
-          secNoteCoef: secondaryConsolidated ? (sc?.noteCoef ?? null) : undefined,
-          secRank: secondaryConsolidated ? (sc?.subjectRank ?? null) : undefined,
-          secHasSlot: secondaryConsolidated ? (sc?.secHasSlot ?? false) : undefined,
+          secInt1: secondaryConsolidated && !epsInapte ? sc?.int1 : undefined,
+          secInt2: secondaryConsolidated && !epsInapte ? sc?.int2 : undefined,
+          secDs1: secondaryConsolidated && !epsInapte ? sc?.ds1 : undefined,
+          secDs2: secondaryConsolidated && !epsInapte ? sc?.ds2 : undefined,
+          secMoyInter: secondaryConsolidated && !epsInapte ? (sc?.moyInter ?? null) : undefined,
+          secMoyenne: secondaryConsolidated && !epsInapte ? (sc?.moyenne ?? null) : undefined,
+          secCoef: secondaryConsolidated && !epsInapte ? (sc?.coefficient ?? s.coefficient ?? null) : undefined,
+          secNoteCoef: secondaryConsolidated && !epsInapte ? (sc?.noteCoef ?? null) : undefined,
+          secRank: secondaryConsolidated && !epsInapte ? (sc?.subjectRank ?? null) : undefined,
+          // ⭐ SANTÉ & SPORT : un élève INAPTE n'apparaît PAS comme « présent
+          //    sans note » sur son EPS — secHasSlot false pour éviter tout
+          //    affichage « ABS » à la place du badge « INAPTE » côté backend.
+          secHasSlot: secondaryConsolidated ? (!epsInapte && (sc?.secHasSlot ?? false)) : undefined,
         };
       }),
       // ⭐ SECONDAIRE (Bulletin trimestriel) — totaux + récap T3 (moyennes
@@ -2757,25 +2824,36 @@ function BulletinMaternellePage1({
             const score = student.subjectScores[subject.id];
             const code = score?.qualitativeCode;
             const rowB = idx === sortedSubjects.length - 1 ? '' : 'border-b';
+            // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève INAPTE → « INAPTE »
+            //    rouge dans la cellule de résultats (non noté).
+            const epsInapte = isEpsSubject(subject) && isSportInapte(student.sportAptitude);
             return (
               <tr key={subject.id}>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 font-medium text-slate-900 whitespace-nowrap`}>{subject.name}</td>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center`}>
-                  {code === 'TS' && <span className="font-black text-emerald-700">✓</span>}
-                  {/* ⭐ 2026-12-10 — Parité absent/malade : MALADE (violet) si malade */}
-                  {score?.isAbsent && (
-                    <span className={score.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-600 text-[8px] font-bold'}>
-                      {score.absenceType === 'SICK' ? 'MALADE' : 'ABS'}
-                    </span>
+                  {epsInapte ? (
+                    <span className="text-red-600 text-[8px] font-bold">INAPTE</span>
+                  ) : (
+                    <>
+                      {code === 'TS' && <span className="font-black text-emerald-700">✓</span>}
+                      {/* ⭐ 2026-12-10 — Parité absent/malade : MALADE (violet) si malade */}
+                      {score?.isAbsent && (
+                        <span className={score.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-600 text-[8px] font-bold'}>
+                          {score.absenceType === 'SICK' ? 'MALADE' : 'ABS'}
+                        </span>
+                      )}
+                    </>
                   )}
                 </td>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center`}>
-                  {code === 'S' && <span className="font-black text-slate-900">✓</span>}
+                  {code === 'S' && !epsInapte && <span className="font-black text-slate-900">✓</span>}
                 </td>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center`}>
-                  {code === 'PS' && <span className="font-black text-amber-700">✓</span>}
+                  {code === 'PS' && !epsInapte && <span className="font-black text-amber-700">✓</span>}
                 </td>
-                <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center text-slate-600`}>{score?.appreciation || '—'}</td>
+                <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center text-slate-600`}>
+                  {epsInapte ? <span className="text-red-600 font-bold">INAPTE</span> : (score?.appreciation || '—')}
+                </td>
                 {/* ⭐ Visa Directeur éditable — auto-save on blur */}
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center bg-slate-50`}>
                   <input
@@ -2867,12 +2945,21 @@ function BulletinPrimairePage1({
     setDirectorVisas(prev => ({ ...prev, [subjectId]: value }));
   };
 
+  // ⭐ 2026-12-29 — SANTÉ & SPORT : l'EPS d'un élève INAPTE est exclue du total,
+  //    du nombre de matières évaluées et donc du seuil de réussite.
+  const epsInapteFor = (subject: { id?: string; name?: string; code?: string }) =>
+    isEpsSubject(subject) && isSportInapte(student.sportAptitude);
   const totalGeneral = sortedSubjects.reduce((sum, subj) => {
+    if (epsInapteFor(subj)) return sum;
     const s = student.subjectScores[subj.id];
     return sum + (s && typeof s.score === 'number' && !s.isAbsent ? s.score : 0);
   }, 0);
-  const seuilAtteint = totalGeneral >= (10 * sortedSubjects.length);
+  // ⭐ 2026-12-29 — SANTÉ & SPORT : seuil rapporté aux matières COMPTÉES pour
+  //    l'élève (l'EPS d'un inapte est exclue du barème comme du total).
+  const countedSubjectsSeuil = sortedSubjects.filter((subj) => !epsInapteFor(subj)).length;
+  const seuilAtteint = countedSubjectsSeuil > 0 && totalGeneral >= (10 * countedSubjectsSeuil);
   const validSubjects = sortedSubjects.filter(subj => {
+    if (epsInapteFor(subj)) return false;
     const s = student.subjectScores[subj.id];
     return s && !s.isAbsent && s.score !== null;
   }).length;
@@ -2963,29 +3050,36 @@ function BulletinPrimairePage1({
             const cpVal = score?.cp !== null && typeof score?.cp === 'number' ? score.cp : null;
             const reached = note !== null && note >= 10;
             const rowB = idx === sortedSubjects.length - 1 ? '' : 'border-b';
+            // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève INAPTE → « INAPTE »
+            //    rouge dans les cellules CM/CP/Total (non noté).
+            const epsInapte = epsInapteFor(subject);
             return (
               <tr key={subject.id}>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 font-medium text-slate-900 whitespace-nowrap`}>{subject.name}</td>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center text-slate-400 text-[8px]`}>10</td>
                 {/* CM /18 — depuis le champ cm du SubjectScore (parsé depuis comment JSON) */}
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center text-slate-700`}>
-                  {/* ⭐ 2026-12-10 — Parité absent/malade : MALADE (violet) si malade */}
-                  {score?.isAbsent ? <span className={score.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-600 text-[8px] font-bold'}>{score.absenceType === 'SICK' ? 'MALADE' : 'ABS'}</span> : cmVal !== null ? cmVal : '—'}
+                  {epsInapte ? <span className="text-red-600 text-[8px] font-bold">INAPTE</span>
+                    : score?.isAbsent ? <span className={score.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-600 text-[8px] font-bold'}>{score.absenceType === 'SICK' ? 'MALADE' : 'ABS'}</span> : cmVal !== null ? cmVal : '—'}
                 </td>
                 {/* CP /2 — depuis le champ cp du SubjectScore (parsé depuis comment JSON) */}
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center text-slate-700`}>
-                  {score?.isAbsent ? <span className={score.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-600 text-[8px] font-bold'}>{score.absenceType === 'SICK' ? 'MALADE' : 'ABS'}</span> : cpVal !== null ? cpVal : '—'}
+                  {epsInapte ? <span className="text-red-600 text-[8px] font-bold">—</span>
+                    : score?.isAbsent ? <span className={score.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-600 text-[8px] font-bold'}>{score.absenceType === 'SICK' ? 'MALADE' : 'ABS'}</span> : cpVal !== null ? cpVal : '—'}
                 </td>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center font-bold`}>
                   {/* ⭐ Afficher la note sans décimales (entier) si la note est entière */}
-                  {score?.isAbsent ? <span className={score.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-600 text-[8px] font-bold'}>{score.absenceType === 'SICK' ? 'MALADE' : 'ABS'}</span> :
+                  {epsInapte ? <span className="text-red-600 text-[8px] font-bold">—</span> :
+                    score?.isAbsent ? <span className={score.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-600 text-[8px] font-bold'}>{score.absenceType === 'SICK' ? 'MALADE' : 'ABS'}</span> :
                     note !== null ? <span className={note >= 10 ? 'text-emerald-700' : 'text-red-600'}>{Number.isInteger(note) ? note : note.toFixed(2)}</span> : '—'}
                 </td>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center`}>{reached ? '✓' : ''}</td>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center`}>{!reached && note !== null ? '✓' : ''}</td>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center`}>{reached ? '✓' : ''}</td>
                 <td className={`border-b ${rowB} border-black px-1 py-0.5 text-center`}>{!reached && note !== null ? '✓' : ''}</td>
-                <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center text-slate-600 text-[9px]`}>{score?.appreciation || '—'}</td>
+                <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center text-[9px]`}>
+                  {epsInapte ? <span className="text-red-600 font-bold">INAPTE</span> : <span className="text-slate-600">{score?.appreciation || '—'}</span>}
+                </td>
                 {/* ⭐ Visa Directeur éditable — auto-save on blur */}
                 <td className={`${rowB} border-black px-1 py-0.5 text-center bg-slate-50`}>
                   <input
@@ -3215,24 +3309,37 @@ function BulletinSecondairePage1({
               if (!group || group.subjects.length === 0) return [];
               const subjectRows = group.subjects.map((subject) => {
                 const s = student.subjectScores[subject.id];
+                // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève INAPTE → « INAPTE »
+                //    rouge sur toutes les cellules de notes (non noté).
+                const epsInapte = isEpsSubject(subject) && isSportInapte(student.sportAptitude);
+                const inapteCell = (
+                  <span
+                    className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-red-50 text-red-600 border border-red-200"
+                    title="Élève déclaré INAPTE en EPS — non noté, EPS exclue de sa moyenne générale"
+                  >
+                    INAPTE
+                  </span>
+                );
                 return (
                   <tr key={subject.id}>
                     <td className="border-r border-b border-black px-1 py-0.5 font-medium text-slate-900 whitespace-nowrap">{subject.name}</td>
-                    <td className="border-r border-b border-black px-1 py-0.5 text-center font-semibold">{s ? noteCell(s.int1, s.secSlotAbsence?.int1 ?? (s.int1 === null && s.secHasSlot ? 'ABSENT' : null)) : '—'}</td>
-                    <td className="border-r border-b border-black px-1 py-0.5 text-center font-semibold">{s ? noteCell(s.int2, s.secSlotAbsence?.int2 ?? (s.int2 === null && s.secHasSlot ? 'ABSENT' : null)) : '—'}</td>
-                    <td className="border-r border-b border-black px-1 py-0.5 text-center font-semibold">{s ? noteCell(s.moyInter, s.isAbsent ? (s.absenceType ?? 'ABSENT') : null) : '—'}</td>
-                    <td className="border-r border-b border-black px-1 py-0.5 text-center font-semibold">{s ? noteCell(s.ds1, s.secSlotAbsence?.ds1 ?? (s.ds1 === null && s.secHasSlot ? 'ABSENT' : null)) : '—'}</td>
+                    <td className="border-r border-b border-black px-1 py-0.5 text-center font-semibold">{s ? (epsInapte ? inapteCell : noteCell(s.int1, s.secSlotAbsence?.int1 ?? (s.int1 === null && s.secHasSlot ? 'ABSENT' : null))) : '—'}</td>
+                    <td className="border-r border-b border-black px-1 py-0.5 text-center font-semibold">{s ? (epsInapte ? inapteCell : noteCell(s.int2, s.secSlotAbsence?.int2 ?? (s.int2 === null && s.secHasSlot ? 'ABSENT' : null))) : '—'}</td>
+                    <td className="border-r border-b border-black px-1 py-0.5 text-center font-semibold">{s ? (epsInapte ? inapteCell : noteCell(s.moyInter, s.isAbsent ? (s.absenceType ?? 'ABSENT') : null)) : '—'}</td>
+                    <td className="border-r border-b border-black px-1 py-0.5 text-center font-semibold">{s ? (epsInapte ? inapteCell : noteCell(s.ds1, s.secSlotAbsence?.ds1 ?? (s.ds1 === null && s.secHasSlot ? 'ABSENT' : null))) : '—'}</td>
                     {/* ⭐ T30 — FIX CRITIQUE : la cellule DS2 manquait entièrement
                         dans les lignes de matières → toutes les colonnes suivantes
                         étaient décalées d'un cran vers la gauche (Moyenne affichait
                         le rang, Rang affichait l'appréciation, Appréciation était
                         vide, la colonne Signature n'avait plus de cellule du tout
                         → filets horizontaux absents). */}
-                    <td className="border-r border-b border-black px-1 py-0.5 text-center font-semibold">{s ? noteCell(s.ds2, s.secSlotAbsence?.ds2 ?? (s.ds2 === null && s.secHasSlot ? 'ABSENT' : null)) : '—'}</td>
-                    <td className="border-r border-b border-black px-1 py-0.5 text-center font-bold">{s ? noteCell(s.moyenne, s.isAbsent ? (s.absenceType ?? 'ABSENT') : null) : '—'}</td>
-                    {!isJunior && (<><td className="border-r border-b border-black px-1 py-0.5 text-center font-bold">{s?.coefficient ?? subject.coefficient ?? 1}</td><td className="border-r border-b border-black px-1 py-0.5 text-center font-bold">{fmtS(s?.noteCoef)}</td></>)}
+                    <td className="border-r border-b border-black px-1 py-0.5 text-center font-semibold">{s ? (epsInapte ? inapteCell : noteCell(s.ds2, s.secSlotAbsence?.ds2 ?? (s.ds2 === null && s.secHasSlot ? 'ABSENT' : null))) : '—'}</td>
+                    <td className="border-r border-b border-black px-1 py-0.5 text-center font-bold">{s ? (epsInapte ? inapteCell : noteCell(s.moyenne, s.isAbsent ? (s.absenceType ?? 'ABSENT') : null)) : '—'}</td>
+                    {!isJunior && (<><td className="border-r border-b border-black px-1 py-0.5 text-center font-bold">{s?.coefficient ?? subject.coefficient ?? 1}</td><td className="border-r border-b border-black px-1 py-0.5 text-center font-bold">{epsInapte ? '—' : fmtS(s?.noteCoef)}</td></>)}
                     <td className="border-r border-b border-black px-1 py-0.5 text-center font-bold text-slate-700">{s?.subjectRank ? formatRank(s.subjectRank, student.gender === 'FEMALE' || student.gender === 'F') : '—'}</td>
-                    <td className="border-r border-b border-black px-1 py-0.5 text-center text-slate-600 text-[9px]"><span className={appreciationSecondaireClassName(s?.appreciation || '—')}>{s?.appreciation || '—'}</span></td>
+                    <td className="border-r border-b border-black px-1 py-0.5 text-center text-[9px]">
+                      {epsInapte ? <span className="text-red-600 font-bold">INAPTE</span> : <span className={appreciationSecondaireClassName(s?.appreciation || '—')}>{s?.appreciation || '—'}</span>}
+                    </td>
                     <td className="border-b border-black h-7" />
                   </tr>
                 );
@@ -3418,18 +3525,24 @@ function BulletinSecondaireEvalPage1({
               if (!group || group.subjects.length === 0) return [];
               const subjectRows = group.subjects.map((subject) => {
                 const s = student.subjectScores[subject.id];
+                // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève INAPTE → « INAPTE »
+                //    rouge dans la cellule de note (non noté).
+                const epsInapte = isEpsSubject(subject) && isSportInapte(student.sportAptitude);
                 return (
                   <tr key={subject.id}>
                     <td className="border-r border-b border-black px-2 py-0.5 font-medium text-slate-900 whitespace-nowrap">{subject.name}</td>
                     <td className="border-r border-b border-black px-2 py-0.5 text-center font-bold">
-                      {/* ⭐ 2026-12-10 — Parité absent/malade : MALADE (violet) si malade */}
-                      {s && s.isAbsent ? <span className={s.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-600 text-[8px] font-bold'}>{s.absenceType === 'SICK' ? 'MALADE' : 'ABS'}</span>
+                      {/* ⭐ 2026-12-29 — SANTÉ & SPORT : « INAPTE » rouge (non noté) */}
+                      {epsInapte ? <span className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-red-50 text-red-600 border border-red-200">INAPTE</span>
+                        : s && s.isAbsent ? <span className={s.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-600 text-[8px] font-bold'}>{s.absenceType === 'SICK' ? 'MALADE' : 'ABS'}</span>
                         : s && typeof s.score === 'number'
                           ? <span className={s.score >= 10 ? 'text-emerald-700' : 'text-red-600'}>{s.score.toFixed(2)}</span>
                           : <span className="text-slate-400">—</span>}
                     </td>
                     <td className="border-r border-b border-black px-2 py-0.5 text-center font-bold text-slate-700">{s?.subjectRank ? formatRank(s.subjectRank, feminine) : '—'}</td>
-                    <td className="border-b border-black px-2 py-0.5 text-center text-slate-600 text-[9px]"><span className={appreciationSecondaireClassName(s?.appreciation || '—')}>{s?.appreciation || '—'}</span></td>
+                    <td className="border-b border-black px-2 py-0.5 text-center text-[9px]">
+                      {epsInapte ? <span className="text-red-600 font-bold">INAPTE</span> : <span className={appreciationSecondaireClassName(s?.appreciation || '—')}>{s?.appreciation || '—'}</span>}
+                    </td>
                   </tr>
                 );
               });
@@ -3566,36 +3679,47 @@ function BulletinAnglophonePage1({
             const stats = enSubjectClassStats(bulletinData, subject.id, student.id);
             const total = score?.total ?? null;
             const rowB = idx === sortedSubjects.length - 1 ? '' : 'border-b';
+            // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève INAPTE → « INAPTE »
+            //    rouge dans toutes les cellules (non noté, moyenne exclue).
+            const epsInapte = isEpsSubject(subject) && isSportInapte(student.sportAptitude);
+            const inapteBadge = (
+              <span className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-red-50 text-red-600 border border-red-200" title="Élève déclaré INAPTE en EPS — non noté, EPS exclue de sa moyenne générale">INAPTE</span>
+            );
             return (
               <tr key={subject.id} className={cn(idx % 2 === 1 && 'bg-slate-50/50')}>
                 <td className={`border-r ${rowB} border-black px-2 py-1 font-medium text-slate-900 whitespace-nowrap`}>{subject.name}</td>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center`}>
                   {/* ⭐ 2026-12-10 — Parité absent/malade : SICK (violet) si malade — Report Book EN */}
-                  {score?.isAbsent ? <span className={score.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-500 text-[8px] font-bold'}>{score.absenceType === 'SICK' ? 'SICK' : 'ABSENT'}</span> :
+                  {epsInapte ? inapteBadge :
+                    score?.isAbsent ? <span className={score.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-500 text-[8px] font-bold'}>{score.absenceType === 'SICK' ? 'SICK' : 'ABSENT'}</span> :
                     score?.firstCA !== null && score?.firstCA !== undefined ? score.firstCA : <span className="text-slate-400">—</span>}
                 </td>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center`}>
-                  {score?.isAbsent ? <span className={score.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-500 text-[8px] font-bold'}>{score.absenceType === 'SICK' ? 'SICK' : 'ABSENT'}</span> :
+                  {epsInapte ? inapteBadge :
+                    score?.isAbsent ? <span className={score.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-500 text-[8px] font-bold'}>{score.absenceType === 'SICK' ? 'SICK' : 'ABSENT'}</span> :
                     score?.secondCA !== null && score?.secondCA !== undefined ? score.secondCA : <span className="text-slate-400">—</span>}
                 </td>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center`}>
-                  {score?.isAbsent ? <span className={score.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-500 text-[8px] font-bold'}>{score.absenceType === 'SICK' ? 'SICK' : 'ABSENT'}</span> :
+                  {epsInapte ? inapteBadge :
+                    score?.isAbsent ? <span className={score.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-500 text-[8px] font-bold'}>{score.absenceType === 'SICK' ? 'SICK' : 'ABSENT'}</span> :
                     score?.exam !== null && score?.exam !== undefined ? score.exam : <span className="text-slate-400">—</span>}
                 </td>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center font-bold bg-slate-50`}>
-                  {score?.isAbsent ? <span className={score.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-500 text-[8px] font-bold'}>{score.absenceType === 'SICK' ? 'SICK' : 'ABSENT'}</span> :
+                  {epsInapte ? inapteBadge :
+                    score?.isAbsent ? <span className={score.absenceType === 'SICK' ? 'text-violet-600 text-[8px] font-bold' : 'text-red-500 text-[8px] font-bold'}>{score.absenceType === 'SICK' ? 'SICK' : 'ABSENT'}</span> :
                     total !== null ? <span className="text-blue-700">{total.toFixed(1)}</span> : <span className="text-slate-400">—</span>}
                 </td>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center text-slate-600`}>
-                  {stats.highest !== null ? stats.highest.toFixed(1) : '—'}
+                  {epsInapte ? '—' : (stats.highest !== null ? stats.highest.toFixed(1) : '—')}
                 </td>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center text-slate-600`}>
-                  {stats.lowest !== null ? stats.lowest.toFixed(1) : '—'}
+                  {epsInapte ? '—' : (stats.lowest !== null ? stats.lowest.toFixed(1) : '—')}
                 </td>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center font-semibold text-slate-800`}>
-                  {enOrdinal(stats.position)}
+                  {epsInapte ? '—' : enOrdinal(stats.position)}
                 </td>
                 <td className={`border-r ${rowB} border-black px-1 py-0.5 text-center font-bold`}>
+                  {epsInapte ? inapteBadge : (
                   <span className={cn(
                     (total ?? 0) >= 90 && 'text-emerald-700',
                     (total ?? -1) >= 80 && (total ?? 0) < 90 && 'text-blue-700',
@@ -3604,9 +3728,10 @@ function BulletinAnglophonePage1({
                     (total ?? -1) >= 50 && (total ?? 0) < 60 && 'text-orange-700',
                     (total ?? -1) >= 0 && (total ?? 0) < 50 && 'text-red-600',
                   )}>{enGradeFor(total)}</span>
+                  )}
                 </td>
                 <td className={`${rowB} border-black px-1 py-0.5 text-center text-[9px] text-slate-600`}>
-                  {tier?.label && total !== null ? enTierFor(total)?.label : '—'}
+                  {epsInapte ? <span className="text-red-600 font-bold">INAPTE</span> : (tier?.label && total !== null ? enTierFor(total)?.label : '—')}
                 </td>
               </tr>
             );
@@ -3659,9 +3784,13 @@ function BulletinAnglophonePage2({
   // ⭐ Grille + stats de l'élève
   const tier = enTierFor(student.generalAverage);
   const pupilAvg = student.generalAverage ?? 0;
-  const nbSubjects = bulletinData.subjects.length;
-  const markObtainable = 100 * nbSubjects;
-  const markObtained = bulletinData.subjects.reduce((sum, subj) => {
+  // ⭐ 2026-12-29 — SANTÉ & SPORT : l'EPS d'un élève INAPTE est exclue du
+  //    Mark Obtainable / Mark Obtained (non noté — même règle que la moyenne).
+  const countedSubjectsEN = bulletinData.subjects.filter(
+    (subj) => !(isEpsSubject(subj) && isSportInapte(student.sportAptitude)),
+  );
+  const markObtainable = 100 * countedSubjectsEN.length;
+  const markObtained = countedSubjectsEN.reduce((sum, subj) => {
     const s = student.subjectScores[subj.id];
     return sum + (s?.total ?? 0);
   }, 0);
@@ -5899,6 +6028,8 @@ function VueParMatiereTrimestriel({
               studentName: grade.studentName || 'Inconnu',
               matricule: grade.matricule || null,
               gender: grade.gender,
+              // ⭐ 2026-12-29 — SANTÉ & SPORT : aptitude sportive ('APTE'|'INAPTE'|null).
+              sportAptitude: grade.sportAptitude ?? null,
               subjectScores: {} as Record<string, { em1?: number | null; em2?: number | null; ec?: number | null; em1Count?: number; em2Count?: number; ecCount?: number; em1Total?: number; em2Total?: number; ecTotal?: number; appreciation?: string; moyenne?: number | null; moyenneCode?: string | null }>,
               generalAverage: null as number | null,
               appreciationGlobale: null as string | null,
@@ -5906,6 +6037,9 @@ function VueParMatiereTrimestriel({
             });
           }
           const student = studentMap.get(grade.studentId);
+          // ⭐ 2026-12-29 — SANTÉ & SPORT : aptitude sportive de l'élève
+          //    (revue à chaque ligne — robuste si la première ligne n'en portait pas).
+          if (student && !student.sportAptitude && grade.sportAptitude) student.sportAptitude = grade.sportAptitude;
           if (!student.subjectScores[subjectId]) {
             student.subjectScores[subjectId] = {
               em1: null, em2: null, ec: null,
@@ -5915,6 +6049,9 @@ function VueParMatiereTrimestriel({
             };
           }
           const sc = student.subjectScores[subjectId];
+          // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève INAPTE → non notée
+          //    (aucune valeur accumulée — l'EPS est exclue de sa moyenne).
+          if (isEpsSubject(ev.subject) && isSportInapte(student.sportAptitude ?? grade.sportAptitude)) continue;
           if (grade.isAbsent) continue;
 
           // Pour la maternelle : on utilise qualitativeCode (TS=3, S=2, PS=1)
@@ -5961,10 +6098,18 @@ function VueParMatiereTrimestriel({
               : moyenne >= 12 ? 'Assez Bien'
               : moyenne >= 10 ? 'Passable' : 'Insuffisant';
           }
+          // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève INAPTE → « INAPTE »
+          //    (rouge), moyenne null — exclu de la moyenne générale.
+          if (isEpsSubject(subject) && isSportInapte(student.sportAptitude)) {
+            sc.moyenne = null;
+            sc.moyenneCode = null;
+            sc.appreciation = 'INAPTE';
+          }
         }
 
         // Calcul moyenne générale de l'élève pour ce trimestre
         const moyennes = subjectList
+          .filter((s) => !(isEpsSubject(s) && isSportInapte(student.sportAptitude)))
           .map(s => student.subjectScores[s.id]?.moyenne)
           .filter((m: number | null | undefined): m is number => m !== null && m !== undefined);
         if (moyennes.length > 0) {
@@ -6070,18 +6215,23 @@ function VueParMatiereTrimestriel({
             ? ((sc.em1 as number) + (sc.em2 as number)) / 2
             : (sc?.em1 !== null && sc?.em1 !== undefined ? sc.em1
               : (sc?.em2 !== null && sc?.em2 !== undefined ? sc.em2 : null));
+          // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève INAPTE → score null,
+          //    appreciation 'INAPTE', isInapte: true (le PDF affiche « INAPTE »
+          //    en rouge) — l'EPS est exclue des moyennes envoyées.
+          const epsInapte = isEpsSubject(s) && isSportInapte(student.sportAptitude);
           return {
             name: s.name,
-            score: sc?.moyenne ?? null,
-            qualitativeCode: isMaternelle ? (sc?.moyenneCode ?? null) : null,
+            score: epsInapte ? null : (sc?.moyenne ?? null),
+            qualitativeCode: (isMaternelle && !epsInapte) ? (sc?.moyenneCode ?? null) : null,
             isAbsent: false,
-            appreciation: sc?.appreciation ?? '—',
+            isInapte: epsInapte ? true : undefined,
+            appreciation: epsInapte ? 'INAPTE' : (sc?.appreciation ?? '—'),
             vueParMatiere: {
-              em1: sc?.em1 ?? null,
-              em2: sc?.em2 ?? null,
-              moyEm,
-              ec: sc?.ec ?? null,
-              moyenne: sc?.moyenne ?? null,
+              em1: epsInapte ? null : (sc?.em1 ?? null),
+              em2: epsInapte ? null : (sc?.em2 ?? null),
+              moyEm: epsInapte ? null : moyEm,
+              ec: epsInapte ? null : (sc?.ec ?? null),
+              moyenne: epsInapte ? null : (sc?.moyenne ?? null),
             },
           };
         }),
@@ -6626,6 +6776,8 @@ function VueParMatiereAnnuel({
                 studentName: grade.studentName || 'Inconnu',
                 matricule: grade.matricule || null,
                 gender: grade.gender,
+                // ⭐ 2026-12-29 — SANTÉ & SPORT : aptitude sportive de l'élève.
+                sportAptitude: grade.sportAptitude ?? null,
                 subjectScores: {} as Record<string, any>,
                 generalAverage: null as number | null,
                 appreciationGlobale: null as string | null,
@@ -6633,6 +6785,8 @@ function VueParMatiereAnnuel({
               });
             }
             const student = studentMap.get(grade.studentId);
+            // ⭐ 2026-12-29 — SANTÉ & SPORT : aptitude revue à chaque ligne.
+            if (student && !student.sportAptitude && grade.sportAptitude) student.sportAptitude = grade.sportAptitude;
             if (!student.subjectScores[subjectId]) {
               student.subjectScores[subjectId] = {
                 trimesters: [] as { moyEm: number | null; ec: number | null; ep: number | null }[],
@@ -6647,6 +6801,9 @@ function VueParMatiereAnnuel({
             if (periodIdx < 0) continue;
             const trimester = sc.trimesters[periodIdx];
 
+            // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève INAPTE → non notée
+            //    (aucune valeur accumulée sur l'année — exclue de la moyenne annuelle).
+            if (isEpsSubject(ev.subject) && isSportInapte(student.sportAptitude ?? grade.sportAptitude)) continue;
             if (grade.isAbsent) continue;
 
             // Maternelle : qualitativeCode TS=3, S=2, PS=1
@@ -6727,10 +6884,17 @@ function VueParMatiereAnnuel({
           } else {
             sc.appreciation = '—';
           }
+          // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève INAPTE → « INAPTE »
+          //    (rouge), moyenne annuelle null — exclu de la moyenne générale annuelle.
+          if (isEpsSubject(subject) && isSportInapte(student.sportAptitude)) {
+            sc.moyenneAnnuelle = null;
+            sc.appreciation = 'INAPTE';
+          }
         }
 
         // Moyenne générale annuelle
         const moyennes = subjectList
+          .filter((s) => !(isEpsSubject(s) && isSportInapte(student.sportAptitude)))
           .map(s => student.subjectScores[s.id]?.moyenneAnnuelle)
           .filter((m: number | null | undefined): m is number => m !== null && m !== undefined);
         if (moyennes.length > 0) {
@@ -6809,18 +6973,23 @@ function VueParMatiereAnnuel({
         isVueParMatiere: true,
         subjects: subjects.map(s => {
           const sc = student.subjectScores[s.id];
+          // ⭐ 2026-12-29 — SANTÉ & SPORT : EPS d'un élève INAPTE → score null,
+          //    appreciation 'INAPTE', isInapte: true (le PDF affiche « INAPTE »
+          //    en rouge) — l'EPS est exclue des moyennes envoyées.
+          const epsInapte = isEpsSubject(s) && isSportInapte(student.sportAptitude);
           return {
             name: s.name,
-            score: sc?.moyenneAnnuelle ?? null,
+            score: epsInapte ? null : (sc?.moyenneAnnuelle ?? null),
             qualitativeCode: isMaternelle ? null : null,
             isAbsent: false,
-            appreciation: sc?.appreciation ?? '—',
+            isInapte: epsInapte ? true : undefined,
+            appreciation: epsInapte ? 'INAPTE' : (sc?.appreciation ?? '—'),
             vueParMatiere: {
-              em1: sc?.emAnnuel ?? null,  // EM annuel → colonne EM1
+              em1: epsInapte ? null : (sc?.emAnnuel ?? null),  // EM annuel → colonne EM1
               em2: null,                  // pas de EM2 en annual
-              moyEm: sc?.emAnnuel ?? null, // Moy. EM = EM annuel
-              ec: sc?.ecAnnuel ?? null,    // EC annuel
-              moyenne: sc?.moyenneAnnuelle ?? null,
+              moyEm: epsInapte ? null : (sc?.emAnnuel ?? null), // Moy. EM = EM annuel
+              ec: epsInapte ? null : (sc?.ecAnnuel ?? null),    // EC annuel
+              moyenne: epsInapte ? null : (sc?.moyenneAnnuelle ?? null),
             },
           };
         }),

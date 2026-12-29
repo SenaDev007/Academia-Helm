@@ -127,6 +127,10 @@ export interface BulletinPdfData {
     score: number | null;
     qualitativeCode?: string | null;
     isAbsent: boolean;
+    // ⭐ 2026-12-29 — Élève INAPTE au sport (étape « Santé & Sport ») : la
+    // cellule de cette matière affiche « INAPTE » en rouge dans le PDF et la
+    // matière est exclue de tous les totaux/bilans.
+    isInapte?: boolean;
     appreciation: string;
     // ⭐ Primaire — CM (Connaissance et Maîtrise) sur 18 + CP (Compétence et
     //    Pratique) sur 2. Valeurs envoyées par le frontend depuis le grade
@@ -862,10 +866,14 @@ export class BulletinPdfService {
         const sCheck = code === 'S' ? '<strong style="color:#0f172a">X</strong>' : '';
         const psCheck = code === 'PS' ? '<strong style="color:#d97706">X</strong>' : '';
         const absent = s.isAbsent ? '<span style="color:red;font-size:8px">ABS</span>' : '';
-        const directorVisaCell = s.directorVisa || s.appreciation || '—';
+        // ⭐ 2026-12-29 — Élève INAPTE au sport : cellule « INAPTE » en rouge
+        const inapte = s.isInapte ? '<span style="color:#dc2626;font-size:8px;font-weight:bold">INAPTE</span>' : '';
+        const directorVisaCell = s.isInapte
+          ? '<span style="color:#dc2626;font-weight:bold">INAPTE</span>'
+          : (s.directorVisa || s.appreciation || '—');
         return `<tr>
           <td style="padding:5px 3px;font-size:10px;">${s.name}</td>
-          <td style="padding:5px 3px;text-align:center;font-size:11px;">${tsCheck || absent}</td>
+          <td style="padding:5px 3px;text-align:center;font-size:11px;">${inapte || tsCheck || absent}</td>
           <td style="padding:5px 3px;text-align:center;font-size:11px;">${sCheck}</td>
           <td style="padding:5px 3px;text-align:center;font-size:11px;">${psCheck}</td>
           <td style="padding:5px 3px;text-align:center;font-size:9px;color:#64748b;">${s.appreciation}</td>
@@ -879,18 +887,20 @@ export class BulletinPdfService {
         // ⭐ FIX 2026-09-16 — `!= null` couvre AUSSI undefined (champ absent du
         //    payload) : `s.score !== null` était VRAI pour undefined →
         //    s.score.toFixed() → TypeError → 500 « Erreur lors de la génération »
-        const scoreNum = !s.isAbsent && s.score != null ? Number(s.score) : null;
+        const scoreNum = !s.isAbsent && !s.isInapte && s.score != null ? Number(s.score) : null;
         // ⭐ Utiliser les vraies valeurs CM/CP envoyées par le frontend (depuis
         //    le grade.comment JSON {cm, cp}). Ne plus recalculer avec score*0.9
         //    qui produisait des décimales imprécises (CM 16,2 au lieu de 16).
         const cm = s.cm != null ? Math.round(Number(s.cm)) : (scoreNum !== null ? Math.round(scoreNum * 0.9) : null);
         const cp = s.cp != null ? Math.round(Number(s.cp)) : (cm !== null ? Math.round(scoreNum - cm) : null);
-        const scoreVal = s.isAbsent
+        const scoreVal = s.isInapte
+          ? '<span style="color:#dc2626;font-size:8px;font-weight:bold">INAPTE</span>'
+          : s.isAbsent
           ? '<span style="color:red;font-size:8px;font-weight:bold">ABS</span>'
           : s.score != null
             ? `<span style="color:${s.score >= 10 ? '#059669' : '#dc2626'};font-weight:bold">${Number(s.score).toFixed(2)}</span>`
             : '—';
-        const reached = !s.isAbsent && s.score != null && s.score >= 10;
+        const reached = !s.isAbsent && !s.isInapte && s.score != null && s.score >= 10;
         // ⭐ Use "Oui"/"Non" text instead of ✓ to avoid font rendering issues in PDF
         const yes = '<strong style="color:#059669">Oui</strong>';
         const no = '<strong style="color:#dc2626">Non</strong>';
@@ -1463,7 +1473,9 @@ ${page2Content}
             ? '<span style="color:#dc2626;font-size:8px;font-weight:bold;">ABS</span>'
             : '<span style="color:#94a3b8;">—</span>');
       const moyCell = (v: number | null | undefined) =>
-        typeof v === 'number'
+        s.isInapte
+          ? '<span style="color:#dc2626;font-size:8px;font-weight:bold;">INAPTE</span>'
+          : typeof v === 'number'
           ? `<span style="color:${v >= 10 ? '#059669' : '#dc2626'};font-weight:bold;">${v.toFixed(2)}</span>`
           : '<span style="color:#94a3b8;">—</span>';
       const rang = s.secRank ? formatRank(s.secRank, feminine) : '—';
@@ -2012,7 +2024,9 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
     // ⭐ 2026-11-24 — Groupes catégorisés avec bandeaux (5 colonnes :
     //    Matière | Note | Rang | Appréciation | Professeur).
     const buildEvalSubjectRow = (s: any): string => {
-      const noteCell = s.isAbsent
+      const noteCell = s.isInapte
+        ? '<span style="color:#dc2626;font-size:8px;font-weight:bold;">INAPTE</span>'
+        : s.isAbsent
         ? '<span style="color:#dc2626;font-size:8px;font-weight:bold;">ABS</span>'
         : (typeof s.score === 'number'
           ? `<span style="color:${s.score >= 10 ? '#0f172a' : '#dc2626'};font-weight:bold;">${s.score.toFixed(2)}</span>`
@@ -2408,8 +2422,12 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
       return fca + sca + ex;
     });
     const markObtained = subjectTotals100.reduce((a, b) => a + b, 0);
-    const markObtainable = 100 * nbSubjects;
-    const pupilAverage = nbSubjects > 0 ? markObtained / nbSubjects : 0;
+    // ⭐ 2026-12-29 — Élève INAPTE au sport : son EPS est exclue du bilan EN
+    // (Mark Obtainable / moyenne = matières comptées uniquement). Les absents
+    // conservent le comportement historique (total 0 compté).
+    const inapteCount = subjects.filter((s: any) => s.isInapte).length;
+    const markObtainable = 100 * (nbSubjects - inapteCount);
+    const pupilAverage = (nbSubjects - inapteCount) > 0 ? markObtained / (nbSubjects - inapteCount) : 0;
 
     // Pupil info
     const admissionNo = data.admissionNumber || data.studentMatricule || '—';
@@ -2479,13 +2497,17 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
       const hasScore = s.firstCA !== null && s.firstCA !== undefined
         || s.secondCA !== null && s.secondCA !== undefined
         || s.exam !== null && s.exam !== undefined;
+      // ⭐ 2026-12-29 — Élève INAPTE au sport : cellule « INAPTE » rouge
+      const inapteBadge = '<span style="color:#dc2626;font-size:7px;font-weight:bold;">INAPTE</span>';
       const fcaStr = s.firstCA === null || s.firstCA === undefined || s.isAbsent
         ? '<span style="color:#94a3b8;">—</span>' : String(s.firstCA);
       const scaStr = s.secondCA === null || s.secondCA === undefined || s.isAbsent
         ? '<span style="color:#94a3b8;">—</span>' : String(s.secondCA);
       const examStr = s.exam === null || s.exam === undefined || s.isAbsent
         ? '<span style="color:#94a3b8;">—</span>' : String(s.exam);
-      const totalStr = s.isAbsent
+      const totalStr = s.isInapte
+        ? inapteBadge
+        : s.isAbsent
         ? '<span style="color:red;font-size:7px;font-weight:bold;">ABS</span>'
         : hasScore ? `<strong style="color:#0A2A5E;">${total100.toFixed(1)}</strong>`
           : '<span style="color:#94a3b8;">—</span>';
@@ -2494,8 +2516,10 @@ ${data.schoolLogo ? `<img src="${data.schoolLogo}" class="watermark" style="widt
       const lowestStr = s.lowestInClass !== null && s.lowestInClass !== undefined
         ? s.lowestInClass.toFixed(1) : '—';
       const posStr = s.subjectPosition ? this.enOrdinal(s.subjectPosition) : '—';
-      const gradeStr = s.grade || this.enGradeFor(total100);
-      const remarkStr = s.remark || (this.enTierFor(total100)?.label ?? '—');
+      const gradeStr = s.isInapte ? '—' : (s.grade || this.enGradeFor(total100));
+      const remarkStr = s.isInapte
+        ? '<span style="color:#dc2626;font-weight:bold;">INAPTE</span>'
+        : (s.remark || (this.enTierFor(total100)?.label ?? '—'));
       return `<tr>
         <td style="padding:4px 5px;font-size:9px;text-align:left;">${s.name}</td>
         <td style="padding:4px;text-align:center;font-size:9px;">${fcaStr}</td>
@@ -3062,6 +3086,15 @@ ${page2Content}
     const sortedSubjectsVpm = sortSubjectsByCategory(data.subjects);
     const buildVpmSubjectRow = (subject: any): string => {
       const vpm = subject.vueParMatiere;
+      // ⭐ 2026-12-29 — Élève INAPTE au sport : ligne EPS « INAPTE » en rouge
+      if (subject.isInapte) {
+        return `<tr>
+        <td style="padding:6px 4px;font-size:10px;font-weight:600;">${subject.name}</td>
+        <td colspan="4" style="padding:6px 4px;text-align:center;color:#94a3b8;font-size:9px;">—</td>
+        <td style="padding:6px 4px;text-align:center;font-size:11px;font-weight:bold;color:#dc2626;">INAPTE</td>
+        <td style="padding:6px 4px;text-align:center;font-size:9px;color:#dc2626;font-weight:bold;">INAPTE</td>
+      </tr>`;
+      }
       if (!vpm) {
         return `<tr>
           <td style="padding:6px 4px;font-size:10px;">${subject.name}</td>

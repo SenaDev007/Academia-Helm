@@ -5064,6 +5064,22 @@ type MissingNumberItem = {
   sentCount: number;
 };
 
+// ⭐ 2026-12-30 — Lignes du modal d'édition COMPLÈTE du responsable (demande
+//    promoteur : « modifier le responsable de l'enfant ainsi que le numéro
+//    WhatsApp ») — chargées depuis GET /students/:id (studentGuardians,
+//    tuteur principal d'abord) et persistées en BASE DE DONNÉES.
+type GuardianEditRow = {
+  studentGuardianId: string;
+  guardianId: string;
+  firstName: string;
+  lastName: string;
+  relationship: string;
+  phone: string;
+  isPrimary: boolean;
+};
+
+const GUARDIAN_EDIT_RELATIONSHIPS = ['PÈRE', 'MÈRE', 'TUTEUR', 'TUTRICE', 'GRAND-PARENT', 'AUTRE'];
+
 // ── Calcul TRIMESTRIEL « vue par matière » — copie documentée de
 //    VueParMatiereTrimestriel.loadData (source unique de vérité : si le
 //    calcul évolue, mettre à jour LES DEUX implémentations). Retourne les
@@ -5709,6 +5725,191 @@ function MissingWhatsAppTab({
     }
   };
 
+  // ── ⭐ 2026-12-30 — Édition COMPLÈTE du responsable (demande promoteur :
+  //    « modifier le responsable de l'enfant ainsi que le numéro WhatsApp »).
+  //    Le modal charge la fiche élève (GET /students/:id → studentGuardians,
+  //    tuteur principal d'abord) et édite CHAQUE responsable : prénom, nom,
+  //    lien, numéro — persistés en BASE DE DONNÉES :
+  //      • nom → PUT /students/:id/guardians/:guardianId (table guardians),
+  //      • lien → PUT /students/:id/guardians/relation/:studentGuardianId
+  //        (table student_guardians),
+  //      • numéro → PATCH …/whatsapp-missing-numbers/guardian-phone — le MÊME
+  //        endpoint que la correction rapide : normalisation + PURGE du
+  //        registre pour l'ancien ET le nouveau numéro (le pré-check Meta
+  //        ré-évaluera et re-consignera si toujours invalide).
+  //    Aucun responsable lié → CRÉATION (POST, isPrimary, createAccount:
+  //    false — corrige aussi les lignes « sans guardianId » de la liste).
+  //    La modification se propage PARTOUT (bulletins, finance, portail
+  //    parent, envois futurs).
+  const [gEdit, setGEdit] = useState<MissingNumberItem | null>(null);
+  const [gLoading, setGLoading] = useState(false);
+  const [gRows, setGRows] = useState<GuardianEditRow[]>([]);
+  const [gOrig, setGOrig] = useState<GuardianEditRow[]>([]);
+  const [gSaving, setGSaving] = useState(false);
+  const [gError, setGError] = useState<string | null>(null);
+  // Formulaire de création (aucun responsable lié à l'élève)
+  const [gNewFirst, setGNewFirst] = useState('');
+  const [gNewLast, setGNewLast] = useState('');
+  const [gNewRel, setGNewRel] = useState('PÈRE');
+  const [gNewPhone, setGNewPhone] = useState('');
+
+  const openGuardianEdit = async (item: MissingNumberItem) => {
+    setGEdit(item);
+    setGError(null);
+    setGRows([]);
+    setGOrig([]);
+    setGNewFirst('');
+    setGNewLast('');
+    setGNewRel('PÈRE');
+    setGNewPhone('');
+    setGLoading(true);
+    try {
+      const res = await apiClient.get(`/students/${encodeURIComponent(item.studentId)}`);
+      // Tolère l'enveloppe { data: {...} } comme le corps brut — même lecture
+      // que le crayon « Corriger la fiche » (GradingSheet).
+      const payload: any = res.data;
+      const s = (payload && payload.data && typeof payload.data === 'object' && !Array.isArray(payload.data)) ? payload.data : payload;
+      const sgs: any[] = Array.isArray(s?.studentGuardians) ? s.studentGuardians : [];
+      const rows: GuardianEditRow[] = sgs
+        .filter((sg) => sg?.guardian?.id)
+        .map((sg) => ({
+          studentGuardianId: String(sg.id || ''),
+          guardianId: String(sg.guardian.id),
+          firstName: String(sg.guardian.firstName ?? ''),
+          lastName: String(sg.guardian.lastName ?? ''),
+          relationship: String(sg.relationship ?? ''),
+          phone: String(sg.guardian.phone ?? ''),
+          isPrimary: sg.isPrimary === true,
+        }))
+        .sort((a, b) => (a.isPrimary === b.isPrimary)
+          ? `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`, 'fr')
+          : (a.isPrimary ? -1 : 1));
+      setGRows(rows);
+      setGOrig(rows.map((r) => ({ ...r })));
+    } catch {
+      setGError(isEN ? 'Could not load the pupil record.' : "Impossible de charger la fiche de l'élève.");
+    } finally {
+      setGLoading(false);
+    }
+  };
+
+  const patchGRow = (guardianId: string, field: 'firstName' | 'lastName' | 'relationship' | 'phone', value: string) => {
+    setGRows((prev) => prev.map((r) => {
+      if (r.guardianId !== guardianId) return r;
+      const next = { ...r };
+      if (field === 'firstName') next.firstName = value;
+      else if (field === 'lastName') next.lastName = value;
+      else if (field === 'relationship') next.relationship = value;
+      else next.phone = value;
+      return next;
+    }));
+  };
+
+  const saveGuardianEdit = async () => {
+    if (!gEdit) return;
+    // Création (aucun responsable lié) : les 4 champs sont requis ensemble
+    if (gRows.length === 0) {
+      if (gNewFirst.trim() || gNewLast.trim() || gNewPhone.trim()) {
+        if (!gNewFirst.trim() || !gNewLast.trim() || !gNewPhone.trim()) {
+          setGError(isEN
+            ? 'To add the guardian: first name, last name and WhatsApp number are all required.'
+            : 'Pour ajouter le responsable : le prénom, le nom et le numéro WhatsApp sont tous requis.');
+          return;
+        }
+      } else {
+        setGError(isEN ? 'Fill the guardian details first.' : 'Renseignez d\'abord les informations du responsable.');
+        return;
+      }
+    }
+    for (const r of gRows) {
+      if (!r.firstName.trim() || !r.lastName.trim()) {
+        setGError(isEN ? 'Guardian first name and last name are required.' : 'Le prénom et le nom du responsable sont requis.');
+        return;
+      }
+      if (!r.phone.trim()) {
+        setGError(isEN ? 'The WhatsApp number is required — it is what allows the report card to be sent.' : 'Le numéro WhatsApp est obligatoire — c\'est lui qui permet l\'envoi du bulletin.');
+        return;
+      }
+    }
+    setGSaving(true);
+    setGError(null);
+    try {
+      const sid = encodeURIComponent(gEdit.studentId);
+      const errors: string[] = [];
+      if (gRows.length === 0) {
+        // Aucun responsable lié → CRÉATION (sans compte utilisateur)
+        try {
+          await apiClient.post(`/students/${sid}/guardians`, {
+            firstName: gNewFirst.trim(),
+            lastName: gNewLast.trim(),
+            relationship: gNewRel.trim() || 'TUTEUR',
+            phone: gNewPhone.trim(),
+            isPrimary: true,
+            createAccount: false,
+          });
+        } catch (err: any) {
+          const m = err?.response?.data?.message || err?.response?.data?.error || err?.message;
+          errors.push(Array.isArray(m) ? m.join(' • ') : (typeof m === 'string' && m) || (isEN ? 'creation failed' : 'échec de la création'));
+        }
+      } else {
+        for (const r of gRows) {
+          const o = gOrig.find((x) => x.guardianId === r.guardianId);
+          if (!o) continue;
+          // 1. Nom du responsable → table guardians (source unique)
+          if (r.firstName.trim() !== o.firstName || r.lastName.trim() !== o.lastName) {
+            try {
+              await apiClient.put(`/students/${sid}/guardians/${encodeURIComponent(r.guardianId)}`, {
+                firstName: r.firstName.trim(),
+                lastName: r.lastName.trim(),
+              });
+            } catch (err: any) {
+              const m = err?.response?.data?.message || err?.message;
+              errors.push(`${o.firstName} ${o.lastName} : ${Array.isArray(m) ? m.join(' • ') : m || 'échec'}`);
+            }
+          }
+          // 2. Lien élève-responsable → table student_guardians
+          if (r.relationship.trim() !== o.relationship) {
+            try {
+              await apiClient.put(`/students/${sid}/guardians/relation/${encodeURIComponent(r.studentGuardianId)}`, {
+                relationship: r.relationship.trim(),
+              });
+            } catch (err: any) {
+              const m = err?.response?.data?.message || err?.message;
+              errors.push(`${o.firstName} ${o.lastName} : ${Array.isArray(m) ? m.join(' • ') : m || 'échec (lien)'}`);
+            }
+          }
+          // 3. Numéro WhatsApp → PATCH maison : normalisation + purge du
+          //    registre (ancien ET nouveau numéro)
+          if (r.phone.trim() !== o.phone) {
+            try {
+              await apiClient.patch('/institutional-exams/bulletins/whatsapp-missing-numbers/guardian-phone', {
+                guardianId: r.guardianId,
+                phone: r.phone.trim(),
+                previousPhone: o.phone || undefined,
+              });
+            } catch (err: any) {
+              const m = err?.response?.data?.message || err?.message;
+              errors.push(`${o.firstName} ${o.lastName} : ${Array.isArray(m) ? m.join(' • ') : m || 'échec (numéro)'}`);
+            }
+          }
+        }
+      }
+      if (errors.length > 0) {
+        setGError(errors.join(' • '));
+        return;
+      }
+      toastSuccess(isEN ? 'Guardian saved to database' : 'Responsable enregistré en base de données', {
+        description: isEN
+          ? 'The change propagates everywhere (report cards, finance, parent portal, future sends).'
+          : 'La modification se propage partout (bulletins, finance, portail parent, envois futurs).',
+      });
+      setGEdit(null);
+      await loadItems();
+    } finally {
+      setGSaving(false);
+    }
+  };
+
   // ── RATTRAPAGE : relance l'envoi groupé du bulletin choisi — la garde
   //    anti-doublon du backend écarte automatiquement les parents qui ont
   //    DÉJÀ reçu (PARENT_SENT) → seuls les manquants partent réellement.
@@ -5861,8 +6062,8 @@ function MissingWhatsAppTab({
         </p>
         <p>
           {isEN
-            ? 'Lists, per class, the parents excluded from report-card sends: no number configured, or a number detected as non-WhatsApp (Meta contact check / error 131026). Edit the number, save it directly, then run the catch-up send below — parents who already received the report card are never re-sent.'
-            : 'Répertorie, par classe, les parents écartés des envois de bulletins : aucun numéro configuré, ou numéro détecté hors WhatsApp (vérification contacts Meta / erreur 131026). Corrigez le numéro, enregistrez-le directement, puis lancez le rattrapage ci-dessous — les parents qui ont déjà reçu le bulletin ne sont jamais renvoyés.'}
+            ? 'Lists, per class, the parents excluded from report-card sends: no number configured, or a number detected as non-WhatsApp (Meta contact check / error 131026). Edit the guardian (first name, last name, relationship) and/or the WhatsApp number — everything is saved directly to the database and propagates everywhere — then run the catch-up send below: parents who already received the report card are never re-sent.'
+            : 'Répertorie, par classe, les parents écartés des envois de bulletins : aucun numéro configuré, ou numéro détecté hors WhatsApp (vérification contacts Meta / erreur 131026). Modifiez le responsable (prénom, nom, lien) et/ou le numéro WhatsApp — tout est enregistré directement en base de données et se propage partout (bulletins, finance, portail parent) — puis lancez le rattrapage ci-dessous : les parents qui ont déjà reçu le bulletin ne sont jamais renvoyés.'}
         </p>
       </div>
 
@@ -5971,9 +6172,24 @@ function MissingWhatsAppTab({
                     {/* Correction */}
                     <div className="flex-1 flex items-center gap-2 min-w-0">
                       {!item.guardianId ? (
-                        <p className="text-[11px] text-slate-400 italic">
-                          {isEN ? 'Link a guardian first (Student module → Family).' : 'Reliez d\'abord un responsable (module Élève → Famille).'}
-                        </p>
+                        <>
+                          <p className="text-[11px] text-slate-400 italic flex-1">
+                            {isEN ? 'No guardian linked yet.' : 'Aucun responsable lié pour le moment.'}
+                          </p>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => openGuardianEdit(item)}
+                            disabled={gSaving && gEdit?.studentId === item.studentId}
+                            title={isEN
+                              ? 'Create and link the guardian, with the WhatsApp number'
+                              : 'Créer et relier le responsable, avec le numéro WhatsApp'}
+                            className="text-[11px] font-bold shrink-0"
+                          >
+                            <PenTool className="w-3.5 h-3.5" />
+                            {isEN ? 'Add guardian' : 'Ajouter responsable'}
+                          </Button>
+                        </>
                       ) : (
                         <>
                           <input
@@ -5993,6 +6209,19 @@ function MissingWhatsAppTab({
                               ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
                               : <Save className="w-3.5 h-3.5" />}
                             {isEN ? 'Save' : 'Enregistrer'}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => openGuardianEdit(item)}
+                            disabled={savingId === item.studentId}
+                            title={isEN
+                              ? 'Edit guardian (first name, last name, relationship) and the WhatsApp number — saved to the database'
+                              : 'Modifier le responsable (prénom, nom, lien) et le numéro WhatsApp — enregistré en base de données'}
+                            className="text-[11px] font-bold shrink-0"
+                          >
+                            <PenTool className="w-3.5 h-3.5" />
+                            {isEN ? 'Edit guardian' : 'Modifier responsable'}
                           </Button>
                         </>
                       )}
@@ -6076,6 +6305,137 @@ function MissingWhatsAppTab({
             : 'Les crédits ne sont consommés que pour les bulletins réellement envoyés. Les numéros toujours invalidés sont re-consignés dans Paramètres → WhatsApp → Numéros non WhatsApp.'}
         </p>
       </div>
+
+      {/* ── ⭐ 2026-12-30 — Modal : édition du responsable + numéro WhatsApp → BASE DE DONNÉES ── */}
+      {gEdit && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40" onClick={() => { if (!gSaving && !gLoading) setGEdit(null); }}>
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[85vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+            <div className="p-5">
+              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <Users className="w-5 h-5 text-rose-600" />
+                {isEN ? 'Edit guardian & WhatsApp number' : 'Modifier le responsable et le numéro WhatsApp'}
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5 mb-3">
+                {isEN ? 'Pupil' : 'Élève'} : <span className="font-semibold text-slate-700">{gEdit.studentName}</span>
+                {gEdit.classId ? ` · ${classNameOf(gEdit.classId)}` : ''}
+              </p>
+
+              {gLoading ? (
+                <div className="flex items-center justify-center py-8">
+                  <Loader2 className="w-6 h-6 animate-spin text-rose-600" />
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {gRows.length === 0 && (
+                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800">
+                      {isEN
+                        ? 'No guardian is linked to this pupil — filling the form below will CREATE the guardian (no user account is provisioned).'
+                        : 'Aucun responsable n\'est lié à cet élève — le formulaire ci-dessous CRÉERA le responsable (sans créer de compte utilisateur).'}
+                    </div>
+                  )}
+                  {gRows.map((r, idx) => (
+                    <div key={r.guardianId} className="border border-slate-200 rounded-xl p-3 space-y-2">
+                      <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wide flex items-center gap-1.5">
+                        <Users className="w-3.5 h-3.5" />
+                        {isEN
+                          ? (r.isPrimary ? 'Primary guardian' : 'Guardian')
+                          : (r.isPrimary ? 'Responsable principal' : 'Responsable')} {idx + 1}
+                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          value={r.firstName}
+                          onChange={(e) => patchGRow(r.guardianId, 'firstName', e.target.value)}
+                          placeholder={isEN ? 'First name' : 'Prénom'}
+                          className="text-xs border border-slate-300 rounded-lg px-2 py-1.5 outline-none focus:ring-2 focus:ring-rose-500"
+                        />
+                        <input
+                          value={r.lastName}
+                          onChange={(e) => patchGRow(r.guardianId, 'lastName', e.target.value)}
+                          placeholder={isEN ? 'Last name' : 'Nom'}
+                          className="text-xs border border-slate-300 rounded-lg px-2 py-1.5 outline-none focus:ring-2 focus:ring-rose-500"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <select
+                          value={r.relationship}
+                          onChange={(e) => patchGRow(r.guardianId, 'relationship', e.target.value)}
+                          className="text-xs border border-slate-300 rounded-lg px-2 py-1.5 bg-white outline-none focus:ring-2 focus:ring-rose-500"
+                        >
+                          {!GUARDIAN_EDIT_RELATIONSHIPS.includes(r.relationship) && r.relationship && (
+                            <option value={r.relationship}>{r.relationship}</option>
+                          )}
+                          {GUARDIAN_EDIT_RELATIONSHIPS.map((o) => <option key={o} value={o}>{o}</option>)}
+                        </select>
+                        <input
+                          value={r.phone}
+                          onChange={(e) => patchGRow(r.guardianId, 'phone', e.target.value)}
+                          placeholder={isEN ? 'WhatsApp number' : 'Numéro WhatsApp'}
+                          inputMode="tel"
+                          className="text-xs font-semibold border border-slate-300 rounded-lg px-2 py-1.5 outline-none focus:ring-2 focus:ring-rose-500"
+                        />
+                      </div>
+                    </div>
+                  ))}
+                  {gRows.length === 0 && (
+                    <div className="border border-dashed border-rose-300 rounded-xl p-3 space-y-2">
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          value={gNewFirst}
+                          onChange={(e) => setGNewFirst(e.target.value)}
+                          placeholder={isEN ? 'First name' : 'Prénom'}
+                          className="text-xs border border-slate-300 rounded-lg px-2 py-1.5 outline-none focus:ring-2 focus:ring-rose-500"
+                        />
+                        <input
+                          value={gNewLast}
+                          onChange={(e) => setGNewLast(e.target.value)}
+                          placeholder={isEN ? 'Last name' : 'Nom'}
+                          className="text-xs border border-slate-300 rounded-lg px-2 py-1.5 outline-none focus:ring-2 focus:ring-rose-500"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <select
+                          value={gNewRel}
+                          onChange={(e) => setGNewRel(e.target.value)}
+                          className="text-xs border border-slate-300 rounded-lg px-2 py-1.5 bg-white outline-none focus:ring-2 focus:ring-rose-500"
+                        >
+                          {GUARDIAN_EDIT_RELATIONSHIPS.map((o) => <option key={o} value={o}>{o}</option>)}
+                        </select>
+                        <input
+                          value={gNewPhone}
+                          onChange={(e) => setGNewPhone(e.target.value)}
+                          placeholder={isEN ? 'WhatsApp number' : 'Numéro WhatsApp'}
+                          inputMode="tel"
+                          className="text-xs font-semibold border border-slate-300 rounded-lg px-2 py-1.5 outline-none focus:ring-2 focus:ring-rose-500"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {gError && (
+                    <div className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-[11px] text-red-700">{gError}</div>
+                  )}
+
+                  <p className="text-[10px] text-slate-400">
+                    {isEN
+                      ? 'Saved directly to the database — the number change also clears the non-WhatsApp registry entry (Meta will re-check automatically).'
+                      : 'Enregistré directement en base de données — la modification du numéro purge aussi le registre « Numéros non WhatsApp » (Meta re-vérifiera automatiquement).'}
+                  </p>
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <Button variant="outline" size="sm" onClick={() => setGEdit(null)} disabled={gSaving}>
+                      {isEN ? 'Cancel' : 'Annuler'}
+                    </Button>
+                    <Button size="sm" onClick={saveGuardianEdit} disabled={gSaving} className="bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold">
+                      {gSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                      {isEN ? 'Save to database' : 'Enregistrer en base'}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

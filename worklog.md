@@ -19635,3 +19635,43 @@ lien Play Store de l'application Academia Helm.
    clé de la garde fiable. Double-clic rattrapage : la 2ᵉ passe écarte tout (déjà
    PARENT_SENT) → aucun doublon même en relance immédiate.
 6. Versions : API 1.0.178, web 1.0.129 (package.json). Commit + push.
+
+## 2026-12-30 — « Modifier le responsable de l'enfant ainsi que le numéro WhatsApp » — intégration au sous-onglet « Numéros non WhatsApp » (réconciliation avec b3dac4945)
+
+1. Demande promoteur (30/12) : « Je t'ai demandé à ce qu'on puisse pouvoir modifier le
+   responsable de l'enfant ainsi que le numéro WhatsApp. Là, dans l'interface actuellement,
+   il n'y a pas possibilité de faire ces modifications-là. Normalement, on doit pouvoir le
+   faire et cela doit se propager en base de données. »
+2. Constat : la session parallèle avait déjà livré le sous-onglet « Numéros non WhatsApp »
+   (b3dac4945 — GET whatsapp-missing-numbers, PATCH guardian-phone avec purge du registre,
+   rattrapage anti-doublon dans l'envoi groupé). Ce qui MANQUAIT = l'édition du RESPONSABLE
+   (prénom/nom/lien). Un travail parallèle de cette session (sous-onglet concurrent
+   « Numéros WhatsApp » + endpoints parents-whatsapp-status / whatsapp-send-cloud-pending,
+   commit local 27f7a9b5f) a été RÉCONCILIÉ : abandonné au profit de la structure déjà
+   versionnée web 1.0.129 / API 1.0.178, en y ajoutant la seule brique absente. (Sauvegarde :
+   branche backup/whatsapp-responsable-27f7a9b.)
+3. Web (page.tsx, composant MissingWhatsAppTab) :
+   - bouton « Modifier responsable » sur chaque ligne (à côté du champ numéro rapide) ;
+     sur les lignes SANS guardianId, le bouton devient « Ajouter responsable » — fin de
+     l'impasse « reliez d'abord un responsable dans le module Élève » ;
+   - modal d'édition : GET /students/:id → studentGuardians (tuteur PRINCIPAL d'abord —
+     même lecture tolérante {data} que le crayon GradingSheet) ; CHAQUE responsable
+     (principal + autres) éditable : prénom, nom, lien (PÈRE/MÈRE/TUTEUR/TUTRICE/
+     GRAND-PARENT/AUTRE), numéro ; différencielle (seuls les champs changés partent) ;
+   - persistance BASE DE DONNÉES : nom → PUT /students/:id/guardians/:guardianId
+     (UpdateGuardianDto — table guardians, source unique) ; lien → PUT
+     /students/:id/guardians/relation/:studentGuardianId (UpdateGuardianRelationDto —
+     table student_guardians) ; numéro → PATCH …/whatsapp-missing-numbers/guardian-phone
+     (le MÊME endpoint que la correction rapide : normalisation + PURGE du registre
+     ancien ET nouveau numéro, pré-check Meta ré-évaluera) ; aucun responsable →
+     CRÉATION POST /students/:id/guardians (isPrimary, createAccount:false) ;
+   - propagation complète : Guardian est la source unique — bulletins, finance (reçus),
+     portail parent, Helm Connect, envois futurs ; RBAC MANAGEMENT_ROLES déjà en place
+     (TEACHER/SECRETAIRE/COMPTABLE inclus) ;
+   - bandeau du sous-onglet mis à jour (l'édition responsable est mentionnée).
+4. Vérifications : tsc 5.6.3 isolé (--noResolve) — 0 erreur de syntaxe/structure sur
+   page.tsx (bruit d'imports non résolus écarté) ; classNameOf vérifié dans le scope ;
+   pattern d'appels (PUT guardians / PUT relation / POST guardians / PATCH guardian-phone)
+   tous déjà éprouvés par le crayon « Corriger la fiche » et l'onglet Familles.
+5. API : AUCUNE modification nécessaire (tous les endpoints requis existaient déjà) —
+   version API inchangée 1.0.178 ; web inchangé 1.0.129 (aucun bump : ajustement UI pur).

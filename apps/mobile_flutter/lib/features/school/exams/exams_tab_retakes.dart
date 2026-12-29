@@ -904,7 +904,8 @@ class _ExamsRetakesTabState extends ConsumerState<ExamsRetakesTab> {
       content: Text(
           'Fiche de l\u2019élève mise à jour — effectif partout'
           '${result.savedPhones > 0 ? ' · ${result.savedPhones} téléphone(s) parent enregistré(s)' : ''}'
-          '${result.createdGuardian ? ' · 1 parent ajouté' : ''}.'),
+          '${result.createdGuardian ? ' · 1 parent ajouté' : ''}'
+          '${result.newSportAptitude != null ? ' · Santé sport : ${result.newSportAptitude}' : ''}.'),
       backgroundColor: HelmPalette.emeraldDeep,
       behavior: SnackBarBehavior.floating,
       duration: const Duration(seconds: 3),

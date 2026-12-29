@@ -37,6 +37,7 @@ class StudentRecordEditResult {
     this.savedPhones = 0,
     this.savedGuardianNames = 0,
     this.createdGuardian = false,
+    this.newSportAptitude,
   });
 
   final String fullName;
@@ -45,6 +46,10 @@ class StudentRecordEditResult {
   /// ou le prénom a été corrigé (PUT guardians accepte firstName/lastName).
   final int savedGuardianNames;
   final bool createdGuardian;
+  /// ⭐ 2026-12-29 — SANTÉ & SPORT : aptitude persistée/confirmée par ce
+  /// dialogue ('APTE' | 'INAPTE' — null si non renseignée) pour que
+  /// l'appelant puisse rafraîchir ses badges EPS immédiatement.
+  final String? newSportAptitude;
 }
 
 /// Responsable (parent/tuteur) affiché dans le modal — parité GuardianRow web.
@@ -128,6 +133,16 @@ class _StudentRecordEditDialogState extends State<_StudentRecordEditDialog> {
   final TextEditingController _newGPhoneCtrl = TextEditingController();
 
   String _gender = ''; // '' | 'M' | 'F'
+  // ⭐ 2026-12-29 — SANTÉ & SPORT (demande promoteur : « ajouter la section
+  // santé sport pour notifier si l'élève est apte ou inapte afin que
+  // l'enseignant même puisse modifier cela ») — parité du modal web :
+  // null = non renseigné (aucune écriture), sinon 'APTE' | 'INAPTE'.
+  // Persistance PUT /students/:id/medical → « INAPTE » rouge sur l'EPS
+  // partout (saisie, validation, registre, rattrapage, moyennes, bulletins).
+  String? _sportAptitude;
+  String? _initialSportAptitude;
+  String _initialAptitudeComment = '';
+  final TextEditingController _aptitudeCommentCtrl = TextEditingController();
   String _newGRel = 'PÈRE';
   List<_GuardianRow> _guardians = <_GuardianRow>[];
   final Map<String, TextEditingController> _phoneCtrls = <String, TextEditingController>{};
@@ -153,6 +168,7 @@ class _StudentRecordEditDialogState extends State<_StudentRecordEditDialog> {
     _newGFirstCtrl.dispose();
     _newGLastCtrl.dispose();
     _newGPhoneCtrl.dispose();
+    _aptitudeCommentCtrl.dispose();
     for (final TextEditingController c in _phoneCtrls.values) {
       c.dispose();
     }
@@ -187,6 +203,13 @@ class _StudentRecordEditDialogState extends State<_StudentRecordEditDialog> {
         _firstCtrl.text = (s['firstName'] ?? '').toString();
         _lastCtrl.text = (s['lastName'] ?? '').toString();
         _gender = _normalizeGender(s['gender']);
+        // ⭐ SANTÉ & SPORT : aptitude renvoyée par GET /students/:id
+        //    (include complet du modèle Student côté API).
+        final String rawApt = (s['sportAptitude'] ?? '').toString().trim().toUpperCase();
+        _sportAptitude = (rawApt == 'APTE' || rawApt == 'INAPTE') ? rawApt : null;
+        _initialSportAptitude = _sportAptitude;
+        _aptitudeCommentCtrl.text = (s['sportAptitudeComment'] ?? '').toString();
+        _initialAptitudeComment = _aptitudeCommentCtrl.text.trim();
         final List<dynamic> sgs = (s['studentGuardians'] as List<dynamic>? ?? <dynamic>[])
             .where((dynamic sg) =>
                 sg is Map && ((sg['guardian'] as Map?)?['id'] != null))
@@ -275,10 +298,47 @@ class _StudentRecordEditDialogState extends State<_StudentRecordEditDialog> {
       if (_gender == 'M' || _gender == 'F') payload['gender'] = _gender;
       await widget.dio.put<dynamic>('/students/${widget.studentId}', data: payload);
 
+      // Erreurs partielles : champs annexes (parents, santé sport) — la fiche
+      // élève reste enregistrée, le détail est affiché (pas de faux succès).
+      final List<String> phoneErrors = <String>[];
+
+      // ⭐ 2026-12-29 — SANTÉ & SPORT : aptitude sportive (APTE/INAPTE).
+      // Écriture UNIQUEMENT si l'enseignant a réellement changé la valeur ou
+      // le motif — PUT /students/:id/medical (même endpoint que la fiche
+      // médicale) : horodatage auto (sportAptitudeDate) + purge du motif au
+      // retour APTE côté serveur. Une fois persisté, tout le système reflète
+      // le statut : cellule EPS « INAPTE » rouge verrouillée (saisie,
+      // validation, registre, rattrapage), EPS exclue des moyennes/rangs,
+      // bulletins + PDF — propagation DB immédiate (miroir modal web).
+      String? savedAptitude;
+      if (_sportAptitude == 'APTE' || _sportAptitude == 'INAPTE') {
+        final bool aptChanged = _sportAptitude != _initialSportAptitude ||
+            _aptitudeCommentCtrl.text.trim() != _initialAptitudeComment;
+        if (aptChanged) {
+          try {
+            await widget.dio.put<dynamic>(
+              '/students/${widget.studentId}/medical',
+              data: <String, dynamic>{
+                'sportAptitude': _sportAptitude,
+                'sportAptitudeComment': _sportAptitude == 'INAPTE'
+                    ? (_aptitudeCommentCtrl.text.trim().isEmpty
+                        ? null
+                        : _aptitudeCommentCtrl.text.trim())
+                    : null,
+              },
+            );
+            savedAptitude = _sportAptitude;
+          } catch (err) {
+            phoneErrors.add('Santé sport : ${_errMsg(err)}');
+          }
+        } else {
+          savedAptitude = _sportAptitude; // inchangé — remonté pour l'UI
+        }
+      }
+
       // Téléphones + NOMS des responsables : PUT par responsable uniquement
       // si quelque chose a réellement changé (parité UpdateGuardianDto :
       // firstName, lastName, phone, email, address).
-      final List<String> phoneErrors = <String>[];
       int changedPhones = 0;
       int changedNames = 0;
       for (final _GuardianRow sg in _guardians) {
@@ -339,6 +399,7 @@ class _StudentRecordEditDialogState extends State<_StudentRecordEditDialog> {
         savedPhones: changedPhones,
         savedGuardianNames: changedNames,
         createdGuardian: createdGuardian,
+        newSportAptitude: savedAptitude,
       );
       if (phoneErrors.isNotEmpty) {
         // La fiche élève est enregistrée ; seuls certains champs parents ont
@@ -547,6 +608,13 @@ class _StudentRecordEditDialogState extends State<_StudentRecordEditDialog> {
                                   _parentColumn(),
                                 ],
                               ),
+                      // ⭐ 2026-12-29 — SANTÉ & SPORT : section pleine largeur
+                      // sous les deux colonnes (parité du modal web) —
+                      // l'enseignant bascule APTE/INAPTE directement ici.
+                      if (!_loading) ...<Widget>[
+                        const SizedBox(height: 14),
+                        _healthSportSection(),
+                      ],
                       if (_error != null) ...<Widget>[
                         const SizedBox(height: 12),
                         Container(
@@ -665,6 +733,174 @@ class _StudentRecordEditDialogState extends State<_StudentRecordEditDialog> {
           ),
         ],
       );
+
+  // ── Santé Sport : aptitude EPS (APTE / INAPTE) — parité modal web ──
+  // L'enseignant bascule directement ici ; persisté via PUT
+  // /students/:id/medical → « INAPTE » rouge sur l'EPS partout (saisie,
+  // validation, registre, rattrapage, moyennes, bulletins, PDF).
+  Widget _healthSportSection() {
+    final bool isInapte = _sportAptitude == 'INAPTE';
+    final bool isApte = _sportAptitude == 'APTE';
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(HelmRadius.field),
+        border: Border.all(color: HelmPalette.borderLight),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              const Icon(Icons.health_and_safety_outlined,
+                  size: 14, color: Color(0xFF0F766E)),
+              const SizedBox(width: 6),
+              const Expanded(
+                child: Text('Santé sport — aptitude EPS',
+                    style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: HelmPalette.graphite700)),
+              ),
+              if (isApte || isInapte)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: isInapte
+                        ? const Color(0xFFFFE4E6)
+                        : const Color(0xFFD1FAE5),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    isInapte
+                        ? 'INAPTE — non noté en EPS'
+                        : 'APTE — noté en EPS',
+                    style: TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w800,
+                        color: isInapte
+                            ? const Color(0xFF9F1239)
+                            : const Color(0xFF065F46)),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Expanded(
+                child: _aptitudeCard(
+                  value: 'APTE',
+                  selected: isApte,
+                  title: 'APTE',
+                  subtitle: 'Participe à l\u2019Éducation Physique',
+                  selectedColor: const Color(0xFF065F46),
+                  selectedBg: const Color(0xFFECFDF5),
+                  selectedBorder: const Color(0xFF059669),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _aptitudeCard(
+                  value: 'INAPTE',
+                  selected: isInapte,
+                  title: 'INAPTE',
+                  subtitle: 'Dispensé — non noté en EPS',
+                  selectedColor: const Color(0xFF9F1239),
+                  selectedBg: const Color(0xFFFFF1F2),
+                  selectedBorder: const Color(0xFFE11D48),
+                ),
+              ),
+            ],
+          ),
+          if (isInapte) ...<Widget>[
+            const SizedBox(height: 10),
+            TextFormField(
+              controller: _aptitudeCommentCtrl,
+              enabled: !_saving,
+              style: const TextStyle(
+                  fontSize: 12.5, fontWeight: FontWeight.w600),
+              decoration: _dec(
+                  'ex. entorse de la cheville — dispense du trimestre',
+                  label: 'Motif (note médicale, blessure…)'),
+            ),
+          ],
+          const SizedBox(height: 8),
+          const Text(
+            'INAPTE : la cellule EPS est verrouillée (« INAPTE » rouge), '
+            'l\u2019EPS est exclue de ses moyennes, rangs et bulletins — '
+            'partout et immédiatement.',
+            style: TextStyle(
+                fontSize: 10, color: Color(0xFF64748B), height: 1.35),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Carte de sélection APTE / INAPTE (miroir des cartes radio du
+  /// StudentMedicalPanel web).
+  Widget _aptitudeCard({
+    required String value,
+    required bool selected,
+    required String title,
+    required String subtitle,
+    required Color selectedColor,
+    required Color selectedBg,
+    required Color selectedBorder,
+  }) {
+    return GestureDetector(
+      onTap: _saving
+          ? null
+          : () => setState(() => _sportAptitude = value),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+        decoration: BoxDecoration(
+          color: selected ? selectedBg : Colors.white,
+          borderRadius: BorderRadius.circular(HelmRadius.field),
+          border: Border.all(
+              color: selected ? selectedBorder : HelmPalette.borderInput,
+              width: selected ? 1.4 : 1),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Icon(
+                  selected
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_off,
+                  size: 13,
+                  color: selected ? selectedColor : HelmPalette.graphite500,
+                ),
+                const SizedBox(width: 5),
+                Text(title,
+                    style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: selected ? selectedColor : const Color(0xFF475569))),
+              ],
+            ),
+            const SizedBox(height: 3),
+            Text(subtitle,
+                style: TextStyle(
+                    fontSize: 9.5,
+                    color: selected
+                        ? selectedColor
+                        : HelmPalette.graphite500,
+                    height: 1.25)),
+          ],
+        ),
+      ),
+    );
+  }
 
   // ── Colonne droite : parents — noms + contact (TOUJOURS visible) ──
   // ⭐ 2026-12-23 (demande promoteur, Mes classes) : le nom et le prénom des

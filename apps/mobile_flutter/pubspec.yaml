@@ -10,7 +10,11 @@ publish_to: "none"
 # ⭐ 1.0.123+131 — « Santé & Sport » : élève INAPTE au sport → cellule EPS
 #    « INAPTE » rouge (saisie, registre, rattrapage, moyennes, enseignant,
 #    parent) + exclusion EPS des moyennes/rangs + payload bulletin isInapte.
-version: 1.0.123+131
+# ⭐ 1.0.124+132 — Santé Sport dans le CRAYON « Corriger la fiche élève » de
+#    la saisie des notes (et rattrapage) : l'enseignant bascule APTE/INAPTE
+#    + motif, persisté via PUT /students/:id/medical → propagation DB
+#    immédiate partout (miroir du modal web GradingSheet).
+version: 1.0.124+132
 
 environment:
   # pdf 3.13.x exige Dart ≥ 3.12 (chaîne image 4.13 / archive 4.7).

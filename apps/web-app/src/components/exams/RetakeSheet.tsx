@@ -1127,10 +1127,28 @@ export default function RetakeSheet({
             student={pseudo}
             language={language}
             onClose={() => setNameEditStudentId(null)}
-            onSaved={(studentId, newFullName) => {
+            onSaved={(studentId, newFullName, newSportAptitude) => {
               // ⭐ Prise en compte DIRECTE dans le tableau : ligne mise à jour
               //    immédiatement + re-tri alphabétique (comme dans la GradingSheet).
+              //    ⭐ 2026-12-29 — SANTÉ & SPORT : l'aptitude modifiée par
+              //    l'enseignant est aussi appliquée aux lignes → cellule EPS
+              //    « INAPTE » rouge / verrous / éligibilité rattrapage
+              //    recalculés à l'instant (miroir GradingSheet).
               setNameOverrides((prev) => ({ ...prev, [studentId]: newFullName }));
+              if (newSportAptitude) {
+                setSheets((prev) => {
+                  const next: typeof prev = {};
+                  for (const [key, sheet] of Object.entries(prev)) {
+                    next[key] = {
+                      ...sheet,
+                      rows: sheet.rows.map((r) =>
+                        r.studentId === studentId ? { ...r, sportAptitude: newSportAptitude } : r,
+                      ),
+                    };
+                  }
+                  return next;
+                });
+              }
               setNameEditStudentId(null);
             }}
           />

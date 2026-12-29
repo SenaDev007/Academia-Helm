@@ -17,7 +17,7 @@ import { Fragment, useEffect, useState, useMemo, useCallback, useRef } from 'rea
 import {
   Save, Send, ChevronLeft, Calendar, Users, BookOpen, Loader2,
   Search, School, AlertCircle, CheckCircle2, XCircle,
-  X, Plus, Pencil, Lock, FileText, ClipboardCheck, CloudUpload,
+  X, Plus, Pencil, Lock, FileText, ClipboardCheck, CloudUpload, HeartPulse,
 } from 'lucide-react';
 import { ModuleContainer } from '@/components/modules/blueprint';
 import { Button } from '@/components/ui/button';
@@ -2715,11 +2715,18 @@ export function GradingSheet({
         student={nameEditStudent}
         language={language}
         onClose={() => setNameEditStudent(null)}
-        onSaved={(studentId, newFullName) => {
+        onSaved={(studentId, newFullName, newSportAptitude) => {
           // ⭐ Prise en compte DIRECTE dans le tableau : ligne mise à jour
           //    immédiatement + re-tri alphabétique (comme au chargement).
+          //    ⭐ 2026-12-29 — SANTÉ & SPORT : l'aptitude modifiée par
+          //    l'enseignant est aussi appliquée à la ligne → badge « INAPTE »
+          //    rouge / verrous EPS / exclusions moyennes recalculés à l'instant.
           const next = rowsRef.current
-            .map((r) => (r.studentId === studentId ? { ...r, studentName: newFullName } : r))
+            .map((r) =>
+              r.studentId === studentId
+                ? { ...r, studentName: newFullName, ...(newSportAptitude ? { sportAptitude: newSportAptitude } : {}) }
+                : r,
+            )
             .sort((a, b) => a.studentName.localeCompare(b.studentName, 'fr'));
           setRows(next);
           // ⭐ V12 — le snapshot d'auto-save inclut studentName : on le
@@ -3002,7 +3009,7 @@ export function StudentNameEditModal({
   student: GradeRow;
   language?: 'FR' | 'EN';
   onClose: () => void;
-  onSaved: (studentId: string, newFullName: string) => void;
+  onSaved: (studentId: string, newFullName: string, newSportAptitude?: 'APTE' | 'INAPTE') => void;
 }) {
   const isEN = language === 'EN';
   const [firstName, setFirstName] = useState('');
@@ -3027,6 +3034,19 @@ export function StudentNameEditModal({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // ⭐ 2026-12-29 — SANTÉ & SPORT (demande promoteur : « ajouter la section
+  //    santé sport pour notifier si l'élève est apte ou inapte afin que
+  //    l'enseignant même puisse modifier cela ») — l'enseignant bascule
+  //    APTE/INAPTE directement depuis le crayon de la saisie des notes ;
+  //    persistance via PUT /students/:id/medical (même endpoint que le panel
+  //    médical de la fiche élève) → propagation DB immédiate (EPS « INAPTE »
+  //    rouge partout : saisie, validation, registre, rattrapage, bulletins,
+  //    PDF, moyennes/rangs). '' = non renseigné (aucune écriture).
+  const [sportAptitude, setSportAptitude] = useState<'APTE' | 'INAPTE' | ''>('');
+  const [aptitudeComment, setAptitudeComment] = useState('');
+  // Valeurs d'origine (base) : on ne ré-écrit la fiche médicale QUE si
+  // quelque chose a réellement changé (évite d'écraser sportAptitudeDate).
+  const initialAptitudeRef = useRef<{ apt: string; comment: string }>({ apt: '', comment: '' });
 
   // ⭐ Charger les valeurs EXACTES de la fiche élève — source de vérité.
   useEffect(() => {
@@ -3043,6 +3063,14 @@ export function StudentNameEditModal({
         setFirstName(s?.firstName ?? '');
         setLastName(s?.lastName ?? '');
         setGender(normalizeGender(s?.gender));
+        // ⭐ SANTÉ & SPORT : aptitude renvoyée par findStudentById (include
+        //    complet du modèle Student — sportAptitude/sportAptitudeComment).
+        const rawApt = String(s?.sportAptitude ?? '').trim().toUpperCase();
+        const apt: 'APTE' | 'INAPTE' | '' = rawApt === 'APTE' || rawApt === 'INAPTE' ? (rawApt as 'APTE' | 'INAPTE') : '';
+        const aptComment = String(s?.sportAptitudeComment ?? '');
+        setSportAptitude(apt);
+        setAptitudeComment(aptComment);
+        initialAptitudeRef.current = { apt, comment: aptComment };
         // Responsables renvoyés par findStudentById (include
         // studentGuardians.guardian) — tri : primaire d'abord, puis nom.
         const sgs: GuardianRow[] = Array.isArray(s?.studentGuardians)
@@ -3107,6 +3135,43 @@ export function StudentNameEditModal({
       if (gender === 'M' || gender === 'F') studentPayload.gender = gender;
       await apiClient.put(`/students/${encodeURIComponent(student.studentId)}`, studentPayload);
 
+      // ⭐ 2026-12-29 — SANTÉ & SPORT : aptitude sportive (APTE/INAPTE).
+      //    Écriture UNIQUEMENT si l'enseignant a réellement changé quelque
+      //    chose (valeur ou motif) — PUT /students/:id/medical (même endpoint
+      //    que le panel médical de la fiche élève) : horodatage automatique
+      //    (sportAptitudeDate) + purge du motif au retour APTE côté serveur.
+      //    Une fois persisté, TOUT le système le reflète : cellule EPS
+      //    « INAPTE » rouge et verrouillée (saisie, validation, registre,
+      //    rattrapage), EPS exclue des moyennes/rangs, bulletins + PDF.
+      let savedAptitude: 'APTE' | 'INAPTE' | null = null;
+      const aptitudeErrors: string[] = [];
+      if (sportAptitude === 'APTE' || sportAptitude === 'INAPTE') {
+        const aptChanged =
+          sportAptitude !== initialAptitudeRef.current.apt ||
+          aptitudeComment.trim() !== initialAptitudeRef.current.comment;
+        if (aptChanged) {
+          try {
+            await apiClient.put(
+              `/students/${encodeURIComponent(student.studentId)}/medical`,
+              {
+                sportAptitude,
+                sportAptitudeComment: sportAptitude === 'INAPTE' ? (aptitudeComment.trim() || null) : null,
+              },
+            );
+            savedAptitude = sportAptitude;
+          } catch (err: any) {
+            const m = err?.response?.data?.message || err?.response?.data?.error;
+            aptitudeErrors.push(
+              `${isEN ? 'Sports & health' : 'Santé sport'} : ${
+                Array.isArray(m) ? m.join(' • ') : (typeof m === 'string' && m) || (isEN ? 'failed' : 'échec')
+              }`,
+            );
+          }
+        } else {
+          savedAptitude = sportAptitude; // inchangé — remonté pour l'UI
+        }
+      }
+
       // ⭐ Téléphones des responsables : PUT /students/:id/guardians/:guardianId
       //    uniquement pour les responsables dont le numéro a réellement changé.
       const phoneErrors: string[] = [];
@@ -3161,21 +3226,22 @@ export function StudentNameEditModal({
 
       // Format d'affichage de la fiche de saisie : « NOM Prénom »
       // (grades.service.ts : `${lastName} ${firstName}`.trim()).
-      onSaved(student.studentId, `${ln} ${fn}`.trim());
-      if (phoneErrors.length > 0) {
-        // La fiche élève est enregistrée ; seuls certains téléphones ont
+      onSaved(student.studentId, `${ln} ${fn}`.trim(), savedAptitude ?? undefined);
+      const partialErrors = [...phoneErrors, ...aptitudeErrors];
+      if (partialErrors.length > 0) {
+        // La fiche élève est enregistrée ; seuls certains champs annexes ont
         // échoué — on affiche le détail plutôt qu'un faux succès.
         setError(
           (isEN
-            ? 'Pupil record saved, but some guardian phones failed: '
-            : "Fiche élève enregistrée, mais certains téléphones ont échoué : ") + phoneErrors.join(' • '),
+            ? 'Pupil record saved, but some details failed: '
+            : "Fiche élève enregistrée, mais certains détails ont échoué : ") + partialErrors.join(' • '),
         );
-        toastSuccess(isEN ? 'Name saved — check guardian phones.' : 'Nom enregistré — vérifiez les téléphones parents.');
+        toastSuccess(isEN ? 'Name saved — check the failed details.' : 'Nom enregistré — vérifiez les détails en échec.');
       } else {
         toastSuccess(
           isEN
-            ? `Pupil record updated — effective everywhere.${changedPhones > 0 ? ` ${changedPhones} guardian phone(s) saved.` : ''}${createdGuardian ? ' 1 parent added.' : ''}`
-            : `Fiche de l'élève mise à jour — effectif partout.${changedPhones > 0 ? ` ${changedPhones} téléphone(s) parent enregistré(s).` : ''}${createdGuardian ? ' 1 parent ajouté.' : ''}`,
+            ? `Pupil record updated — effective everywhere.${changedPhones > 0 ? ` ${changedPhones} guardian phone(s) saved.` : ''}${createdGuardian ? ' 1 parent added.' : ''}${savedAptitude ? ' Sports & health saved.' : ''}`
+            : `Fiche de l'élève mise à jour — effectif partout.${changedPhones > 0 ? ` ${changedPhones} téléphone(s) parent enregistré(s).` : ''}${createdGuardian ? ' 1 parent ajouté.' : ''}${savedAptitude ? ' Santé sport enregistrée.' : ''}`,
         );
         onClose();
       }
@@ -3391,6 +3457,97 @@ export function StudentNameEditModal({
                 )}
               </div>
               </div>
+              </div>
+              {/* ⭐ 2026-12-29 — SANTÉ & SPORT : l'enseignant bascule directement
+                  l'aptitude sportive depuis le crayon de la saisie des notes
+                  (parité StudentMedicalPanel de la fiche élève). INAPTE →
+                  cellule EPS « INAPTE » rouge verrouillée, EPS exclue des
+                  moyennes/rangs, bulletins + PDF — propagation DB immédiate. */}
+              <div className="border border-slate-200 rounded-lg p-3 space-y-3 bg-slate-50/60">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-semibold text-slate-600 flex items-center gap-1.5">
+                    <HeartPulse className="w-3.5 h-3.5" />
+                    {isEN ? 'Sports & health — PE aptitude' : 'Santé sport — aptitude EPS'}
+                  </p>
+                  {(sportAptitude === 'APTE' || sportAptitude === 'INAPTE') && (
+                    <span
+                      className={cn(
+                        'text-[10px] font-bold px-2 py-0.5 rounded-full',
+                        sportAptitude === 'INAPTE' ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700',
+                      )}
+                    >
+                      {sportAptitude === 'INAPTE'
+                        ? (isEN ? 'UNFIT — not graded in PE' : 'INAPTE — non noté en EPS')
+                        : (isEN ? 'FIT — graded in PE' : 'APTE — noté en EPS')}
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSportAptitude('APTE')}
+                    disabled={saving}
+                    className={cn(
+                      'px-3 py-2 rounded-lg text-xs font-bold border transition-colors text-left',
+                      sportAptitude === 'APTE'
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-white text-slate-600 border-slate-300 hover:border-emerald-400 hover:text-emerald-700',
+                    )}
+                  >
+                    {isEN ? 'FIT' : 'APTE'}
+                    <span
+                      className={cn(
+                        'block font-medium',
+                        sportAptitude === 'APTE' ? 'text-emerald-50' : 'text-slate-400',
+                      )}
+                    >
+                      {isEN ? 'Takes part in Physical Education' : 'Participe à l\u2019Éducation Physique'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSportAptitude('INAPTE')}
+                    disabled={saving}
+                    className={cn(
+                      'px-3 py-2 rounded-lg text-xs font-bold border transition-colors text-left',
+                      sportAptitude === 'INAPTE'
+                        ? 'bg-rose-600 text-white border-rose-600'
+                        : 'bg-white text-slate-600 border-slate-300 hover:border-rose-400 hover:text-rose-700',
+                    )}
+                  >
+                    {isEN ? 'UNFIT' : 'INAPTE'}
+                    <span
+                      className={cn(
+                        'block font-medium',
+                        sportAptitude === 'INAPTE' ? 'text-rose-50' : 'text-slate-400',
+                      )}
+                    >
+                      {isEN ? 'Exempted — not graded in PE' : 'Dispensé — non noté en EPS'}
+                    </span>
+                  </button>
+                </div>
+                {sportAptitude === 'INAPTE' && (
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                      {isEN ? 'Reason (medical note, injury…)' : 'Motif (note médicale, blessure…)'}
+                    </label>
+                    <input
+                      type="text"
+                      value={aptitudeComment}
+                      onChange={(e) => setAptitudeComment(e.target.value)}
+                      placeholder={isEN
+                        ? 'e.g. sprained ankle — dispensation for the term'
+                        : 'ex. entorse de la cheville — dispense du trimestre'}
+                      disabled={saving}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-rose-400 disabled:bg-slate-50"
+                    />
+                  </div>
+                )}
+                <p className="text-[11px] text-slate-500">
+                  {isEN
+                    ? 'UNFIT: the PE cell is locked (red INAPTE), PE is excluded from averages, ranks and report cards — everywhere, immediately.'
+                    : 'INAPTE : la cellule EPS est verrouillée (« INAPTE » rouge), l\u2019EPS est exclue de ses moyennes, rangs et bulletins — partout et immédiatement.'}
+                </p>
               </div>
             </>
           )}

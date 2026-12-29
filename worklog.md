@@ -19527,3 +19527,42 @@ lien Play Store de l'application Academia Helm.
    NOUVEAU passwordHash, AUCUN email d'identifiants — dernier email du 08/12). Le promoteur doit
    trancher : conserver le mot de passe posé par la session parallèle ou ré-aligner sur
    AcademiaHelm2026! (scripts prêts : fix_owner_name.js / fix_platform_account.js).
+
+## 2026-12-29 — « Santé Sport » dans le crayon « Corriger la fiche élève » (saisie des notes) — enseignant APTE/INAPTE, web + mobile
+
+1. Demande promoteur (commit/push de l'étape) : dans le module examen, onglet saisie des
+   notes, le crayon à côté du nom/prénom de chaque élève (StudentNameEditModal web, déjà
+   partagé par GradingSheet ET RetakeSheet) permet de corriger nom/sexe/téléphone parent —
+   y AJOUTER la section « Santé Sport » (apte/inapte) modifiable par l'enseignant lui-même,
+   avec propagation dans toute la base, au web ET au mobile Flutter.
+2. Constat préalable : la session parallèle avait déjà poussé la base de la feature
+   (8fff850e6 : étapes inscription/admission, EPS INAPTE partout, panel médical fiche élève)
+   mais PAS la sous-tâche du crayon — vérifié : aucune mention Santé/Sport dans
+   StudentNameEditModal (GradingSheet.tsx l.2999→3427). Sync locale : origin/main était
+   249 commits en avance → pull fast-forward (working tree propre).
+3. Exploration : API déjà prête (PUT /students/:id/medical = UpdateStudentMedicalDto avec
+   horodatage auto + purge motif au retour APTE ; GET /students/:id = findStudentById avec
+   include COMPLET → renvoie sportAptitude/sportAptitudeComment) → 0 modification API.
+   Mobile : dialog partagé lib/shared/widgets/student_record_edit_dialog.dart (4 appelants :
+   saisie, rattrapage, enseignant, pédagogie) qui parle à Dio directement ; rafraîchissement
+   garanti par _loadGrades()/_loadSheet() (relit sportAptitude depuis l'API des notes).
+4. Web (1.0.128) : section « Santé sport — aptitude EPS » pleine largeur dans le modal
+   (cartes APTE émeraude / INAPTE rouge + badge d'état + motif si INAPTE + note d'effet,
+   parité StudentMedicalPanel) ; chargement depuis le GET existant + initialAptitudeRef
+   (n'écrit QUE si valeur/motif réellement changés — préserve sportAptitudeDate) ;
+   save → PUT /students/:id/medical, erreurs partielles fusionnées avec les téléphones ;
+   toast « Santé sport enregistrée » ; onSaved étendu (3ᵉ paramètre newSportAptitude) →
+   GradingSheet met à jour la ligne (badge rouge/verrous EPS/exclusions à l'instant +
+   snapshot d'auto-save resynchronisé), RetakeSheet met à jour sheets.rows.
+5. Mobile (1.0.124+132) : StudentRecordEditResult.newSportAptitude ; états _sportAptitude/
+   _initialSportAptitude/_aptitudeCommentCtrl chargés depuis le GET ; bloc _save identique
+   (PUT medical si changement, erreurs partielles au même canal) ; section
+   _healthSportSection + _aptitudeCard (cartes radio, badge, motif, note) pleine largeur
+   sous les 2 colonnes ; SnackBars de la saisie et du rattrapage enrichis « · Santé sport :
+   INAPTE/APTE » ; propagation par les rechargements existants.
+6. Vérifications : Bun.Transpiler — 2297 fichiers web, 0 erreur de syntaxe (GradingSheet,
+   RetakeSheet, eps.ts OK) ; dart_delim_check.py — OK sur les 3 fichiers Dart modifiés ;
+   fausse alerte « ligne 195 corrompue » de RetakeSheet écartée (artefact d'affichage ANSI
+   de la séquence `[m`, hexdump : fichier sain — aucun fix nécessaire).
+7. Commit + push : feat(exams+web+mobile) — web 1.0.128, mobile 1.0.124+132, API inchangée
+   1.0.177. AAB mobile à construire hors sandbox (SDK Flutter absent) pour le Play Store.

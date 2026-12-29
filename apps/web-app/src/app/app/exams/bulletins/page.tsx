@@ -42,6 +42,7 @@ import {
   FileText, Loader2, ChevronDown, ChevronRight, Download,
   Users, BookOpen, Award, Calendar, Printer, AlertCircle,
   Calculator, Shield, Mail, CheckCircle, Settings, Save, Sparkles, PhoneOff,
+  PenTool,
 } from 'lucide-react';
 // ⭐ 2026-11-23 — ICÔNE OFFICIELLE WhatsApp (logo vert #25D366) — fin de
 //    l'icône générique MessageCircle sur les boutons « Envoyer par WhatsApp ».

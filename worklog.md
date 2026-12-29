@@ -19675,3 +19675,18 @@ lien Play Store de l'application Academia Helm.
    tous déjà éprouvés par le crayon « Corriger la fiche » et l'onglet Familles.
 5. API : AUCUNE modification nécessaire (tous les endpoints requis existaient déjà) —
    version API inchangée 1.0.178 ; web inchangé 1.0.129 (aucun bump : ajustement UI pur).
+
+## 2026-12-30 — Correction erreur « PenTool is not defined » (module Examen et notes)
+- Signalement utilisateur : erreur runtime dans un module web (« PenTool is not defined ») — icône lucide-react utilisée dans du JSX sans import correspondant.
+- Action : recherche de toutes les occurrences de PenTool dans apps/web-app, identification du/des fichiers fautifs, ajout de l'import manquant, vérification compile.
+- Diagnostic : `rg PenTool` → 2 usages dans apps/web-app/src/app/app/exams/bulletins/page.tsx (l.6189/6223, sous-onglet « parents sans WhatsApp » : boutons « Ajouter/Modifier responsable ») alors que l'import lucide-react (l.41-45) ne contenait pas PenTool.
+- Correction 1/6 : ajout de `PenTool` à l'import lucide-react de bulletins/page.tsx. ✓ Cause directe de l'erreur signalée.
+- Durcissement : création du scanner `scripts/scan_missing_jsx_ids.js` (identifiants JSX <Composant> non résolus : imports avec alias « X as Y », déclarations locales, stripping des commentaires) ; balayage des 1212 fichiers .tsx du web-app.
+- Correction 2/6 : `Link` de next/link utilisé (l.2737, branche isDirectHireCompleted) sans import dans hr/_components/workspaces/RecruitmentWorkspace.tsx → ajout `import Link from 'next/link'`.
+- Correction 3/6 : `Loader2` utilisé 6× (états loading des vues) sans import dans pilotage/modules/EduCastModulePage.tsx → ajout à l'import lucide-react.
+- Correction 4/6 : `ChevronDown` utilisé (l.1753, expansion d'entrée du cahier) sans import dans pedagogy/production/CahierJournalTab.tsx → ajout à l'import lucide-react.
+- Correction 5/6 : idem pour le jumeau anglophone pedagogy/production-en/CahierJournalTab.tsx (l.1024) → ajout.
+- Correction 6/6 : `ChevronLeft` utilisé (l.6076, bouton « Back to list ») sans import dans pedagogy/production-en/DirectorPedagogyControlEN.tsx → ajout à l'import lucide-react.
+- Faux positifs vérifiés et écartés : globaux TS/DOM (Date, File, HTMLInputElement…), generics (<T>, <K>), déstructurations (icon: Icon, LvlIcon, SectionIcon), imports alias (HistoryIcon…), déclarations locales (ModerationView, WatchLaterView, SubscriptionsView, AnalyticsView — function déclarées dans le fichier), AppGate/SessionLockScreen (import/dynamic), var MAX minifié.
+- Validation : esbuild --loader=tsx sur les 6 fichiers corrigés → syntaxe valide ; re-scan des fichiers corrigés → aucun identifiant réel manquant ; dépendances node_modules absentes du sandbox → compile Next.js complète non exécutable ici, corrections d'imports vérifiées par analyse statique ciblée.
+- Conclusion : 6 ReferenceError latents du même type corrigés (1 signalé + 5 découverts au balayage).

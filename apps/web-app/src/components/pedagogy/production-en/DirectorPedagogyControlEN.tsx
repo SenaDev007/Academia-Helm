@@ -28,7 +28,7 @@ import { useState, useEffect, useCallback } from "react";
 import {
   Loader2, RefreshCw, CheckCircle2, XCircle, Send, Clock,
   FileText, BookOpen, ClipboardList, FileSpreadsheet, AlertTriangle, AlertCircle,
-  ChevronRight, ChevronDown, X, Eye, Sigma, FlaskConical, Users, Palette, Calendar,
+  ChevronLeft, ChevronRight, ChevronDown, X, Eye, Sigma, FlaskConical, Users, Palette, Calendar,
   Download, Save, Activity, School, ChevronsDownUp, ChevronsUpDown,
   CalendarDays, CalendarRange, Folder, FolderOpen, LayoutDashboard, BarChart3,
 } from "lucide-react";

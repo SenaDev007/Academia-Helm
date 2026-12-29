@@ -16,7 +16,7 @@
 import { useState, useEffect, useCallback, useId } from "react";
 import {
   NotebookPen, Loader2, Save, RefreshCw, Send, Lock, Calendar,
-  ChevronLeft, ChevronRight, CheckCircle2, XCircle, Clock, X, AlertCircle,
+  ChevronDown, ChevronLeft, ChevronRight, CheckCircle2, XCircle, Clock, X, AlertCircle,
   FileSpreadsheet, FileText, ClipboardList, Plus,
 } from "lucide-react";
 import { toast } from "sonner";

@@ -41,7 +41,7 @@ import { useEffect, useState, useCallback, useMemo, useRef, Suspense, Fragment }
 import {
   FileText, Loader2, ChevronDown, ChevronRight, Download,
   Users, BookOpen, Award, Calendar, Printer, AlertCircle,
-  Calculator, Shield, Mail, CheckCircle, Settings, Save, Sparkles,
+  Calculator, Shield, Mail, CheckCircle, Settings, Save, Sparkles, PhoneOff,
 } from 'lucide-react';
 // ⭐ 2026-11-23 — ICÔNE OFFICIELLE WhatsApp (logo vert #25D366) — fin de
 //    l'icône générique MessageCircle sur les boutons « Envoyer par WhatsApp ».
@@ -547,8 +547,11 @@ function BulletinsContent() {
   const [expandedStudents, setExpandedStudents] = useState<Set<string>>(new Set());
   const [generatingPdf, setGeneratingPdf] = useState<string | null>(null);
   // ⭐ Sub-tabs: 'bulletin' (Bulletin d'évaluation) | 'trimestriel' (Bulletin
-  //    trimestriel) | 'criteria' | 'received'
-  const [activeSubTab, setActiveSubTab] = useState<'bulletin' | 'trimestriel' | 'criteria' | 'received'>('bulletin');
+  //    trimestriel) | 'criteria' | 'missing' | 'received'
+  //    ⭐ 2026-12-29 — 'missing' : sous-onglet « Numéros non WhatsApp »
+  //    (répertoire par classe des parents sans numéro / hors WhatsApp,
+  //    correction directe + rattrapage des bulletins manqués).
+  const [activeSubTab, setActiveSubTab] = useState<'bulletin' | 'trimestriel' | 'criteria' | 'missing' | 'received'>('bulletin');
   // ⭐ Sub-sub-tabs within MoyennesTab (primaire): 'trimestriel' | 'annuel'
   const [activeMoyenneTab, setActiveMoyenneTab] = useState<'trimestriel' | 'annuel'>('trimestriel');
   // ⭐ Vue par matière / Vue globale — toggle dans MoyennesTab (maternelle uniquement)
@@ -2142,6 +2145,21 @@ function BulletinsContent() {
           <Settings className="w-4 h-4" />
           {isEN ? 'Sending Criteria' : 'Critères d\'envoi'}
         </button>
+        {/* ⭐ 2026-12-29 — Sous-onglet « Numéros non WhatsApp » JUSTE APRÈS
+            « Critères d'envoi » (exigence promoteur) : répertoire PAR CLASSE
+            des parents sans numéro configuré / hors WhatsApp (registre
+            131026), correction du numéro en place + enregistrement direct,
+            puis rattrapage des bulletins dont ces parents ont été exceptés —
+            sans jamais renvoyer à ceux qui ont déjà reçu (garde anti-doublon
+            serveur PARENT_SENT). */}
+        <button
+          onClick={() => setActiveSubTab('missing')}
+          className={cn('flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors',
+            activeSubTab === 'missing' ? 'border-rose-600 text-rose-700' : 'border-transparent text-slate-500 hover:text-slate-700')}
+        >
+          <PhoneOff className="w-4 h-4" />
+          {isEN ? 'Non-WhatsApp Numbers' : 'Numéros non WhatsApp'}
+        </button>
         {isTeacher && (
           <button
             onClick={() => setActiveSubTab('received')}
@@ -2483,6 +2501,21 @@ function BulletinsContent() {
       {/* ═══ Sub-tab: Critères d'envoi ═══ */}
       {activeSubTab === 'criteria' && (
         <SendingCriteriaTab tenantId={effectiveTenantId} isEN={isEN} />
+      )}
+
+      {/* ═══ Sub-tab: Numéros non WhatsApp (répertoire + correction + rattrapage) ═══ */}
+      {activeSubTab === 'missing' && (
+        <MissingWhatsAppTab
+          academicYear={academicYear}
+          classes={classes}
+          defaultClassId={selectedClassId}
+          schoolLevelUuid={schoolLevelUuid}
+          scopeLang={scopeLang}
+          isMaternelle={isMaternelle}
+          school={schoolForLevel}
+          directorName={directorName}
+          user={user}
+        />
       )}
 
       {/* ═══ Sub-tab: Bulletins reçus (enseignants) ═══ */}
@@ -4988,6 +5021,1065 @@ function BulletinPage2({ student, isMaternelle, signatures, periodId, directorNa
   );
 }
 
+// ─── ⭐ 2026-12-29 — SOUS-ONGLET « NUMÉROS NON WHATSAPP » ────────────────────
+//
+// Exigence promoteur : dans l'onglet Bulletins, JUSTE APRÈS « Critères
+// d'envoi », un sous-onglet qui répertorie PAR CLASSE les parents sans
+// numéro WhatsApp (aucun numéro configuré OU numéro consigné hors WhatsApp
+// — pré-check contacts Meta / erreur 131026), afin de :
+//   1. MODIFIER ces numéros et les ENREGISTRER directement
+//      (PATCH …/whatsapp-missing-numbers/guardian-phone → guardian.phone +
+//      purge du registre whatsapp_invalid_numbers) ;
+//   2. RATTRAPER les bulletins « déjà envoyés dont eux ont été exceptés » :
+//      le rattrapage relance l'envoi groupé du bulletin choisi — la GARDE
+//      ANTI-DOUBLON du backend écarte automatiquement les parents qui ont
+//      DÉJÀ reçu ce bulletin (fiche PARENT_SENT, même clé période + type)
+//      → seuls les parents manquants sont servis, personne ne reçoit deux
+//      fois, aucun crédit brûlé.
+//
+// Rattrapage disponible pour les 3 familles de bulletins :
+//   - « Bulletin d'évaluation » : corps minimal classId + periodId +
+//     evaluationTypeId — hydratation serveur fidèle (audit 2026-12-26 :
+//     les notes VALIDÉES du type demandé passent avant la fiche) ;
+//   - « Bulletin trimestriel » : payloads « vue par matière » recalculés ici
+//     (mêmes calculs que VueParMatiereTrimestriel — copies documentées
+//     ci-dessous, conservées à l'identique y compris Santé & Sport) ;
+//   - « Bulletin annuel » : payloads annuels (mêmes calculs que
+//     VueParMatiereAnnuel — copies documentées).
+
+type MissingNumberItem = {
+  studentId: string;
+  studentName: string;
+  matricule: string | null;
+  classId: string | null;
+  guardianId: string | null;
+  guardianName: string | null;
+  relationship: string | null;
+  phone: string | null;
+  status: 'NO_PHONE' | 'NOT_WHATSAPP';
+  reason: string | null;
+  attempts: number | null;
+  detectedAt: string | null;
+  lastAttemptAt: string | null;
+  sentCount: number;
+};
+
+// ── Calcul TRIMESTRIEL « vue par matière » — copie documentée de
+//    VueParMatiereTrimestriel.loadData (source unique de vérité : si le
+//    calcul évolue, mettre à jour LES DEUX implémentations). Retourne les
+//    lignes de TOUTE la classe (le rang et la moyenne de classe exigent les
+//    notes de tous les élèves) + les matières + les libellés enrichis.
+async function computeTrimestrielCatchUpRows(opts: {
+  academicYearId: string;
+  classId: string;
+  periodId: string;
+  scopeLang?: string;
+  isMaternelle: boolean;
+}): Promise<{ rows: any[]; subjects: any[]; evalLabels: Record<string, string> }> {
+  const { academicYearId, classId, periodId, scopeLang, isMaternelle } = opts;
+  // 1. Évaluations VALIDATED de la classe (piste du niveau actif)
+  const evaluations = await institutionalExamsService.getEvaluations({
+    academicYearId,
+    classId,
+    status: 'VALIDATED',
+    language: scopeLang || undefined,
+  });
+  const allEvals = Array.isArray(evaluations) ? evaluations : [];
+
+  // 2. Filtrer par période + langue (règle stricte anti-fuite, FIX 2026-12-15)
+  const periodEvals = allEvals.filter((ev: any) => {
+    if (ev.period?.id !== periodId) return false;
+    if (scopeLang) {
+      const subjLang = ev.subject?.language?.toUpperCase?.() || null;
+      return !subjLang || subjLang === scopeLang;
+    }
+    return true;
+  });
+
+  // 3. Libellés enrichis (toutes les évaluations programmées de la période)
+  let evalLabels: Record<string, string> = {};
+  try {
+    const allScheduled = await institutionalExamsService.getEvaluations({
+      academicYearId,
+      classId,
+      language: scopeLang || undefined,
+    });
+    evalLabels = buildEvalLabels(
+      (Array.isArray(allScheduled) ? allScheduled : []).filter((ev: any) => ev.period?.id === periodId),
+      scopeLang === 'EN' ? 'EN' : 'FR',
+    );
+  } catch { evalLabels = {}; }
+
+  if (periodEvals.length === 0) {
+    return { rows: [], subjects: [], evalLabels };
+  }
+
+  // 4. Grilles de notes (batch)
+  const evalIds = periodEvals.map((ev: any) => ev.id);
+  const sheetsMap = await institutionalExamsService
+    .getGradingSheetsBatch(evalIds)
+    .catch(() => ({}) as Record<string, any[]>);
+  const evalGradesMap = new Map<string, any[]>();
+  for (const id of evalIds) {
+    evalGradesMap.set(id, Array.isArray(sheetsMap[id]) ? sheetsMap[id] : []);
+  }
+
+  // 5. Matières uniques
+  const subjectMap = new Map<string, { id: string; name: string; code?: string; coefficient?: number }>();
+  for (const ev of periodEvals) {
+    if (ev.subject?.id && !subjectMap.has(ev.subject.id)) {
+      subjectMap.set(ev.subject.id, {
+        id: ev.subject.id,
+        name: ev.subject.name,
+        code: ev.subject.code,
+        coefficient: typeof ev.subject.coefficient === 'number' ? ev.subject.coefficient : 1,
+      });
+    }
+  }
+  const subjectList = Array.from(subjectMap.values());
+
+  // 6. Pour chaque élève × matière : EM1, EM2, EC → moyenne (copie à
+  //    l'identique, y compris maternelle qualitative et Santé & Sport)
+  const studentMap = new Map<string, any>();
+  for (const ev of periodEvals) {
+    const grades = evalGradesMap.get(ev.id) || [];
+    const subjectId = ev.subject?.id;
+    const evalCode = ev.evaluationType?.code;
+    if (!subjectId) continue;
+
+    for (const grade of grades) {
+      if (!studentMap.has(grade.studentId)) {
+        studentMap.set(grade.studentId, {
+          id: grade.studentId,
+          studentName: grade.studentName || 'Inconnu',
+          matricule: grade.matricule || null,
+          gender: grade.gender,
+          sportAptitude: grade.sportAptitude ?? null,
+          subjectScores: {} as Record<string, any>,
+          generalAverage: null as number | null,
+          appreciationGlobale: null as string | null,
+          classRank: 0,
+        });
+      }
+      const student = studentMap.get(grade.studentId);
+      if (student && !student.sportAptitude && grade.sportAptitude) student.sportAptitude = grade.sportAptitude;
+      if (!student.subjectScores[subjectId]) {
+        student.subjectScores[subjectId] = {
+          em1: null, em2: null, ec: null,
+          em1Count: 0, em2Count: 0, ecCount: 0,
+          em1Total: 0, em2Total: 0, ecTotal: 0,
+          moyenne: null, moyenneCode: null, appreciation: '—',
+        };
+      }
+      const sc = student.subjectScores[subjectId];
+      // Santé & Sport : EPS d'un élève INAPTE → non notée (exclue de la moyenne)
+      if (isEpsSubject(ev.subject) && isSportInapte(student.sportAptitude ?? grade.sportAptitude)) continue;
+      if (grade.isAbsent) continue;
+
+      if (isMaternelle) {
+        const val = grade.qualitativeCode === 'TS' ? 3 : grade.qualitativeCode === 'S' ? 2 : grade.qualitativeCode === 'PS' ? 1 : null;
+        if (val === null) continue;
+        if (evalCode === 'EM1') { sc.em1Total = (sc.em1Total || 0) + val; sc.em1Count = (sc.em1Count || 0) + 1; }
+        else if (evalCode === 'EM2') { sc.em2Total = (sc.em2Total || 0) + val; sc.em2Count = (sc.em2Count || 0) + 1; }
+        else if (evalCode === 'EC') { sc.ecTotal = (sc.ecTotal || 0) + val; sc.ecCount = (sc.ecCount || 0) + 1; }
+      } else {
+        const val = grade.score !== null && grade.score !== undefined ? Number(grade.score) : null;
+        if (val === null) continue;
+        if (evalCode === 'EM1') { sc.em1Total = (sc.em1Total || 0) + val; sc.em1Count = (sc.em1Count || 0) + 1; }
+        else if (evalCode === 'EM2') { sc.em2Total = (sc.em2Total || 0) + val; sc.em2Count = (sc.em2Count || 0) + 1; }
+        else if (evalCode === 'EC') { sc.ecTotal = (sc.ecTotal || 0) + val; sc.ecCount = (sc.ecCount || 0) + 1; }
+      }
+    }
+  }
+
+  // 7. Moyennes par matière + moyenne générale + rang dense
+  const results = Array.from(studentMap.values());
+  for (const student of results) {
+    for (const subject of subjectList) {
+      const sc = student.subjectScores[subject.id];
+      if (!sc) continue;
+      sc.em1 = sc.em1Count && sc.em1Count > 0 ? sc.em1Total / sc.em1Count : null;
+      sc.em2 = sc.em2Count && sc.em2Count > 0 ? sc.em2Total / sc.em2Count : null;
+      sc.ec = sc.ecCount && sc.ecCount > 0 ? sc.ecTotal / sc.ecCount : null;
+      const moyEm = (sc.em1 !== null && sc.em2 !== null) ? (sc.em1 + sc.em2) / 2
+        : (sc.em1 !== null ? sc.em1 : (sc.em2 !== null ? sc.em2 : null));
+      const moyenne = (moyEm !== null && sc.ec !== null) ? (moyEm + sc.ec) / 2
+        : (moyEm !== null ? moyEm : (sc.ec !== null ? sc.ec : null));
+      sc.moyenne = moyenne;
+      if (isMaternelle && moyenne !== null) {
+        sc.moyenneCode = moyenne >= 2.5 ? 'TS' : moyenne >= 1.5 ? 'S' : 'PS';
+        sc.appreciation = moyenne >= 2.5 ? 'Très Satisfaisant' : moyenne >= 1.5 ? 'Satisfaisant' : 'Peu Satisfaisant';
+      } else if (!isMaternelle && moyenne !== null) {
+        sc.appreciation = moyenne >= 16 ? 'Très Bien'
+          : moyenne >= 14 ? 'Bien'
+          : moyenne >= 12 ? 'Assez Bien'
+          : moyenne >= 10 ? 'Passable' : 'Insuffisant';
+      }
+      if (isEpsSubject(subject) && isSportInapte(student.sportAptitude)) {
+        sc.moyenne = null;
+        sc.moyenneCode = null;
+        sc.appreciation = 'INAPTE';
+      }
+    }
+
+    const moyennes = subjectList
+      .filter((s) => !(isEpsSubject(s) && isSportInapte(student.sportAptitude)))
+      .map(s => student.subjectScores[s.id]?.moyenne)
+      .filter((m: number | null | undefined): m is number => m !== null && m !== undefined);
+    if (moyennes.length > 0) {
+      student.generalAverage = moyennes.reduce((a, b) => a + b, 0) / moyennes.length;
+      if (isMaternelle) {
+        student.appreciationGlobale = student.generalAverage >= 2.5 ? 'Très Satisfaisant'
+          : student.generalAverage >= 1.5 ? 'Satisfaisant' : 'Peu Satisfaisant';
+      }
+    }
+  }
+
+  const scored = results
+    .filter(s => s.generalAverage !== null)
+    .sort((a: any, b: any) => (b.generalAverage as number) - (a.generalAverage as number));
+  let lastRank = 0;
+  let lastVal: number | null = null;
+  scored.forEach((s: any, i: number) => {
+    const r = (i > 0 && s.generalAverage === lastVal) ? lastRank : i + 1;
+    lastRank = r;
+    lastVal = s.generalAverage;
+    s.classRank = r;
+  });
+
+  results.sort((a: any, b: any) => a.studentName.localeCompare(b.studentName, 'fr'));
+  return { rows: results, subjects: subjectList, evalLabels };
+}
+
+// ── Payload TRIMESTRIEL — copie documentée de buildVueParMatierePayload
+//    (VueParMatiereTrimestriel) paramétrée par un contexte explicite.
+function buildTrimestrielCatchUpPayload(student: any, ctx: {
+  school: any;
+  academicYear: any;
+  periodName: string;
+  periodId: string;
+  className: string;
+  subjects: any[];
+  evalLabels: Record<string, string>;
+  isMaternelle: boolean;
+  directorName?: string | null;
+  allRows: any[];
+}): any {
+  const { school, academicYear, periodName, periodId, className, subjects, evalLabels, isMaternelle, directorName, allRows } = ctx;
+  const validAvgs = allRows.map(s => s.generalAverage).filter((a: number | null): a is number => a !== null);
+  const classAverage = validAvgs.length > 0 ? validAvgs.reduce((a, b) => a + b, 0) / validAvgs.length : null;
+
+  return {
+    schoolName: school?.schoolName,
+    schoolLogo: school?.logoUrl,
+    schoolAddress: school?.address,
+    schoolPhone: school?.phone,
+    schoolEmail: school?.email,
+    schoolSlogan: school?.slogan,
+    academicYearName: academicYear?.label || '',
+    periodName,
+    periodId: periodId || undefined,
+    evaluationTypeName: 'Bulletin trimestriel',
+    evalColumnLabels: {
+      em1: evalLabels.EM1,
+      em2: evalLabels.EM2,
+      ec: evalLabels.EC,
+    },
+    className,
+    studentName: student.studentName,
+    studentMatricule: student.matricule,
+    studentGender: student.gender,
+    isMaternelle,
+    isVueParMatiere: true,
+    subjects: subjects.map(s => {
+      const sc = student.subjectScores[s.id];
+      const moyEm = (sc?.em1 !== null && sc?.em1 !== undefined && sc?.em2 !== null && sc?.em2 !== undefined)
+        ? ((sc.em1 as number) + (sc.em2 as number)) / 2
+        : (sc?.em1 !== null && sc?.em1 !== undefined ? sc.em1
+          : (sc?.em2 !== null && sc?.em2 !== undefined ? sc.em2 : null));
+      const epsInapte = isEpsSubject(s) && isSportInapte(student.sportAptitude);
+      return {
+        name: s.name,
+        score: epsInapte ? null : (sc?.moyenne ?? null),
+        qualitativeCode: (isMaternelle && !epsInapte) ? (sc?.moyenneCode ?? null) : null,
+        isAbsent: false,
+        isInapte: epsInapte ? true : undefined,
+        appreciation: epsInapte ? 'INAPTE' : (sc?.appreciation ?? '—'),
+        vueParMatiere: {
+          em1: epsInapte ? null : (sc?.em1 ?? null),
+          em2: epsInapte ? null : (sc?.em2 ?? null),
+          moyEm: epsInapte ? null : moyEm,
+          ec: epsInapte ? null : (sc?.ec ?? null),
+          moyenne: epsInapte ? null : (sc?.moyenne ?? null),
+        },
+      };
+    }),
+    generalAverage: student.generalAverage,
+    classRank: student.classRank,
+    classAverage,
+    totalStudents: allRows.length,
+    appreciationGlobale: student.appreciationGlobale,
+    directorName,
+  };
+}
+
+// ── Calcul ANNUEL — copie documentée de VueParMatiereAnnuel.loadData
+//    (agrégats sur l'année : EM annuel, EC annuel, EP, moyenne annuelle).
+async function computeAnnualCatchUpRows(opts: {
+  academicYearId: string;
+  classId: string;
+  scopeLang?: string;
+  isMaternelle: boolean;
+}): Promise<{ rows: any[]; subjects: any[]; lastPeriodId: string | null }> {
+  const { academicYearId, classId, scopeLang, isMaternelle } = opts;
+  const evaluations = await institutionalExamsService.getEvaluations({
+    academicYearId,
+    classId,
+    status: 'VALIDATED',
+    language: scopeLang || undefined,
+  });
+  const allEvals = Array.isArray(evaluations) ? evaluations : [];
+
+  const periodsRes = await fetch(`/api/settings/academic-years/${academicYearId}/periods`, { credentials: 'include' });
+  const periodsData = await periodsRes.json();
+  const periods = Array.isArray(periodsData) ? periodsData : [];
+  if (periods.length === 0) {
+    return { rows: [], subjects: [], lastPeriodId: null };
+  }
+  const lastPeriodId: string | null = periods[periods.length - 1].id || null;
+
+  // Grilles de notes (toutes les évaluations validées de l'année)
+  const evalIds = allEvals.map((ev: any) => ev.id);
+  const sheetsMap = await institutionalExamsService
+    .getGradingSheetsBatch(evalIds)
+    .catch(() => ({}) as Record<string, any[]>);
+  const evalGradesMap = new Map<string, any[]>();
+  for (const id of evalIds) {
+    evalGradesMap.set(id, Array.isArray(sheetsMap[id]) ? sheetsMap[id] : []);
+  }
+
+  // Matières uniques
+  const subjectMap = new Map<string, { id: string; name: string }>();
+  for (const ev of allEvals) {
+    if (ev.subject?.id && !subjectMap.has(ev.subject.id)) {
+      subjectMap.set(ev.subject.id, { id: ev.subject.id, name: ev.subject.name });
+    }
+  }
+  const subjectList = Array.from(subjectMap.values());
+
+  // Élève × matière × trimestre : EM1, EM2, EC, EP
+  const studentMap = new Map<string, any>();
+  for (const period of periods) {
+    const periodEvals = allEvals.filter((ev: any) => ev.period?.id === period.id);
+    if (periodEvals.length === 0) continue;
+
+    for (const ev of periodEvals) {
+      const grades = evalGradesMap.get(ev.id) || [];
+      const subjectId = ev.subject?.id;
+      const evalCode = ev.evaluationType?.code;
+      if (!subjectId) continue;
+
+      for (const grade of grades) {
+        if (!studentMap.has(grade.studentId)) {
+          studentMap.set(grade.studentId, {
+            id: grade.studentId,
+            studentName: grade.studentName || 'Inconnu',
+            matricule: grade.matricule || null,
+            gender: grade.gender,
+            sportAptitude: grade.sportAptitude ?? null,
+            subjectScores: {} as Record<string, any>,
+            generalAverage: null as number | null,
+            appreciationGlobale: null as string | null,
+            classRank: 0,
+          });
+        }
+        const student = studentMap.get(grade.studentId);
+        if (student && !student.sportAptitude && grade.sportAptitude) student.sportAptitude = grade.sportAptitude;
+        if (!student.subjectScores[subjectId]) {
+          student.subjectScores[subjectId] = {
+            trimesters: [] as { moyEm: number | null; ec: number | null; ep: number | null }[],
+          };
+        }
+        const sc = student.subjectScores[subjectId];
+        while (sc.trimesters.length < periods.length) {
+          sc.trimesters.push({ moyEm: null, ec: null, ep: null });
+        }
+        const periodIdx = periods.findIndex((p: any) => p.id === period.id);
+        if (periodIdx < 0) continue;
+        const trimester = sc.trimesters[periodIdx];
+
+        // Santé & Sport : EPS d'un élève INAPTE → non notée sur l'année
+        if (isEpsSubject(ev.subject) && isSportInapte(student.sportAptitude ?? grade.sportAptitude)) continue;
+        if (grade.isAbsent) continue;
+
+        const val = isMaternelle
+          ? (grade.qualitativeCode === 'TS' ? 3 : grade.qualitativeCode === 'S' ? 2 : grade.qualitativeCode === 'PS' ? 1 : null)
+          : (grade.score !== null && grade.score !== undefined ? Number(grade.score) : null);
+        if (val === null) continue;
+
+        if (evalCode === 'EM1' || evalCode === 'EM2') {
+          if (evalCode === 'EM1' && trimester._em1Count === undefined) { trimester._em1Count = 0; trimester._em1Total = 0; }
+          if (evalCode === 'EM2' && trimester._em2Count === undefined) { trimester._em2Count = 0; trimester._em2Total = 0; }
+          if (evalCode === 'EM1') { trimester._em1Total = (trimester._em1Total || 0) + val; trimester._em1Count = (trimester._em1Count || 0) + 1; }
+          if (evalCode === 'EM2') { trimester._em2Total = (trimester._em2Total || 0) + val; trimester._em2Count = (trimester._em2Count || 0) + 1; }
+        } else if (evalCode === 'EC') {
+          if (trimester.ec === null) trimester.ec = 0;
+          trimester.ec = trimester.ec + val;
+          trimester._ecCount = (trimester._ecCount || 0) + 1;
+        } else if (evalCode === 'EP') {
+          trimester.ep = val;
+        }
+      }
+    }
+  }
+
+  // Moyennes par trimestre + agrégation annuelle
+  const results = Array.from(studentMap.values());
+  for (const student of results) {
+    for (const subject of subjectList) {
+      const sc = student.subjectScores[subject.id];
+      if (!sc) continue;
+
+      let emSum = 0, emCount = 0;
+      let ecSum = 0, ecCount = 0;
+      let epVal: number | null = null;
+
+      for (const trimester of sc.trimesters) {
+        const em1Avg = trimester._em1Count > 0 ? trimester._em1Total / trimester._em1Count : null;
+        const em2Avg = trimester._em2Count > 0 ? trimester._em2Total / trimester._em2Count : null;
+        const moyEm = (em1Avg !== null && em2Avg !== null) ? (em1Avg + em2Avg) / 2
+          : (em1Avg !== null ? em1Avg : (em2Avg !== null ? em2Avg : null));
+        if (moyEm !== null) { emSum += moyEm; emCount++; }
+
+        const ecAvg = trimester._ecCount > 0 ? trimester.ec / trimester._ecCount : null;
+        if (ecAvg !== null) { ecSum += ecAvg; ecCount++; }
+
+        if (trimester.ep !== null) epVal = trimester.ep;
+      }
+
+      const emAnnuel = emCount > 0 ? emSum / emCount : null;
+      const ecAnnuel = ecCount > 0 ? ecSum / ecCount : null;
+
+      let moyenneAnnuelle: number | null = null;
+      if (emAnnuel !== null && ecAnnuel !== null && epVal !== null) {
+        moyenneAnnuelle = ((emAnnuel + ecAnnuel) / 2 + epVal) / 2;
+      } else if (emAnnuel !== null && ecAnnuel !== null) {
+        moyenneAnnuelle = (emAnnuel + ecAnnuel) / 2;
+      } else if (emAnnuel !== null) {
+        moyenneAnnuelle = emAnnuel;
+      }
+
+      sc.emAnnuel = emAnnuel;
+      sc.ecAnnuel = ecAnnuel;
+      sc.ep = epVal;
+      sc.moyenneAnnuelle = moyenneAnnuelle;
+
+      if (isMaternelle && moyenneAnnuelle !== null) {
+        sc.appreciation = moyenneAnnuelle >= 2.5 ? 'Très Satisfaisant'
+          : moyenneAnnuelle >= 1.5 ? 'Satisfaisant' : 'Peu Satisfaisant';
+      } else if (!isMaternelle && moyenneAnnuelle !== null) {
+        sc.appreciation = moyenneAnnuelle >= 16 ? 'Très Bien'
+          : moyenneAnnuelle >= 14 ? 'Bien'
+          : moyenneAnnuelle >= 12 ? 'Assez Bien'
+          : moyenneAnnuelle >= 10 ? 'Passable' : 'Insuffisant';
+      } else {
+        sc.appreciation = '—';
+      }
+      if (isEpsSubject(subject) && isSportInapte(student.sportAptitude)) {
+        sc.moyenneAnnuelle = null;
+        sc.appreciation = 'INAPTE';
+      }
+    }
+
+    const moyennes = subjectList
+      .filter((s) => !(isEpsSubject(s) && isSportInapte(student.sportAptitude)))
+      .map(s => student.subjectScores[s.id]?.moyenneAnnuelle)
+      .filter((m: number | null | undefined): m is number => m !== null && m !== undefined);
+    if (moyennes.length > 0) {
+      student.generalAverage = moyennes.reduce((a, b) => a + b, 0) / moyennes.length;
+      if (isMaternelle) {
+        student.appreciationGlobale = student.generalAverage >= 2.5 ? 'Très Satisfaisant'
+          : student.generalAverage >= 1.5 ? 'Satisfaisant' : 'Peu Satisfaisant';
+      }
+    }
+  }
+
+  // Rang dense
+  const scored = results.filter(s => s.generalAverage !== null)
+    .sort((a: any, b: any) => (b.generalAverage as number) - (a.generalAverage as number));
+  let lastRank = 0; let lastVal: number | null = null;
+  scored.forEach((s: any, i: number) => {
+    const r = (i > 0 && s.generalAverage === lastVal) ? lastRank : i + 1;
+    lastRank = r; lastVal = s.generalAverage; s.classRank = r;
+  });
+
+  results.sort((a: any, b: any) => a.studentName.localeCompare(b.studentName, 'fr'));
+  return { rows: results, subjects: subjectList, lastPeriodId };
+}
+
+// ── Payload ANNUEL — copie documentée de buildAnnualPayload
+//    (VueParMatiereAnnuel) paramétrée par un contexte explicite.
+function buildAnnualCatchUpPayload(student: any, ctx: {
+  school: any;
+  academicYear: any;
+  periodId: string | null;
+  className: string;
+  subjects: any[];
+  isMaternelle: boolean;
+  directorName?: string | null;
+  allRows: any[];
+}): any {
+  const { school, academicYear, periodId, className, subjects, isMaternelle, directorName, allRows } = ctx;
+  const validAvgs = allRows.map(s => s.generalAverage).filter((a: number | null): a is number => a !== null);
+  const classAverage = validAvgs.length > 0 ? validAvgs.reduce((a, b) => a + b, 0) / validAvgs.length : null;
+
+  return {
+    schoolName: school?.schoolName,
+    schoolLogo: school?.logoUrl,
+    schoolAddress: school?.address,
+    schoolPhone: school?.phone,
+    schoolEmail: school?.email,
+    schoolSlogan: school?.slogan,
+    academicYearName: academicYear?.label || '',
+    periodName: 'Moyenne annuelle',
+    periodId: periodId || undefined,
+    evaluationTypeName: 'Bulletin annuel',
+    isAnnual: true,
+    evalColumnLabels: {
+      em1: 'Évaluations mensuelles (année)',
+      em2: undefined,
+      ec: 'Évaluation certificative (année)',
+      ep: 'Évaluation de passage',
+    },
+    className,
+    studentName: student.studentName,
+    studentMatricule: student.matricule,
+    studentGender: student.gender,
+    isMaternelle,
+    isVueParMatiere: true,
+    subjects: subjects.map(s => {
+      const sc = student.subjectScores[s.id];
+      const epsInapte = isEpsSubject(s) && isSportInapte(student.sportAptitude);
+      return {
+        name: s.name,
+        score: epsInapte ? null : (sc?.moyenneAnnuelle ?? null),
+        qualitativeCode: isMaternelle ? null : null,
+        isAbsent: false,
+        isInapte: epsInapte ? true : undefined,
+        appreciation: epsInapte ? 'INAPTE' : (sc?.appreciation ?? '—'),
+        vueParMatiere: {
+          em1: epsInapte ? null : (sc?.emAnnuel ?? null),
+          em2: null,
+          moyEm: epsInapte ? null : (sc?.emAnnuel ?? null),
+          ec: epsInapte ? null : (sc?.ecAnnuel ?? null),
+          moyenne: epsInapte ? null : (sc?.moyenneAnnuelle ?? null),
+        },
+      };
+    }),
+    generalAverage: student.generalAverage,
+    classRank: student.classRank,
+    classAverage,
+    totalStudents: allRows.length,
+    appreciationGlobale: student.appreciationGlobale,
+    directorName,
+  };
+}
+
+// ── Composant du sous-onglet « Numéros non WhatsApp » ────────────────────────
+function MissingWhatsAppTab({
+  academicYear, classes, defaultClassId, schoolLevelUuid, scopeLang,
+  isMaternelle, school, directorName,
+}: {
+  academicYear: any;
+  classes: any[];
+  defaultClassId?: string;
+  schoolLevelUuid?: string;
+  scopeLang?: string;
+  isMaternelle: boolean;
+  school: any;
+  directorName?: string | null;
+  // user accepté mais non utilisé (décisions d'affichage futures)
+  user?: any;
+}) {
+  const isEN = scopeLang === 'EN';
+  const [loading, setLoading] = useState(false);
+  const [items, setItems] = useState<MissingNumberItem[]>([]);
+  const [totals, setTotals] = useState<{ students: number; noPhone: number; notWhatsapp: number } | null>(null);
+  // Filtre d'affichage : classe précise ou toutes les classes
+  const [classFilter, setClassFilter] = useState<string>(defaultClassId || 'all');
+  const [editValues, setEditValues] = useState<Record<string, string>>({});
+  const [savingId, setSavingId] = useState<string | null>(null);
+
+  // Rattrapage d'envoi
+  const [catchUpClassId, setCatchUpClassId] = useState<string>(defaultClassId || '');
+  const [catchUpKind, setCatchUpKind] = useState<'evaluation' | 'trimestriel' | 'annuel'>('evaluation');
+  const [periods, setPeriods] = useState<any[]>([]);
+  const [catchUpPeriodId, setCatchUpPeriodId] = useState('');
+  const [evalTypes, setEvalTypes] = useState<any[]>([]);
+  const [catchUpEvalTypeId, setCatchUpEvalTypeId] = useState('');
+  const [building, setBuilding] = useState(false);
+  const groupCloud = useWhatsAppGroupSendProgress();
+
+  // ── Liste des parents concernés (toutes classes — filtre d'affichage local)
+  const loadItems = useCallback(async () => {
+    if (!academicYear?.id) return;
+    setLoading(true);
+    try {
+      const res = await apiClient.get('/institutional-exams/bulletins/whatsapp-missing-numbers');
+      const data: any = res.data || {};
+      setItems(Array.isArray(data.items) ? data.items : []);
+      setTotals(data.totals || null);
+    } catch (err: any) {
+      toastError(isEN ? 'Failed to load the list' : 'Échec du chargement de la liste', {
+        description: err.response?.data?.message || err.message,
+      });
+      setItems([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [academicYear?.id, isEN]);
+
+  useEffect(() => { loadItems(); }, [loadItems]);
+
+  // ── Périodes (rattrapage évaluation / trimestriel)
+  useEffect(() => {
+    if (!academicYear?.id) return;
+    fetch(`/api/settings/academic-years/${academicYear.id}/periods`, { credentials: 'include' })
+      .then(r => (r.ok ? r.json() : []))
+      .then((data: any) => {
+        const valid = Array.isArray(data) ? data : (data?.items || []);
+        setPeriods(valid);
+        if (valid.length > 0) setCatchUpPeriodId((prev) => prev || valid[0].id);
+      })
+      .catch(() => setPeriods([]));
+  }, [academicYear?.id]);
+
+  // ── Types d'évaluation de la piste (rattrapage « Bulletin d'évaluation »)
+  useEffect(() => {
+    if (catchUpKind !== 'evaluation' || !schoolLevelUuid) return;
+    institutionalExamsService.getEvaluationTypes(schoolLevelUuid)
+      .then((types: any[]) => {
+        const trackTypes = (Array.isArray(types) ? types : []).filter((t: any) => {
+          const isEnType = enComponentForCode(t.code || '') !== null;
+          return isEN ? isEnType : !isEnType;
+        });
+        const sorted = trackTypes.sort((a: any, b: any) =>
+          evalTypeSortIndex(a.code) - evalTypeSortIndex(b.code));
+        setEvalTypes(sorted);
+        if (sorted.length > 0) setCatchUpEvalTypeId((prev) => prev || sorted[0].id);
+      })
+      .catch(() => setEvalTypes([]));
+  }, [catchUpKind, schoolLevelUuid, isEN]);
+
+  // ── Enregistrement DIRECT du numéro du tuteur (purge du registre incluse)
+  const savePhone = async (item: MissingNumberItem) => {
+    const value = (editValues[item.studentId] ?? '').trim();
+    if (!value) {
+      toastError(isEN ? 'Enter the new number first' : 'Saisissez d\'abord le nouveau numéro');
+      return;
+    }
+    if (!item.guardianId) {
+      toastError(isEN ? 'No guardian linked to this student' : 'Aucun responsable lié à cet élève', {
+        description: isEN
+          ? 'Link a guardian in the Student module first.'
+          : 'Reliez d\'abord un responsable à l\'élève dans le module Élève (onglet Famille).',
+      });
+      return;
+    }
+    setSavingId(item.studentId);
+    try {
+      const res = await apiClient.patch('/institutional-exams/bulletins/whatsapp-missing-numbers/guardian-phone', {
+        guardianId: item.guardianId,
+        phone: value,
+        previousPhone: item.phone || undefined,
+      });
+      toastSuccess(res.data?.message || (isEN ? 'Number saved' : 'Numéro enregistré'));
+      setEditValues((prev) => {
+        const next = { ...prev };
+        delete next[item.studentId];
+        return next;
+      });
+      await loadItems();
+    } catch (err: any) {
+      toastError(isEN ? 'Failed to save the number' : 'Échec de l\'enregistrement du numéro', {
+        description: err.response?.data?.message || err.message,
+      });
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  // ── RATTRAPAGE : relance l'envoi groupé du bulletin choisi — la garde
+  //    anti-doublon du backend écarte automatiquement les parents qui ont
+  //    DÉJÀ reçu (PARENT_SENT) → seuls les manquants partent réellement.
+  const runCatchUp = async () => {
+    if (!academicYear?.id) return;
+    if (!catchUpClassId) {
+      toastError(isEN ? 'Choose a class first' : 'Choisissez d\'abord la classe du rattrapage');
+      return;
+    }
+    const cls = classes.find(c => c.id === catchUpClassId);
+    const className = cls?.name || '';
+
+    if (catchUpKind === 'evaluation') {
+      // Bulletin d'évaluation : corps minimal — hydratation serveur fidèle
+      // (notes VALIDÉES du type demandé d'abord — audit 2026-12-26).
+      if (!catchUpPeriodId || !catchUpEvalTypeId) {
+        toastError(isEN ? 'Choose the period and the evaluation type' : 'Choisissez la période et le type d\'évaluation');
+        return;
+      }
+      const evalType = evalTypes.find(t => t.id === catchUpEvalTypeId);
+      await groupCloud.start({
+        classId: catchUpClassId,
+        periodId: catchUpPeriodId || null,
+        periodName: periods.find(p => p.id === catchUpPeriodId)?.name || '',
+        evaluationTypeId: catchUpEvalTypeId,
+        evaluationTypeName: evalType?.name || '',
+        className,
+        academicYearName: academicYear?.label || '',
+        language: scopeLang,
+        kind: 'evaluation',
+        label: isEN ? 'Report cards (catch-up)' : 'Bulletins d\'évaluation (rattrapage)',
+      });
+      return;
+    }
+
+    setBuilding(true);
+    try {
+      if (catchUpKind === 'trimestriel') {
+        if (!catchUpPeriodId) {
+          toastError(isEN ? 'Choose the term first' : 'Choisissez d\'abord le trimestre');
+          return;
+        }
+        const { rows, subjects, evalLabels } = await computeTrimestrielCatchUpRows({
+          academicYearId: academicYear.id,
+          classId: catchUpClassId,
+          periodId: catchUpPeriodId,
+          scopeLang,
+          isMaternelle,
+        });
+        if (rows.length === 0) {
+          toastError(isEN ? 'No validated grades for this term' : 'Aucune note validée pour ce trimestre — rien à envoyer');
+          return;
+        }
+        const periodName = periods.find(p => p.id === catchUpPeriodId)?.name || '';
+        const ctx = {
+          school, academicYear, periodName, periodId: catchUpPeriodId, className,
+          subjects, evalLabels, isMaternelle, directorName, allRows: rows,
+        };
+        await groupCloud.start({
+          classId: catchUpClassId,
+          periodId: catchUpPeriodId || null,
+          periodName,
+          className,
+          evaluationTypeName: 'Bulletin trimestriel',
+          academicYearName: academicYear?.label || '',
+          language: scopeLang,
+          kind: 'vue-par-matiere-trimestriel',
+          label: isEN ? 'Term report cards (catch-up)' : 'Bulletins trimestriels (rattrapage)',
+          targets: rows.map(s => ({
+            studentId: s.id,
+            studentName: s.studentName,
+            matricule: s.matricule || null,
+            payload: buildTrimestrielCatchUpPayload(s, ctx),
+          })),
+        });
+      } else {
+        // Bulletin annuel : agrégats sur l'année, periodId = dernière période
+        const { rows, subjects, lastPeriodId } = await computeAnnualCatchUpRows({
+          academicYearId: academicYear.id,
+          classId: catchUpClassId,
+          scopeLang,
+          isMaternelle,
+        });
+        if (rows.length === 0 || !lastPeriodId) {
+          toastError(isEN ? 'No validated grades this year' : 'Aucune note validée cette année — rien à envoyer');
+          return;
+        }
+        const ctx = {
+          school, academicYear, periodId: lastPeriodId, className,
+          subjects, isMaternelle, directorName, allRows: rows,
+        };
+        await groupCloud.start({
+          classId: catchUpClassId,
+          periodId: lastPeriodId || null,
+          periodName: 'Moyenne annuelle',
+          className,
+          evaluationTypeName: 'Bulletin annuel',
+          academicYearName: academicYear?.label || '',
+          language: scopeLang,
+          kind: 'vue-par-matiere-annuel',
+          label: isEN ? 'Annual report cards (catch-up)' : 'Bulletins annuels (rattrapage)',
+          targets: rows.map(s => ({
+            studentId: s.id,
+            studentName: s.studentName,
+            matricule: s.matricule || null,
+            payload: buildAnnualCatchUpPayload(s, ctx),
+          })),
+        });
+      }
+    } catch (err: any) {
+      toastError(isEN ? 'Catch-up failed' : 'Échec de la préparation du rattrapage', {
+        description: err?.message || String(err),
+      });
+    } finally {
+      setBuilding(false);
+    }
+  };
+
+  // ── Affichage : filtrage par classe + regroupement
+  const filtered = classFilter === 'all' ? items : items.filter(i => i.classId === classFilter);
+  const grouped = useMemo(() => {
+    const map = new Map<string, MissingNumberItem[]>();
+    for (const it of filtered) {
+      const key = it.classId || '__noclass__';
+      if (!map.has(key)) map.set(key, []);
+      map.get(key)!.push(it);
+    }
+    return Array.from(map.entries());
+  }, [filtered]);
+  const classNameOf = (classId: string | null) =>
+    (classId && classes.find(c => c.id === classId)?.name) || (isEN ? 'Unassigned' : 'Non affecté');
+
+  return (
+    <div className="space-y-3">
+      <WhatsAppGroupSendModal
+        phase={groupCloud.phase}
+        progress={groupCloud.progress}
+        quotaInfo={groupCloud.quotaInfo}
+        errorMsg={groupCloud.errorMsg}
+        isEN={isEN}
+        title={isEN ? 'Catch-up group send (API)' : 'Rattrapage d\'envoi groupé (API)'}
+        onClose={groupCloud.close}
+      />
+
+      {/* Explication */}
+      <div className="bg-rose-50 border border-rose-200 rounded-lg p-3 text-xs text-rose-900">
+        <p className="font-bold mb-1 flex items-center gap-2">
+          <PhoneOff className="w-4 h-4" />
+          {isEN ? 'Parents without a WhatsApp number' : 'Parents sans numéro WhatsApp'}
+        </p>
+        <p>
+          {isEN
+            ? 'Lists, per class, the parents excluded from report-card sends: no number configured, or a number detected as non-WhatsApp (Meta contact check / error 131026). Edit the number, save it directly, then run the catch-up send below — parents who already received the report card are never re-sent.'
+            : 'Répertorie, par classe, les parents écartés des envois de bulletins : aucun numéro configuré, ou numéro détecté hors WhatsApp (vérification contacts Meta / erreur 131026). Corrigez le numéro, enregistrez-le directement, puis lancez le rattrapage ci-dessous — les parents qui ont déjà reçu le bulletin ne sont jamais renvoyés.'}
+        </p>
+      </div>
+
+      {/* Compteurs */}
+      {totals && (
+        <div className="flex items-center gap-2 flex-wrap text-xs">
+          <Badge variant="outline" className="bg-rose-50 text-rose-700 border-rose-200">
+            {isEN ? `${totals.students} parent(s) to fix` : `${totals.students} parent(s) à corriger`}
+          </Badge>
+          <Badge variant="outline" className="bg-slate-50 text-slate-600 border-slate-200">
+            {isEN ? `${totals.noPhone} without number` : `${totals.noPhone} sans numéro`}
+          </Badge>
+          <Badge variant="outline" className="bg-red-50 text-red-700 border-red-200">
+            {isEN ? `${totals.notWhatsapp} non-WhatsApp` : `${totals.notWhatsapp} hors WhatsApp`}
+          </Badge>
+        </div>
+      )}
+
+      {/* Filtre classe */}
+      <div className="flex items-center gap-2 flex-wrap">
+        <select
+          value={classFilter}
+          onChange={(e) => setClassFilter(e.target.value)}
+          className="text-xs border border-slate-300 rounded-lg px-2 py-1.5 bg-white focus:ring-2 focus:ring-rose-500 outline-none"
+        >
+          <option value="all">{isEN ? 'All classes' : 'Toutes les classes'}</option>
+          {classes.map(c => (
+            <option key={c.id} value={c.id}>{c.name}</option>
+          ))}
+        </select>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={loadItems}
+          disabled={loading}
+          className="text-xs"
+        >
+          {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Users className="w-3.5 h-3.5" />}
+          {isEN ? 'Refresh' : 'Actualiser'}
+        </Button>
+      </div>
+
+      {/* Liste par classe */}
+      {loading && items.length === 0 ? (
+        <div className="flex items-center justify-center py-10 text-slate-400 text-sm">
+          <Loader2 className="w-5 h-5 animate-spin mr-2" />
+          {isEN ? 'Loading…' : 'Chargement…'}
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="border border-dashed border-slate-300 rounded-xl p-8 text-center">
+          <CheckCircle className="w-8 h-8 text-emerald-500 mx-auto mb-2" />
+          <p className="text-sm font-semibold text-slate-700">
+            {isEN ? 'No parent to fix — all guardians have a working WhatsApp number.' : 'Aucun parent à corriger — tous les responsables ont un numéro WhatsApp fonctionnel.'}
+          </p>
+          <p className="text-xs text-slate-500 mt-1">
+            {isEN
+              ? 'Numbers detected as non-WhatsApp during sends appear here automatically.'
+              : 'Les numéros détectés hors WhatsApp pendant les envois apparaissent ici automatiquement.'}
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {grouped.map(([classId, rows]) => (
+            <div key={classId} className="border border-slate-200 rounded-xl overflow-hidden">
+              <div className="bg-slate-50 px-3 py-2 flex items-center justify-between border-b border-slate-200">
+                <span className="text-xs font-bold text-slate-700 flex items-center gap-2">
+                  <Users className="w-3.5 h-3.5 text-slate-400" />
+                  {classNameOf(classId)}
+                  <Badge variant="outline" className="text-[10px]">{rows.length}</Badge>
+                </span>
+              </div>
+              <div className="divide-y divide-slate-100">
+                {rows.map((item) => (
+                  <div key={item.studentId} className="px-3 py-2.5 flex flex-col md:flex-row md:items-center gap-2 md:gap-3">
+                    {/* Élève */}
+                    <div className="md:w-56 shrink-0">
+                      <p className="text-sm font-semibold text-slate-900 leading-tight">{item.studentName}</p>
+                      <p className="text-[11px] text-slate-500">
+                        {item.matricule || '—'}
+                        {item.relationship ? ` · ${item.relationship}` : ''}
+                      </p>
+                    </div>
+                    {/* Parent + numéro */}
+                    <div className="md:w-64 shrink-0">
+                      <p className="text-xs font-medium text-slate-800">{item.guardianName || (isEN ? 'No guardian' : 'Aucun responsable')}</p>
+                      <p className="text-xs text-slate-500">{item.phone || (isEN ? 'no number' : 'aucun numéro')}</p>
+                    </div>
+                    {/* Statut */}
+                    <div className="md:w-44 shrink-0">
+                      {item.status === 'NOT_WHATSAPP' ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-red-700 bg-red-50 border border-red-200 rounded px-1.5 py-0.5">
+                          <PhoneOff className="w-3 h-3" />
+                          {isEN ? 'Non-WhatsApp' : 'Hors WhatsApp'}
+                          {item.attempts ? ` · ${item.attempts}×` : ''}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 bg-slate-100 border border-slate-200 rounded px-1.5 py-0.5">
+                          {isEN ? 'No number' : 'Sans numéro'}
+                        </span>
+                      )}
+                      <p className="text-[10px] text-slate-400 mt-0.5">
+                        {isEN ? `${item.sentCount} report card(s) sent` : `${item.sentCount} bulletin(s) envoyé(s)`}
+                        {item.detectedAt ? ` · ${isEN ? 'detected' : 'détecté le'} ${item.detectedAt.slice(0, 10)}` : ''}
+                      </p>
+                    </div>
+                    {/* Correction */}
+                    <div className="flex-1 flex items-center gap-2 min-w-0">
+                      {!item.guardianId ? (
+                        <p className="text-[11px] text-slate-400 italic">
+                          {isEN ? 'Link a guardian first (Student module → Family).' : 'Reliez d\'abord un responsable (module Élève → Famille).'}
+                        </p>
+                      ) : (
+                        <>
+                          <input
+                            value={editValues[item.studentId] ?? ''}
+                            onChange={(e) => setEditValues((prev) => ({ ...prev, [item.studentId]: e.target.value }))}
+                            placeholder={isEN ? 'New WhatsApp number (e.g. +229…)' : 'Nouveau numéro WhatsApp (ex. +229…)'}
+                            className="flex-1 min-w-0 text-xs border border-slate-300 rounded-lg px-2 py-1.5 focus:ring-2 focus:ring-rose-500 outline-none"
+                            inputMode="tel"
+                          />
+                          <Button
+                            size="sm"
+                            onClick={() => savePhone(item)}
+                            disabled={savingId === item.studentId || !(editValues[item.studentId] ?? '').trim()}
+                            className="bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shrink-0"
+                          >
+                            {savingId === item.studentId
+                              ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              : <Save className="w-3.5 h-3.5" />}
+                            {isEN ? 'Save' : 'Enregistrer'}
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* ── Rattrapage d'envoi ── */}
+      <div className="bg-sky-50 border border-sky-200 rounded-xl p-3 space-y-2.5">
+        <p className="text-xs font-bold text-sky-900 flex items-center gap-2">
+          <Mail className="w-4 h-4" />
+          {isEN ? 'Catch-up send — report cards these parents missed' : 'Rattrapage — envoyer les bulletins manqués à ces parents'}
+        </p>
+        <p className="text-[11px] text-sky-800">
+          {isEN
+            ? 'Re-runs the group send of the selected report card for the class: parents who already received it are automatically excluded (anti-duplicate), only the missing ones are sent.'
+            : 'Relance l\'envoi groupé du bulletin choisi pour la classe : les parents qui l\'ont déjà reçu sont automatiquement écartés (anti-doublon), seuls les manquants partent réellement.'}
+        </p>
+        <div className="flex items-center gap-2 flex-wrap">
+          <select
+            value={catchUpClassId}
+            onChange={(e) => setCatchUpClassId(e.target.value)}
+            className="text-xs border border-sky-300 rounded-lg px-2 py-1.5 bg-white focus:ring-2 focus:ring-sky-500 outline-none"
+          >
+            <option value="">{isEN ? 'Class…' : 'Classe…'}</option>
+            {classes.map(c => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+          </select>
+          <select
+            value={catchUpKind}
+            onChange={(e) => setCatchUpKind(e.target.value as 'evaluation' | 'trimestriel' | 'annuel')}
+            className="text-xs border border-sky-300 rounded-lg px-2 py-1.5 bg-white focus:ring-2 focus:ring-sky-500 outline-none"
+          >
+            <option value="evaluation">{isEN ? 'Evaluation report card' : 'Bulletin d\'évaluation'}</option>
+            {!isEN && <option value="trimestriel">Bulletin trimestriel</option>}
+            {!isEN && <option value="annuel">Bulletin annuel</option>}
+          </select>
+          {catchUpKind !== 'annuel' && (
+            <select
+              value={catchUpPeriodId}
+              onChange={(e) => setCatchUpPeriodId(e.target.value)}
+              className="text-xs border border-sky-300 rounded-lg px-2 py-1.5 bg-white focus:ring-2 focus:ring-sky-500 outline-none"
+            >
+              <option value="">{isEN ? 'Period…' : 'Période…'}</option>
+              {periods.map(p => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </select>
+          )}
+          {catchUpKind === 'evaluation' && (
+            <select
+              value={catchUpEvalTypeId}
+              onChange={(e) => setCatchUpEvalTypeId(e.target.value)}
+              className="text-xs border border-sky-300 rounded-lg px-2 py-1.5 bg-white focus:ring-2 focus:ring-sky-500 outline-none"
+            >
+              <option value="">{isEN ? 'Evaluation type…' : 'Type d\'évaluation…'}</option>
+              {evalTypes.map(t => (
+                <option key={t.id} value={t.id}>{t.name}</option>
+              ))}
+            </select>
+          )}
+          <Button
+            size="sm"
+            onClick={runCatchUp}
+            disabled={building || !catchUpClassId}
+            className="bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold"
+          >
+            {building ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <WhatsAppIcon className="w-3.5 h-3.5" />}
+            {isEN ? 'Run catch-up send' : 'Rattraper l\'envoi'}
+          </Button>
+        </div>
+        <p className="text-[10px] text-sky-700">
+          {isEN
+            ? 'Credits are only consumed for report cards actually sent. Numbers still invalid are re-logged in Settings → WhatsApp → Non-WhatsApp numbers.'
+            : 'Les crédits ne sont consommés que pour les bulletins réellement envoyés. Les numéros toujours invalidés sont re-consignés dans Paramètres → WhatsApp → Numéros non WhatsApp.'}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 // ─── LOT 226 — Envoi groupé WhatsApp : hook de progression + modal partagé ───
 //
 // Exigence promoteur (21/12) : pendant un envoi groupé de bulletins
@@ -5011,6 +6103,10 @@ type GroupSendProgressSnapshot = {
   failedDetails: Array<{ studentName: string; error: string }>;
   excludedNoPhone: Array<{ studentId: string; studentName: string; parentName?: string | null }>;
   excludedNoPhoneCount?: number;
+  // ⭐ 2026-12-29 — anti-doublon : cibles ÉCARTÉES car déjà PARENT_SENT
+  //    (même bulletin) — jamais renvoyées (sous-onglet « Numéros non WhatsApp »).
+  alreadySent?: Array<{ studentId: string; studentName: string; parentName?: string | null; bulletin?: string }>;
+  alreadySentCount?: number;
   currentStudent: string | null;
   message?: string;
 };
@@ -5157,6 +6253,21 @@ function WhatsAppGroupSendModal({
                 )}
               </div>
             )}
+            {(quotaInfo.alreadySent?.length ?? 0) > 0 && (
+              <div className="text-xs bg-blue-50 border border-blue-200 rounded-lg p-2 text-blue-900">
+                <p className="font-semibold mb-1">
+                  {isEN ? `Already received (${quotaInfo.alreadySent.length}) — NOT re-sent:` : `Déjà reçu (${quotaInfo.alreadySent.length}) — non renvoyé :`}
+                </p>
+                <ul className="list-disc pl-4">
+                  {quotaInfo.alreadySent.slice(0, 8).map((e: any) => (
+                    <li key={e.studentId}>{e.studentName}{e.parentName ? ` — ${e.parentName}` : ''}</li>
+                  ))}
+                </ul>
+                {quotaInfo.alreadySent.length > 8 && (
+                  <p className="mt-1">… {isEN ? 'and' : 'et'} {quotaInfo.alreadySent.length - 8} {isEN ? 'others' : 'autres'}</p>
+                )}
+              </div>
+            )}
             <p className="text-xs text-slate-500">
               {isEN
                 ? 'Use the individual WhatsApp link buttons to send by wa.me link, or recharge credits in Settings → WhatsApp.'
@@ -5271,6 +6382,25 @@ function WhatsAppGroupSendModal({
                   <p className="mt-1">… {isEN ? 'and' : 'et'} {progress.excludedNoPhone.length - 12} {isEN ? 'others' : 'autres'}</p>
                 )}
                 <p className="mt-2">{isEN ? 'Send these individually with the green WhatsApp link button.' : 'Envoyez-les individuellement avec le bouton WhatsApp vert (lien).'}</p>
+              </div>
+            )}
+
+            {/* ⭐ 2026-12-29 — Détails — déjà servis (anti-doublon) : ces parents
+                ont DÉJÀ reçu ce bulletin (PARENT_SENT) — écartés du renvoi. */}
+            {(progress.alreadySent?.length ?? 0) > 0 && (
+              <div className="text-xs bg-blue-50 border border-blue-200 rounded-lg p-3 text-blue-900">
+                <p className="font-semibold mb-1">
+                  {isEN ? `Already received (${progress.alreadySent!.length}) — excluded to avoid duplicates:` : `Déjà reçu (${progress.alreadySent!.length}) — écartés pour éviter un double envoi :`}
+                </p>
+                <ul className="list-disc pl-4">
+                  {progress.alreadySent!.slice(0, 12).map((e) => (
+                    <li key={e.studentId}>{e.studentName}{e.parentName ? ` — ${e.parentName}` : ''}{e.bulletin ? ` · ${e.bulletin}` : ''}</li>
+                  ))}
+                </ul>
+                {progress.alreadySent!.length > 12 && (
+                  <p className="mt-1">… {isEN ? 'and' : 'et'} {progress.alreadySent!.length - 12} {isEN ? 'others' : 'autres'}</p>
+                )}
+                <p className="mt-2">{isEN ? 'These parents have already received this report card — no duplicate was sent.' : 'Ces parents ont déjà reçu ce bulletin — aucun doublon n\'a été envoyé.'}</p>
               </div>
             )}
 

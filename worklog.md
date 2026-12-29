@@ -19566,3 +19566,72 @@ lien Play Store de l'application Academia Helm.
    de la séquence `[m`, hexdump : fichier sain — aucun fix nécessaire).
 7. Commit + push : feat(exams+web+mobile) — web 1.0.128, mobile 1.0.124+132, API inchangée
    1.0.177. AAB mobile à construire hors sandbox (SDK Flutter absent) pour le Play Store.
+
+## 2026-12-29 — Sous-onglet « Numéros non WhatsApp » (onglet Bulletins, après « Critères d'envoi ») — répertoire par classe + correction directe + rattrapage anti-doublon (web 1.0.129, API 1.0.178)
+
+1. Demande promoteur : dans le module examen et notes → onglet Bulletins, le système filtre
+   déjà les numéros WhatsApp des non-WhatsApp. Créer un SOUS-ONGLET juste après « Critères
+   d'envoi » qui répertorie PAR CLASSE les numéros et parents sans numéro WhatsApp, afin de
+   (a) modifier ces numéros et les enregistrer directement, (b) leur envoyer les différents
+   bulletins déjà envoyés dont ils ont été exceptés, (c) éviter qu'un envoi groupé renvoie
+   à nouveau les bulletins aux parents qui avaient déjà reçu.
+2. Constat préalable : la session « commit et push » avait déjà été exécutée (b45ef89a0,
+   working tree propre) ; origin/main à jour. Le registre whatsapp_invalid_numbers (modèle
+   Prisma + sous-onglet Paramètres → WhatsApp §6-bis) existait déjà — la NOUVEAUTÉ est le
+   sous-onglet Bulletins orienté CLASSE avec correction du tuteur et rattrapage.
+3. API (bulletins.controller.ts, 1.0.178) — 4 ajouts :
+   - GET  /institutional-exams/bulletins/whatsapp-missing-numbers : par élève actif de
+     l'année (classe ciblée ou toutes), tuteur PRINCIPAL résolu comme l'envoi groupé
+     (isPrimary d'abord, premier tuteur avec numéro ensuite) ; statut NO_PHONE (aucun
+     numéro) ou NOT_WHATSAPP (numéro présent dans le registre — correspondance en chiffres
+     seuls) ; sentCount = fiches PARENT_SENT de l'année (contexte) ; totals.
+   - PATCH /institutional-exams/bulletins/whatsapp-missing-numbers/guardian-phone :
+     normalisation (espaces/.-() retirés, ≥ 8 chiffres), UPDATE guardian.phone scopé
+     école, PURGE du registre pour l'ancien ET le nouveau numéro (le pré-check Meta
+     ré-évaluera et re-consignera si toujours invalide — auto-réparation).
+   - POST whatsapp-send-cloud-group : (a) body.studentIds — mode standard restreint à CES
+     élèves (vérifiés dans la classe) = rattrapage ciblé ; (b) GARDE ANTI-DOUBLON par
+     défaut (includeAlreadySent: true pour bypass) : cibles dont la fiche ReportCard
+     (tenant, année, élève, quarterId, evaluationTypeId) est PARENT_SENT écartées ; pour
+     les bulletins NON TYPÉS (trimestriel/annuel — evaluationTypeId null), clé par
+     evaluationTypeName (« Bulletin trimestriel » / « Bulletin annuel ») — matrice sûre
+     même en collision T3/annuel (periodId identique) car les noms diffèrent ;
+     filterAlreadySentTargets() best-effort (échec DB → garde ignorée, jamais bloquant).
+   - Job + snapshot + réponses (QUOTA_INSUFFICIENT/STARTED) : alreadySent[],
+     alreadySentCount, bilan « X déjà reçu(s), non renvoyé(s) » ; quota calculé APRÈS la
+     garde (ne réserve que les crédits réellement nécessaires). Mobile : aucun champ
+     obligatoire ajouté (Dart lit par nom — champs inconnus ignorés), la protection
+     s'applique aussi au mobile sans rebuild.
+4. Web (page.tsx bulletins, 1.0.129) :
+   - Type GroupSendProgressSnapshot + modal partagé : bloc bilan bleu « Déjà reçu (X) —
+     écartés pour éviter un double envoi » (+ même bloc dans la vue quota).
+   - Sous-onglet « Numéros non WhatsApp » (icône PhoneOff, accent rose) entre Critères
+     d'envoi et Bulletins reçus ; composant MissingWhatsAppTab : bandeau explicatif,
+     compteurs (à corriger / sans numéro / hors WhatsApp), filtre par classe (« Toutes »),
+     regroupement PAR CLASSE avec lignes Élève (nom, matricule, lien) · Parent+numéro ·
+     Statut (badge Hors WhatsApp ×N + date de détection, Sans numéro) · X bulletin(s)
+     envoyé(s) · champ « Nouveau numéro WhatsApp » + Enregistrer (PATCH, toast succès avec
+     nombre d'entrées purgées, rechargement automatique — la ligne disparaît) ; sans
+     guardianId → invite à relier un responsable (module Élève → Famille).
+   - RATTRAPAGE (panneau bleu) : classe + famille de bulletin (évaluation / trimestriel /
+     annuel) + période (+ type d'évaluation, types filtrés par piste et triés
+     evalTypeSortIndex — même logique que le module) → relance l'envoi groupé ; la garde
+     serveur écarte les déjà-servis ; progression + bilan dans le modal partagé
+     (WhatsAppGroupSendModal réutilisé).
+     • évaluation : corps minimal classId+periodId+evaluationTypeId → hydratation serveur
+       fidèle (audit 2026-12-26 : notes VALIDÉES du type demandé d'abord).
+     • trimestriel/annuel : payloads recalculés côté web par COPIES DOCUMENTÉES des
+       calculs existants (computeTrimestrielCatchUpRows/buildTrimestrielCatchUpPayload ←
+       VueParMatiereTrimestriel ; computeAnnualCatchUpRows/buildAnnualCatchUpPayload ←
+       VueParMatiereAnnuel) — classe ENTIÈRE chargée (rang/moyenne de classe fidèles),
+       y compris maternelle qualitative (TS/S/PS) et Santé & Sport (EPS INAPTE exclue).
+       Aucune modification des composants existants (zéro régression).
+5. Vérifications : tsc 5.6.3 isolé (--noResolve, sans node_modules absents du sandbox) —
+   0 erreur de syntaxe sur les 2 fichiers ; 1 erreur réelle attrapée puis corrigée
+   (alreadySent manquant dans l'annotation inline du job local du POST groupé) ;
+   1 prop excédentaire (scopeLevel) retirée de l'appel JSX ; erreurs restantes =
+   préexistantes (namespace React sans @types, value: any EN skills 4159/4168).
+   pdfData = { ...body } confirmé : evaluationTypeName du payload persiste sur la fiche →
+   clé de la garde fiable. Double-clic rattrapage : la 2ᵉ passe écarte tout (déjà
+   PARENT_SENT) → aucun doublon même en relance immédiate.
+6. Versions : API 1.0.178, web 1.0.129 (package.json). Commit + push.

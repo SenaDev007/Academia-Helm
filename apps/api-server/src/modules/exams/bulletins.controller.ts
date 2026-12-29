@@ -98,6 +98,10 @@ export class BulletinsController {
       invalid: Array<{ phone: string; studentName: string; parentName: string | null; detail?: string }>;
       failedDetails: Array<{ studentName: string; error: string }>;
       excludedNoPhone: Array<{ studentId: string; studentName: string; parentName: string | null }>;
+      // ⭐ 2026-12-29 — RATTRAPAGE « Numéros non WhatsApp » : cibles ÉCARTÉES
+      //    car leur bulletin (même clé période + type d'évaluation) est déjà
+      //    PARENT_SENT — jamais renvoyées (aucun doublon, aucun crédit brûlé).
+      alreadySent: Array<{ studentId: string; studentName: string; parentName: string | null; bulletin: string }>;
       currentStudent: string | null;
       status: 'running' | 'done';
       startedAt: number;
@@ -111,9 +115,11 @@ export class BulletinsController {
     invalid: Array<{ phone: string; studentName: string; parentName: string | null; detail?: string }>;
     failedDetails: Array<{ studentName: string; error: string }>;
     excludedNoPhone: Array<{ studentId: string; studentName: string; parentName: string | null }>;
+    alreadySent?: Array<{ studentId: string; studentName: string; parentName: string | null; bulletin: string }>;
     currentStudent: string | null; status: 'running' | 'done';
     startedAt: number; finishedAt?: number;
   }) {
+    const alreadySent = job.alreadySent || [];
     const percent = job.total > 0 ? Math.min(100, Math.round((job.processed / job.total) * 100)) : 0;
     return {
       jobId: job.jobId,
@@ -130,11 +136,14 @@ export class BulletinsController {
       failedDetails: job.failedDetails,
       excludedNoPhone: job.excludedNoPhone,
       excludedNoPhoneCount: job.excludedNoPhone.length,
+      // ⭐ 2026-12-29 — anti-doublon : cibles déjà servies (PARENT_SENT) écartées
+      alreadySent,
+      alreadySentCount: alreadySent.length,
       currentStudent: job.currentStudent,
       startedAt: job.startedAt,
       finishedAt: job.finishedAt ?? null,
       message: job.status === 'done'
-        ? `${job.sent} bulletin(s) réellement envoyé(s) — ${job.invalid.length} numéro(s) non WhatsApp — ${job.excludedNoPhone.length} écarté(s) sans numéro configuré — ${job.failed} échec(s).`
+        ? `${job.sent} bulletin(s) réellement envoyé(s) — ${alreadySent.length} déjà reçu(s), non renvoyé(s) — ${job.invalid.length} numéro(s) non WhatsApp — ${job.excludedNoPhone.length} écarté(s) sans numéro configuré — ${job.failed} échec(s).`
         : job.currentStudent
           ? `Envoi en cours… ${job.processed}/${job.total} (${percent} %) — ${job.currentStudent}`
           : `Envoi en cours… ${job.processed}/${job.total} (${percent} %)`,
@@ -1391,6 +1400,23 @@ export class BulletinsController {
       });
     }
 
+    // ⭐ 2026-12-29 — RATTRAPAGE « Numéros non WhatsApp » (sous-onglet web) :
+    //    body.studentIds restreint l'envoi à CES élèves uniquement (mode
+    //    standard — corps minimal hydraté côté serveur, fidèle depuis
+    //    l'audit 2026-12-26 : notes VALIDÉES du type demandé d'abord). Les
+    //    élèves hors de la classe / de l'année sont ignorés.
+    const catchUpIds: string[] = Array.isArray(body?.studentIds)
+      ? body.studentIds.map((v: any) => String(v || '')).filter(Boolean)
+      : [];
+    if (!targetsMode && catchUpIds.length > 0) {
+      const allowed = new Set(students.map((s) => s.id));
+      const wanted = catchUpIds.filter((id) => allowed.has(id));
+      if (wanted.length === 0) {
+        throw new NotFoundException('Aucun des élèves fournis n\'appartient à cette classe');
+      }
+      students = students.filter((s) => wanted.includes(s.id));
+    }
+
     // 2. Tuteur principal de chaque élève — les numéros « configurés » (présents)
     const guardians = await this.prisma.studentGuardian.findMany({
       where: { studentId: { in: students.map((s) => s.id) } },
@@ -1424,6 +1450,61 @@ export class BulletinsController {
       }
     }
 
+    // ⭐ 2026-12-29 — GARDE ANTI-DOUBLON (exigence promoteur : « éviter qu'on
+    //    renvoie à nouveau les bulletins aux parents qui avaient déjà reçu »).
+    //    Chaque cible est comparée à la clé PERSISTÉE de son bulletin :
+    //    - bulletin TYPÉ (evaluationTypeId présent — évaluation EN/FR) : fiche
+    //      (élève, période, type) status PARENT_SENT → ÉCARTÉE ;
+    //    - bulletin NON TYPÉ (trimestriel/annuel — evaluationTypeId null) :
+    //      fiche (élève, période, evaluationTypeName = « Bulletin trimestriel »
+    //      ou « Bulletin annuel ») PARENT_SENT → ÉCARTÉE ;
+    //    - `includeAlreadySent: true` BYPASSE la garde (renvoi explicite).
+    //    Les cibles écartées remontent dans le bilan (alreadySent) — aucun
+    //    rendu PDF, aucun crédit, aucun double message au parent.
+    const jobAlreadySent: Array<{ studentId: string; studentName: string; parentName: string | null; bulletin: string }> = [];
+    if (body?.includeAlreadySent !== true) {
+      const bodyEvalTypeId = targetsMode ? null : (body?.evaluationTypeId || null);
+      const bodyBulletinName = targetsMode ? '' : String(body?.evaluationTypeName || body?.evaluationTypeCode || '');
+      const guardTargets = withPhone.map((t) => {
+        const payload = targetsMode ? (payloadsByStudent.get(t.studentId) || null) : null;
+        const evaluationTypeId = targetsMode
+          ? (payload?.evaluationTypeId || payload?.evaluationType?.id || null)
+          : bodyEvalTypeId;
+        const bulletin = targetsMode
+          ? String(payload?.evaluationTypeName || body?.evaluationTypeName || '')
+          : bodyBulletinName;
+        return {
+          studentId: t.studentId,
+          studentName: t.studentName,
+          parentName: t.parentName,
+          bulletin,
+          periodId: String(payload?.periodId || body?.periodId || '') || null,
+          evaluationTypeId: evaluationTypeId || null,
+        };
+      });
+      const skippedKeys = await this.filterAlreadySentTargets(resolvedTenantId, academicYearId, guardTargets);
+      if (skippedKeys.size > 0) {
+        const kept: typeof withPhone = [];
+        for (let i = 0; i < withPhone.length; i++) {
+          const t = withPhone[i];
+          const g = guardTargets[i];
+          const key = g.evaluationTypeId
+            ? `${t.studentId}::${g.evaluationTypeId}`
+            : `${t.studentId}::__untyped__${g.bulletin}`;
+          if (skippedKeys.has(key)) {
+            jobAlreadySent.push({ studentId: t.studentId, studentName: t.studentName, parentName: t.parentName, bulletin: g.bulletin || 'bulletin' });
+          } else {
+            kept.push(t);
+          }
+        }
+        withPhone.length = 0;
+        withPhone.push(...kept);
+        if (jobAlreadySent.length > 0) {
+          this.logger.log(`[Bulletins groupé Cloud] garde anti-doublon : ${jobAlreadySent.length} cible(s) déjà servie(s) écartée(s) (classe ${classId})`);
+        }
+      }
+    }
+
     // 3. Contrôle du QUOTA avant tout envoi : le quota doit couvrir TOUS les
     //    destinataires configurés, sinon refus + proposition du lien WhatsApp.
     const sub = await this.prisma.schoolWhatsappSubscription.findUnique({
@@ -1443,6 +1524,7 @@ export class BulletinsController {
         remaining,
         needed: withPhone.length,
         excludedNoPhone: withoutPhone,
+        alreadySent: jobAlreadySent,
         error: !planActive
           ? 'Aucun plan WhatsApp actif — activez un plan dans Paramètres → WhatsApp ou passez par l\'envoi par lien WhatsApp.'
           : `Quota insuffisant : ${remaining} crédit(s) restant(s) pour ${withPhone.length} parents configurés — rechargez ou passez par l\'envoi par lien WhatsApp.`,
@@ -1465,6 +1547,8 @@ export class BulletinsController {
       invalid: Array<{ phone: string; studentName: string; parentName: string | null; detail?: string }>;
       failedDetails: Array<{ studentName: string; error: string }>;
       excludedNoPhone: Array<{ studentId: string; studentName: string; parentName: string | null }>;
+      // ⭐ 2026-12-29 — cibles déjà servies écartées par la garde anti-doublon
+      alreadySent: Array<{ studentId: string; studentName: string; parentName: string | null; bulletin: string }>;
       currentStudent: string | null; status: 'running' | 'done';
       startedAt: number; finishedAt?: number;
     } = {
@@ -1479,6 +1563,8 @@ export class BulletinsController {
       invalid: [],
       failedDetails: [],
       excludedNoPhone: withoutPhone,
+      // ⭐ 2026-12-29 — cibles déjà servies écartées par la garde anti-doublon
+      alreadySent: jobAlreadySent,
       currentStudent: null,
       status: 'running',
       startedAt: Date.now(),
@@ -1573,8 +1659,9 @@ export class BulletinsController {
       label: jobLabel,
       started: withPhone.length,
       excludedNoPhone: withoutPhone,
+      alreadySent: jobAlreadySent,
       periodLabel,
-      message: `Envoi groupé lancé pour ${withPhone.length} parent(s) configuré(s)${withoutPhone.length ? ` — ${withoutPhone.length} élève(s) écarté(s) sans numéro WhatsApp` : ''}. Suivez la progression dans le modal d'envoi.`,
+      message: `Envoi groupé lancé pour ${withPhone.length} parent(s) configuré(s)${jobAlreadySent.length ? ` — ${jobAlreadySent.length} déjà servi(s), non renvoyé(s)` : ''}${withoutPhone.length ? ` — ${withoutPhone.length} élève(s) écarté(s) sans numéro WhatsApp` : ''}. Suivez la progression dans le modal d'envoi.`,
     };
   }
 
@@ -1598,6 +1685,297 @@ export class BulletinsController {
       throw new NotFoundException('Envoi groupé introuvable (expiré ou identifiant inconnu).');
     }
     return this.groupSendSnapshot(job);
+  }
+
+  /**
+   * ⭐ 2026-12-29 — SOUS-ONGLET WEB « Numéros non WhatsApp » (exigence
+   *    promoteur : « répertorier par classe les numéros et les parents qui
+   *    n'ont pas en fait de numéro WhatsApp afin de pouvoir modifier ces
+   *    numéros-là, enregistrer ces numéros directement et pouvoir leur
+   *    envoyer les différents bulletins dont ils ont été exceptés »).
+   *
+   * GET /institutional-exams/bulletins/whatsapp-missing-numbers?classId=…
+   *   → pour CHAQUE élève actif de l'année (classe ciblée ou toutes) :
+   *     - tuteur PRINCIPAL résolu (même priorité que l'envoi groupé :
+   *       isPrimary d'abord, premier tuteur AVEC numéro ensuite) ;
+   *     - statut NO_PHONE (aucun numéro configuré — écarté des envois groupés)
+   *       ou NOT_WHATSAPP (numéro présent mais consigné dans le registre
+   *       whatsapp_invalid_numbers — pré-check Meta / webhook 131026) ;
+   *     - sentCount = fiches PARENT_SENT de l'élève cette année (contexte).
+   *   Les élèves dont le tuteur a un numéro NORMAL sont absents de la liste.
+   */
+  @Get('whatsapp-missing-numbers')
+  @Permissions('exams.read')
+  async whatsappMissingNumbers(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: any,
+    @Headers() headers: any,
+    @AcademicYearId() academicYearId: string,
+    @Query('classId') classId?: string,
+  ) {
+    const resolvedTenantId = tenantId || user?.tenantId || user?.tenant_id || headers?.['x-tenant-id'] || headers?.['X-Tenant-Id'];
+    if (!resolvedTenantId) {
+      throw new BadRequestException('École introuvable (tenant)');
+    }
+
+    // 1. Élèves actifs (même filtre que l'envoi groupé) + leur classe.
+    const enrollments = await this.prisma.studentEnrollment.findMany({
+      where: {
+        tenantId: resolvedTenantId,
+        academicYearId,
+        status: { in: ['ACTIVE', 'ADMITTED', 'ENROLLED', 'CONFIRMED', 'RE_ENROLLED', 'PROMOTED', 'VALIDATED'] },
+        ...(classId ? { classId } : {}),
+      },
+      select: { studentId: true, classId: true },
+    });
+    const classByStudent = new Map<string, string | null>();
+    for (const e of enrollments) {
+      if (e.studentId && !classByStudent.has(e.studentId)) classByStudent.set(e.studentId, e.classId || null);
+    }
+    const studentIds = Array.from(classByStudent.keys());
+    if (studentIds.length === 0) {
+      return { success: true, items: [], totals: { students: 0, noPhone: 0, notWhatsapp: 0 } };
+    }
+
+    const students = await this.prisma.student.findMany({
+      where: { id: { in: studentIds }, tenantId: resolvedTenantId },
+      select: { id: true, firstName: true, lastName: true, matricule: true },
+    });
+
+    // 2. Tuteurs (primaire d'abord — même résolution que l'envoi groupé).
+    const guardians = await this.prisma.studentGuardian.findMany({
+      where: { studentId: { in: studentIds } },
+      include: {
+        guardian: { select: { id: true, firstName: true, lastName: true, phone: true, relationship: true } },
+      },
+      orderBy: { isPrimary: 'desc' },
+    });
+    const guardianByStudent = new Map<string, { id: string; name: string | null; phone: string | null; relationship: string | null } | null>();
+    for (const sg of guardians as any[]) {
+      const g = sg.guardian;
+      if (!g) continue;
+      const candidate = {
+        id: g.id,
+        name: `${g.firstName || ''} ${g.lastName || ''}`.trim() || null,
+        phone: g.phone || null,
+        relationship: sg.relationship || g.relationship || null,
+      };
+      const prev = guardianByStudent.get(sg.studentId);
+      if (!prev) {
+        guardianByStudent.set(sg.studentId, candidate);
+      } else if (!prev.phone && candidate.phone) {
+        guardianByStudent.set(sg.studentId, candidate);
+      }
+    }
+
+    // 3. Registre « Numéros non WhatsApp » (numéros SANS « + », uniques/école).
+    const registry = await this.prisma.whatsappInvalidNumber.findMany({
+      where: { tenantId: resolvedTenantId },
+      select: { phone: true, reason: true, attempts: true, detectedAt: true, lastAttemptAt: true },
+    });
+    const digits = (p: string | null | undefined) => String(p || '').replace(/[^0-9]/g, '');
+    const registryByPhone = new Map<string, any>();
+    for (const r of registry) registryByPhone.set(digits(r.phone), r);
+
+    // 4. Bulletins déjà envoyés (PARENT_SENT) — contexte par élève.
+    const sentCards = await this.prisma.reportCard.findMany({
+      where: { tenantId: resolvedTenantId, academicYearId, studentId: { in: studentIds }, status: 'PARENT_SENT' },
+      select: { studentId: true },
+    });
+    const sentCountByStudent = new Map<string, number>();
+    for (const c of sentCards) sentCountByStudent.set(c.studentId, (sentCountByStudent.get(c.studentId) || 0) + 1);
+
+    // 5. Construction de la liste — UNIQUEMENT les élèves concernés.
+    type MissingItem = {
+      studentId: string; studentName: string; matricule: string | null; classId: string | null;
+      guardianId: string | null; guardianName: string | null; relationship: string | null;
+      phone: string | null; status: 'NO_PHONE' | 'NOT_WHATSAPP';
+      reason: string | null; attempts: number | null; detectedAt: string | null; lastAttemptAt: string | null;
+      sentCount: number;
+    };
+    const items: MissingItem[] = [];
+    for (const st of students) {
+      const g = guardianByStudent.get(st.id);
+      const phone = g?.phone || null;
+      const reg = phone ? registryByPhone.get(digits(phone)) : null;
+      let status: 'NO_PHONE' | 'NOT_WHATSAPP' | null = null;
+      if (reg) status = 'NOT_WHATSAPP';
+      else if (!phone) status = 'NO_PHONE';
+      if (!status) continue; // numéro normal — pas concerné
+      items.push({
+        studentId: st.id,
+        studentName: `${st.firstName || ''} ${st.lastName || ''}`.trim() || st.matricule || st.id,
+        matricule: st.matricule || null,
+        classId: classByStudent.get(st.id) || null,
+        guardianId: g?.id || null,
+        guardianName: g?.name || null,
+        relationship: g?.relationship || null,
+        phone,
+        status,
+        reason: reg?.reason || null,
+        attempts: reg?.attempts ?? null,
+        detectedAt: reg?.detectedAt ? new Date(reg.detectedAt).toISOString() : null,
+        lastAttemptAt: reg?.lastAttemptAt ? new Date(reg.lastAttemptAt).toISOString() : null,
+        sentCount: sentCountByStudent.get(st.id) || 0,
+      });
+    }
+    items.sort((a, b) => a.studentName.localeCompare(b.studentName, 'fr'));
+
+    return {
+      success: true,
+      items,
+      totals: {
+        students: items.length,
+        noPhone: items.filter((i) => i.status === 'NO_PHONE').length,
+        notWhatsapp: items.filter((i) => i.status === 'NOT_WHATSAPP').length,
+      },
+    };
+  }
+
+  /**
+   * ⭐ 2026-12-29 — SOUS-ONGLET WEB « Numéros non WhatsApp » — CORRECTION
+   *    DIRECTE du numéro du tuteur (exigence promoteur : « modifier ces
+   *    numéros-là, enregistrer ces numéros directement »).
+   *
+   * PATCH /institutional-exams/bulletins/whatsapp-missing-numbers/guardian-phone
+   *   body : { guardianId, phone, previousPhone? }
+   *   - met à jour guardian.phone (scopé école) ;
+   *   - purge les entrées du registre pour l'ANCIEN numéro (obsolète) ET le
+   *     nouveau (le parent vient d'activer WhatsApp — le pré-check Meta
+   *     ré-évaluera et re-consignera si le numéro est réellement hors
+   *     WhatsApp : auto-réparation, aucun blocage injuste durable).
+   */
+  @Patch('whatsapp-missing-numbers/guardian-phone')
+  @Permissions('exams.read')
+  async whatsappMissingNumberUpdate(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: any,
+    @Headers() headers: any,
+    @Body() body: { guardianId?: string; phone?: string; previousPhone?: string },
+  ) {
+    const resolvedTenantId = tenantId || user?.tenantId || user?.tenant_id || headers?.['x-tenant-id'] || headers?.['X-Tenant-Id'];
+    if (!resolvedTenantId) {
+      throw new BadRequestException('École introuvable (tenant)');
+    }
+    const guardianId = String(body?.guardianId || '').trim();
+    if (!guardianId) {
+      throw new BadRequestException('guardianId requis');
+    }
+    // Normalisation : espaces/tirets/points/parenthèses retirés, « + » autorisé
+    // en tête ; au moins 8 chiffres sinon rejet (coordonnée erronée = envois
+    // morts + crédits brûlés).
+    const rawPhone = String(body?.phone || '').trim();
+    const normalized = rawPhone.replace(/[\s.\-()]/g, '');
+    const digitCount = normalized.replace(/[^0-9]/g, '').length;
+    if (!normalized || digitCount < 8) {
+      throw new BadRequestException('Numéro invalide — au moins 8 chiffres sont requis.');
+    }
+
+    const existing = await this.prisma.guardian.findFirst({
+      where: { id: guardianId, tenantId: resolvedTenantId },
+      select: { id: true, firstName: true, lastName: true, phone: true },
+    });
+    if (!existing) {
+      throw new NotFoundException('Responsable introuvable dans cette école');
+    }
+
+    const previousPhone = existing.phone || String(body?.previousPhone || '').trim() || null;
+    const updated = await this.prisma.guardian.update({
+      where: { id: guardianId },
+      data: { phone: normalized },
+      select: { id: true, firstName: true, lastName: true, phone: true },
+    });
+
+    // Purge du registre (ancien numéro obsolète + nouveau numéro ré-évalué).
+    const digits = (p: string | null | undefined) => String(p || '').replace(/[^0-9]/g, '');
+    const purgeTargets = Array.from(new Set([digits(previousPhone), digits(normalized)]))
+      .filter((p) => p.length >= 6);
+    let purged = 0;
+    if (purgeTargets.length > 0) {
+      try {
+        const res = await this.prisma.whatsappInvalidNumber.deleteMany({
+          where: { tenantId: resolvedTenantId, phone: { in: purgeTargets } },
+        });
+        purged = res.count || 0;
+      } catch {
+        // best-effort — la purge n'empêche jamais l'enregistrement du numéro
+      }
+    }
+
+    return {
+      success: true,
+      guardian: updated,
+      previousPhone,
+      purgedRegistryEntries: purged,
+      message: `Numéro enregistré pour ${updated.firstName || ''} ${updated.lastName || ''}`.trim()
+        + (purged > 0 ? ` — ${purged} entrée(s) du registre « Numéros non WhatsApp » purgée(s).` : '.'),
+    };
+  }
+
+  /**
+   * ⭐ 2026-12-29 — GARDE ANTI-DOUBLON des envois groupés (sous-onglet web
+   *    « Numéros non WhatsApp » + rattrapage d'envois). Retourne l'ensemble
+   *    des clés cibles dont le bulletin (même clé persistée) est déjà
+   *    PARENT_SENT : `studentId::evaluationTypeId` (bulletin typé) ou
+   *    `studentId::__untyped__<evaluationTypeName>` (trimestriel/annuel).
+   *    Best-effort : en cas d'échec DB, la garde est IGNORÉE (jamais bloquant).
+   */
+  private async filterAlreadySentTargets(
+    resolvedTenantId: string | undefined,
+    academicYearId: string,
+    targets: Array<{
+      studentId: string; studentName: string; parentName: string | null;
+      bulletin: string; periodId: string | null; evaluationTypeId: string | null;
+    }>,
+  ): Promise<Set<string>> {
+    const skipped = new Set<string>();
+    if (!resolvedTenantId || targets.length === 0) return skipped;
+    try {
+      const targetIds = Array.from(new Set(targets.map((t) => t.studentId).filter(Boolean)));
+      if (targetIds.length === 0) return skipped;
+      const periodIds = Array.from(new Set(targets.map((t) => t.periodId).filter(Boolean))) as string[];
+      const typedIds = Array.from(new Set(targets.map((t) => t.evaluationTypeId).filter(Boolean))) as string[];
+      const untypedNames = Array.from(new Set(
+        targets.filter((t) => !t.evaluationTypeId && t.bulletin).map((t) => t.bulletin),
+      ));
+
+      if (typedIds.length > 0) {
+        const rows = await this.prisma.reportCard.findMany({
+          where: {
+            tenantId: resolvedTenantId,
+            academicYearId,
+            studentId: { in: targetIds },
+            evaluationTypeId: { in: typedIds },
+            status: 'PARENT_SENT',
+          },
+          select: { studentId: true, evaluationTypeId: true, quarterId: true },
+        });
+        for (const r of rows) {
+          if (r.quarterId && periodIds.length > 0 && !periodIds.includes(r.quarterId)) continue;
+          skipped.add(`${r.studentId}::${r.evaluationTypeId}`);
+        }
+      }
+      for (const name of untypedNames) {
+        const rows = await this.prisma.reportCard.findMany({
+          where: {
+            tenantId: resolvedTenantId,
+            academicYearId,
+            studentId: { in: targetIds },
+            OR: [{ evaluationTypeId: null }, { evaluationTypeId: '' }],
+            evaluationTypeName: name,
+            status: 'PARENT_SENT',
+          },
+          select: { studentId: true, quarterId: true },
+        });
+        for (const r of rows) {
+          if (r.quarterId && periodIds.length > 0 && !periodIds.includes(r.quarterId)) continue;
+          skipped.add(`${r.studentId}::__untyped__${name}`);
+        }
+      }
+    } catch (err: any) {
+      this.logger.warn(`[Bulletins groupé Cloud] garde anti-doublon ignorée (échec DB) : ${err?.message || err}`);
+    }
+    return skipped;
   }
 
   /**
